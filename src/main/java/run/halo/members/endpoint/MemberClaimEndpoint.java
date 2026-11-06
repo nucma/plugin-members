@@ -32,6 +32,7 @@ import run.halo.members.NotificationReasonPublisher;
 import run.halo.members.cache.VerificationCodeService;
 import run.halo.members.exception.ProblemResponses;
 import run.halo.members.security.RateLimitService;
+import run.halo.members.security.SecurityService;
 import run.halo.members.security.captcha.MemberCaptchaService;
 import run.halo.members.service.ClaimTokenService;
 import run.halo.members.service.MailDeliveryGuard;
@@ -78,6 +79,7 @@ public class MemberClaimEndpoint implements CustomEndpoint {
     private final MailDeliveryGuard mailDeliveryGuard;
     private final MemberCaptchaService captchaService;
     private final SettingConfigMember settingConfigMember;
+    private final SecurityService securityService;
 
     @Override
     public RouterFunction<ServerResponse> endpoint() {
@@ -431,12 +433,18 @@ public class MemberClaimEndpoint implements CustomEndpoint {
             if (name.length() > 100) {
                 return "账号名称不能超过100个字符";
             }
+            // 与成员自助提交保持一致：昵称只接受中英文/数字/空格与 -_，挡住控制符与
+            // 表情符号注入公示卡片。长度上限比「新建」的 50 更宽，因为这里是改既有成员。
+            if (!securityService.isValidDisplayName(name)) {
+                return "账号名称包含非法字符";
+            }
             spec.setDisplayName(name);
         }
         if (school != null) {
             String value = school.trim();
-            if (value.length() > 100) {
-                return "学校名称不能超过100个字符";
+            // 空字符串表示清空学校；非空时必须与成员自助提交口径一致（长度 + 字符集）。
+            if (!value.isEmpty() && !securityService.isValidSchoolName(value)) {
+                return "学校名称不合法";
             }
             spec.setSchool(value.isEmpty() ? null : value);
         }
