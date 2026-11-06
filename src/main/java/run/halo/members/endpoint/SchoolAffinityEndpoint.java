@@ -21,9 +21,11 @@ import run.halo.app.core.extension.endpoint.CustomEndpoint;
 import run.halo.app.extension.GroupVersion;
 import run.halo.app.extension.ReactiveExtensionClient;
 import run.halo.members.Member;
+import run.halo.members.security.RateLimitService;
 import run.halo.members.service.SchoolAffinityService;
 import run.halo.members.service.SchoolAffinityService.AffinityOptions;
 import run.halo.members.service.SettingConfigMember;
+import run.halo.members.utils.RequestUtils;
 
 /**
  * 成员星球视图的数据接口：分析成员所属学校之间的关联，供前端连线与依据面板使用。
@@ -50,8 +52,17 @@ public class SchoolAffinityEndpoint implements CustomEndpoint {
     private final ReactiveExtensionClient client;
     private final ObjectProvider<SchoolAffinityService> affinityService;
     private final SettingConfigMember settingConfigMember;
+    private final RateLimitService rateLimitService;
 
     private volatile CachedResult cache;
+
+    /**
+     * 单飞锁：缓存未命中时，并发请求共享同一个「正在计算」的 Mono，只有第一个订阅者
+     * 真正触发大模型调用，其余复用同一结果。否则缓存过期瞬间的并发请求会同时发起
+     * N 次 LLM 调用（缓存击穿），把匿名接口变成烧钱 + 打满 LLM 并发的放大器。
+     */
+    private final java.util.concurrent.atomic.AtomicReference<Mono<Map<String, Object>>> inFlight =
+        new java.util.concurrent.atomic.AtomicReference<>();
 
     @Override
     public RouterFunction<ServerResponse> endpoint() {
@@ -89,24 +100,57 @@ public class SchoolAffinityEndpoint implements CustomEndpoint {
                     return Mono.just(cached.body());
                 }
 
-                var options = new AffinityOptions(Set.copyOf(aspects), maxLinks);
-                return listSchools()
-                    .flatMap(schools -> {
-                        var meta = meta(schools, aspects, maxLinks);
-                        if (schools.size() < 2) {
-                            return Mono.just(
-                                body(true, "not-enough-schools", List.of(), meta));
-                        }
-                        return service.analyze(schools, options)
-                            .map(links -> body(true, null, links, meta));
-                    })
-                    .map(result -> {
-                        cache = new CachedResult(result, signature,
-                            Instant.now().plus(CACHE_TTL));
-                        return result;
-                    });
+                // 匿名接口也会触发一次真实大模型调用，套一层 IP 限流，防止被人当免费 LLM 刷。
+                String clientIp = RequestUtils.getClientIP(request);
+                if (!rateLimitService.isRequestAllowed(
+                        clientIp + ":school-affinity", 10, Duration.ofMinutes(10))) {
+                    return Mono.just(body(false, "rate-limited", List.of(), null));
+                }
+
+                return computeWithSingleflight(signature, aspects, maxLinks);
             })
             .flatMap(this::json);
+    }
+
+    /**
+     * 单飞计算：同一 signature 的并发请求共享一个在途 Mono；成功后写进 30 分钟缓存。
+     * 失败（AI 不可用 / 异常）不缓存，下一次请求会重新尝试，而不是把错误钉在缓存里。
+     */
+    private Mono<Map<String, Object>> computeWithSingleflight(String signature,
+        List<String> aspects, int maxLinks) {
+        var options = new AffinityOptions(Set.copyOf(aspects), maxLinks);
+        Mono<Map<String, Object>> computation = listSchools()
+            .flatMap(schools -> {
+                var meta = meta(schools, aspects, maxLinks);
+                if (schools.size() < 2) {
+                    return Mono.just(body(true, "not-enough-schools", List.of(), meta));
+                }
+                return service().analyze(schools, options)
+                    .map(links -> body(true, null, links, meta));
+            })
+            .map(result -> {
+                cache = new CachedResult(result, signature, Instant.now().plus(CACHE_TTL));
+                return result;
+            })
+            .doFinally(signalType -> inFlight.compareAndSet(
+                inFlight.get(), null));
+
+        Mono<Map<String, Object>> shared = computation.cache();
+
+        // 用原子引用保证「只有第一个请求放进在途，其余复用」，并把缓存过的 Mono 广播给
+        // 所有并发的订阅者——任何一个先触发，其余都拿到同一份结果。
+        Mono<Map<String, Object>> existing = inFlight.get();
+        if (existing == null) {
+            if (inFlight.compareAndSet(null, shared)) {
+                return shared;
+            }
+            existing = inFlight.get();
+        }
+        return existing == null ? shared : existing;
+    }
+
+    private SchoolAffinityService service() {
+        return affinityService.getIfAvailable();
     }
 
     private Mono<List<String>> listSchools() {
