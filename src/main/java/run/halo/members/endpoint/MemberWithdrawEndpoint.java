@@ -55,6 +55,15 @@ public class MemberWithdrawEndpoint {
     /** 撤回原因上限：原因会写入成员注解并进入通知正文 */
     static final int MAX_REASON_LENGTH = 200;
 
+    /**
+     * 通知中心阻塞调用的超时上限。
+     *
+     * <p>通知中心是外部依赖，一旦卡住，无上限的 {@code block()} 会永久占住共享的
+     * boundedElastic 线程，把整个撤回（乃至其它复用该线程池的接口）一起拖垮。
+     * 这里统一给 10 秒：超时即放弃本次通知，不阻断主流程。
+     */
+    static final Duration NOTIFY_TIMEOUT = Duration.ofSeconds(10);
+
     private final ExtensionClient client;
     private final VerificationCodeService codeService;
     private final SettingConfigMember settingConfigMember;
@@ -209,7 +218,16 @@ public class MemberWithdrawEndpoint {
             client.update(member);
             memberFinder.evictCache();
 
-            SettingConfigMember.BasicConfig config = settingConfigMember.getBasicConfig().block();
+            SettingConfigMember.BasicConfig config;
+            try {
+                config = settingConfigMember.getBasicConfig()
+                    .timeout(NOTIFY_TIMEOUT)
+                    .block();
+            } catch (RuntimeException error) {
+                // 配置读取超时视为「未开启自动通过/通知」，撤回仍按手动审核流程提交成功
+                log.warn("撤回配置读取超时，按手动审核处理", error);
+                config = null;
+            }
             if (config != null && config.isAutoApproveWithdraw()) {
                 String adminEmail = config.getAdminEmail();
                 String reviewedAt = Instant.now().toString();
@@ -225,15 +243,25 @@ public class MemberWithdrawEndpoint {
                 client.update(member);
                 memberFinder.evictCache();
                 if (config.isSendEmail()) {
-                    publishWithdrawReviewNotice(member, email, displayName, adminEmail,
-                        "APPROVED", "已通过", "已下架", reason != null ? reason : "");
+                    try {
+                        publishWithdrawReviewNotice(member, email, displayName, adminEmail,
+                            "APPROVED", "已通过", "已下架", reason != null ? reason : "");
+                    } catch (RuntimeException error) {
+                        // 通知中心超时/异常不应吞掉已经成功的撤回结果
+                        log.warn("撤回自动通过通知发送失败，成员已下架", error);
+                    }
                 }
                 return successResponse("撤回申请已自动通过，成员已下架");
             }
 
             if (config != null && (config.isEnableAdminNotification()
                 || config.isSendEmail())) {
-                publishWithdrawNotice(member, email, statusBefore, reason != null ? reason : "");
+                try {
+                    publishWithdrawNotice(member, email, statusBefore,
+                        reason != null ? reason : "");
+                } catch (RuntimeException error) {
+                    log.warn("撤回待审通知发送失败，申请已提交", error);
+                }
             }
             if (config != null && config.isSendEmail()) {
                 return successResponse("撤回申请已提交，管理员审核后将通过邮件通知您");
@@ -277,17 +305,21 @@ public class MemberWithdrawEndpoint {
         interestReason.setExpression("props.email == '%s'".formatted(escapeExpressionValue(email)));
         var subscriber = new run.halo.app.core.extension.notification.Subscription.Subscriber();
         subscriber.setName(UserIdentity.anonymousWithEmail(email).name());
-        notificationCenter.subscribe(subscriber, interestReason).block();
+        notificationCenter.subscribe(subscriber, interestReason)
+            .timeout(NOTIFY_TIMEOUT)
+            .block();
         notificationReasonEmitter.emit(USER_MEMBER_WITHDRAW_CODE,
             builder -> builder.attributes(attrs)
                 .author(UserIdentity.anonymousWithEmail(email))
                 .subject(subject)
-        ).block();
+        ).timeout(NOTIFY_TIMEOUT).block();
     }
 
     private void publishWithdrawNotice(Member member, String email, String statusBefore,
         String withdrawReason) {
-        SettingConfigMember.BasicConfig config = settingConfigMember.getBasicConfig().block();
+        SettingConfigMember.BasicConfig config = settingConfigMember.getBasicConfig()
+            .timeout(NOTIFY_TIMEOUT)
+            .block();
         if (config == null) {
             return;
         }
@@ -334,12 +366,14 @@ public class MemberWithdrawEndpoint {
             builder -> builder.attributes(attrs)
                 .author(UserIdentity.anonymousWithEmail(email))
                 .subject(reasonSubject)
-            ).block();
+            ).timeout(NOTIFY_TIMEOUT).block();
     }
 
     private void publishWithdrawReviewNotice(Member member, String email, String displayName, 
             String adminEmail, String reviewResult, String reviewStatus, String statusBefore, String withdrawReason) {
-        var config = settingConfigMember.getBasicConfig().block();
+        var config = settingConfigMember.getBasicConfig()
+            .timeout(NOTIFY_TIMEOUT)
+            .block();
         if (config == null || !config.isSendEmail() || StringUtils.isEmpty(email)) {
             return;
         }
@@ -369,13 +403,15 @@ public class MemberWithdrawEndpoint {
         interestReason.setExpression("props.email == '%s'".formatted(escapeExpressionValue(email)));
         var subscriber = new run.halo.app.core.extension.notification.Subscription.Subscriber();
         subscriber.setName(UserIdentity.anonymousWithEmail(email).name());
-        notificationCenter.subscribe(subscriber, interestReason).block();
+        notificationCenter.subscribe(subscriber, interestReason)
+            .timeout(NOTIFY_TIMEOUT)
+            .block();
         
         notificationReasonEmitter.emit(USER_MEMBER_WITHDRAW_REVIEW,
             builder -> builder.attributes(attrs)
                 .author(UserIdentity.anonymousWithEmail(email))
                 .subject(reasonSubject)
-            ).block();
+            ).timeout(NOTIFY_TIMEOUT).block();
     }
 
     private String escapeExpressionValue(String value) {
@@ -390,7 +426,9 @@ public class MemberWithdrawEndpoint {
             escapeExpressionValue(value)));
         var subscriber = new run.halo.app.core.extension.notification.Subscription.Subscriber();
         subscriber.setName(subscriberName);
-        notificationCenter.subscribe(subscriber, interestReason).block();
+        notificationCenter.subscribe(subscriber, interestReason)
+            .timeout(NOTIFY_TIMEOUT)
+            .block();
     }
 
     private String verificationKey(String email, String qq) {
