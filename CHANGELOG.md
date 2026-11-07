@@ -4,6 +4,24 @@
 
 ---
 
+## [0.0.10] - 2026-11-08
+
+*影响面：成员提现通知的稳定性、MCP 工具 update_member / batch_update_members 的字段校验。*
+
+### 修复（小）
+
+- **提现通知超时与异常隔离**：`MemberWithdrawEndpoint` 所有通知调用的 `.block()` 加 10 秒超时（`NOTIFY_TIMEOUT`），并 try-catch 包裹通知调用，通知失败（超时 / 网络异常）不影响主提现流程。
+
+### 变更（小）
+
+- **MCP 字段校验**：`MemberMcpQueryProvider` 的 `update_member` 复用 `SecurityService` 校验 displayName / email / school / qq，`batch_update_members` 校验 school，非法值（控制符、表情、超长、畸形邮箱）拒写入公示卡片，与自助提交 / 认领口径统一。
+
+### 说明
+
+- `./gradlew test` 全绿（测试构造更新为 7 参以匹配注入 SecurityService）。
+
+---
+
 ## [0.0.9] - 2026-11-06
 
 *影响面：临时邮箱检测、成员自助认领的昵称/学校校验、学校关联分析接口的缓存与限流。*

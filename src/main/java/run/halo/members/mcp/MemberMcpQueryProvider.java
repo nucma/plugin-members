@@ -6,6 +6,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 import org.springframework.beans.factory.ObjectProvider;
@@ -33,6 +34,7 @@ import run.halo.members.service.MemberStatisticsService;
 import run.halo.members.service.MemberWithdrawReviewService;
 import run.halo.members.service.SchoolAffinityService;
 import run.halo.members.service.SettingConfigMember;
+import run.halo.members.security.SecurityService;
 import run.halo.members.utils.AvatarUtils;
 import run.halo.members.utils.QqLinkUtils;
 import run.halo.members.vo.MemberGroupVo;
@@ -55,21 +57,29 @@ public class MemberMcpQueryProvider extends AbstractMemberMcpToolProvider {
 
     private static final ObjectMapper EXPORT_MAPPER = new ObjectMapper();
 
+    /** 与自助提交 {@code MemberSubmitRequestValidator} 保持一致的邮箱/QQ 格式。 */
+    private static final Pattern EMAIL_PATTERN =
+        Pattern.compile("^[A-Za-z0-9+_.-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$");
+    private static final Pattern QQ_PATTERN = Pattern.compile("^\\d{5,12}$");
+
 
     private final MemberQueryService memberQueryService;
     private final MemberBatchService memberBatchService;
     private final MemberStatisticsService statisticsService;
+    private final SecurityService securityService;
 
     public MemberMcpQueryProvider(RoleService roleService, ReactiveExtensionClient client,
         MemberFinder memberFinder,
         MemberQueryService memberQueryService,
         MemberBatchService memberBatchService,
-        MemberStatisticsService statisticsService
+        MemberStatisticsService statisticsService,
+        SecurityService securityService
         ) {
         super(roleService, client, memberFinder);
         this.memberQueryService = memberQueryService;
         this.memberBatchService = memberBatchService;
         this.statisticsService = statisticsService;
+        this.securityService = securityService;
     }
 
     @Override
@@ -220,6 +230,11 @@ public class MemberMcpQueryProvider extends AbstractMemberMcpToolProvider {
                             + "qm.qq.com link. " + QqLinkUtils.RULE_MESSAGE);
                     }
                 }
+                // 与自助提交/认领路径同口径校验，避免通过 MCP 写入控制符/表情直达公示页
+                validateProfileField("displayName", displayName, securityService::isValidDisplayName);
+                validateProfileField("school", school, securityService::isValidSchoolName);
+                validateProfileField("email", email, this::isValidEmail);
+                validateProfileField("qq", qq, this::isValidQq);
                 final String joinedAt;
                 if (!hasJoinedAt) {
                     joinedAt = null;
@@ -393,6 +408,8 @@ public class MemberMcpQueryProvider extends AbstractMemberMcpToolProvider {
                 if (school == null && groupName == null && !clearGroup && !hasFriendLink) {
                     throw invalidArgument("Provide at least one field to update.");
                 }
+                // 批量写同样要过字段校验，不能绕过公示页的 XSS 加固
+                validateProfileField("school", school, securityService::isValidSchoolName);
                 final String friendLink;
                 if (!hasFriendLink) {
                     friendLink = null;
@@ -841,6 +858,30 @@ public class MemberMcpQueryProvider extends AbstractMemberMcpToolProvider {
                 : issueTotal + " data quality issue(s) across "
                     + reports.stream().filter(r -> ((Long) r.get("count")) > 0).count()
                     + " check(s)");
+    }
+
+    /**
+     * 校验一个「可选」资料字段。{@code null}（未提供）直接放行；非空才校验，
+     * 非法则抛 {@code INVALID_ARGUMENT}，阻止控制符/表情等非法字符写入公开公示页。
+     */
+    private void validateProfileField(String field, String value,
+        java.util.function.Predicate<String> validator) {
+        if (value == null) {
+            return;
+        }
+        if (!validator.test(value)) {
+            throw invalidArgument("Argument '" + field + "' contains invalid characters "
+                + "or has an invalid format.");
+        }
+    }
+
+    private boolean isValidEmail(String email) {
+        return EMAIL_PATTERN.matcher(email).matches()
+            && !securityService.isTemporaryEmail(email);
+    }
+
+    private boolean isValidQq(String qq) {
+        return QQ_PATTERN.matcher(qq).matches();
     }
 
 }

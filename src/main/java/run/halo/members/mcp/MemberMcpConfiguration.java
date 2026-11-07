@@ -16,6 +16,7 @@ import run.halo.members.service.MemberStatisticsService;
 import run.halo.members.service.MemberWithdrawReviewService;
 import run.halo.members.service.SchoolAffinityService;
 import run.halo.members.service.SettingConfigMember;
+import run.halo.members.security.SecurityService;
 
 /**
  * 仅在 MCP Server 插件在场时注册成员 MCP 工具 Provider。
@@ -37,9 +38,10 @@ public class MemberMcpConfiguration {
         MemberFinder memberFinder,
         MemberQueryService memberQueryService,
         MemberBatchService memberBatchService,
-        MemberStatisticsService statisticsService) {
+        MemberStatisticsService statisticsService,
+        SecurityService securityService) {
         return new MemberMcpQueryProvider(roleService, client, memberFinder,
-            memberQueryService, memberBatchService, statisticsService);
+            memberQueryService, memberBatchService, statisticsService, securityService);
     }
 
     @Bean

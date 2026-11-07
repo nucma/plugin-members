@@ -47,6 +47,7 @@ import run.halo.members.service.MemberStatisticsService;
 import run.halo.members.service.MemberWithdrawReviewService;
 import run.halo.members.service.SchoolAffinityService;
 import run.halo.members.service.SettingConfigMember;
+import run.halo.members.security.SecurityService;
 import run.halo.members.utils.AvatarUtils;
 import run.halo.members.vo.MemberGroupVo;
 import run.halo.members.vo.MemberVo;
@@ -83,6 +84,7 @@ class MemberMcpToolProviderTest {
     private final MemberQueryService memberQueryService = mock(MemberQueryService.class);
     private final MemberBatchService memberBatchService = mock(MemberBatchService.class);
     private final MemberStatisticsService statisticsService = mock(MemberStatisticsService.class);
+    private final SecurityService securityService = mock(SecurityService.class);
     private final MemberWithdrawReviewService withdrawReviewService =
         mock(MemberWithdrawReviewService.class);
     private final ClaimTokenService claimTokenService = mock(ClaimTokenService.class);
@@ -95,7 +97,8 @@ class MemberMcpToolProviderTest {
 
     // 工具按域拆成 5 个 provider，测试对「合并后的工具清单」做断言，与运行期一致
     private final MemberMcpQueryProvider queryProvider = new MemberMcpQueryProvider(roleService,
-        client, memberFinder, memberQueryService, memberBatchService, statisticsService);
+        client, memberFinder, memberQueryService, memberBatchService, statisticsService,
+        securityService);
     private final MemberMcpGroupProvider groupProvider = new MemberMcpGroupProvider(roleService,
         client, memberFinder, memberQueryService, memberBatchService);
     private final MemberMcpReviewProvider reviewProvider = new MemberMcpReviewProvider(roleService,
@@ -122,6 +125,15 @@ class MemberMcpToolProviderTest {
     void mimicSettings() {
         when(settingConfigMember.getBasicConfig())
             .thenReturn(Mono.just(new SettingConfigMember.BasicConfig()));
+    }
+
+    @BeforeEach
+    void mimicValidProfileInput() {
+        // 工具测试关注的是字段落到实体这一层的逻辑，字符校验属于 SecurityService 的职责，
+        // 这里统一放行，避免每个用例都要重复 stub 校验结果。
+        when(securityService.isValidDisplayName(anyString())).thenReturn(true);
+        when(securityService.isValidSchoolName(anyString())).thenReturn(true);
+        when(securityService.isTemporaryEmail(anyString())).thenReturn(false);
     }
 
     @BeforeEach
