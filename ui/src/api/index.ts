@@ -62,8 +62,6 @@ interface MembersBatchApiClient {
       memberNames: string[],
       groupName: string
     ) => ApiResponse<BatchOperationResult>;
-    exportCsv: (memberNames?: string[]) => ApiResponse<string>;
-    exportJson: (memberNames?: string[]) => ApiResponse<string>;
     importCsv: (
       csvData: string,
       defaultGroup?: string | null
@@ -137,16 +135,6 @@ export const membersBatchApiClient: MembersBatchApiClient = {
       return axiosInstance.post(`${batchBaseURL}/members/-/batch-change-group`, {
         memberNames,
         groupName,
-      });
-    },
-    exportCsv: (memberNames: string[] = []) => {
-      return axiosInstance.post(`${batchBaseURL}/members/-/export-csv`, {
-        memberNames,
-      });
-    },
-    exportJson: (memberNames: string[] = []) => {
-      return axiosInstance.post(`${batchBaseURL}/members/-/export-json`, {
-        memberNames,
       });
     },
     importCsv: (csvData: string, defaultGroup?: string | null) => {

@@ -6,6 +6,7 @@ import { formatDatetime } from "@/utils/date";
 import {
   Toast,
   VAlert,
+  VButton,
   VDescription,
   VDescriptionItem,
   VLoading,
@@ -66,7 +67,7 @@ const cronOptions = [
   { label: "每小时", value: "@hourly" },
 ];
 
-const { isLoading } = useQuery({
+const { isLoading, isError, refetch } = useQuery({
   queryKey: ["plugin:members:cron-submit"],
   queryFn: async () => {
     const { data } = await membersCoreApiClient.cronMemberSubmit.list({ page: 1, size: 100 });
@@ -121,6 +122,13 @@ function handleSubmit() {
 
     <div v-if="isLoading" class=":uno: py-12">
       <VLoading />
+    </div>
+
+    <div v-else-if="isError" class=":uno: py-12 text-center text-sm text-gray-500">
+      定时任务配置加载失败：可能是无权限或服务异常
+      <div class=":uno: mt-3">
+        <VButton size="sm" @click="refetch()">重试</VButton>
+      </div>
     </div>
 
     <FormKit

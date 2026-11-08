@@ -87,9 +87,6 @@ public class MemberReconciler implements Reconciler<Reconciler.Request> {
                 // 分组」，一致就什么都不做，避免原来「每次 reconcile 全清」把命中率打成 0。
                 memberFinder.evictIfVisibleStateChanged(member);
 
-                // 数据迁移：清理已废弃的 purpose 字段（如果存在）
-                cleanDeprecatedPurposeField(member, spec);
-
                 String email = spec.getEmail();
                 String status = spec.getStatus();
 
@@ -269,14 +266,4 @@ public class MemberReconciler implements Reconciler<Reconciler.Request> {
             .build();
     }
 
-    /**
-     * 数据迁移：清理已废弃的 purpose 字段
-     * 此方法会检查并清理 Member 数据中的 purpose 字段
-     */
-    void cleanDeprecatedPurposeField(Member member, Member.MemberSpec spec) {
-        // 由于 MemberSpec 中已移除 purpose 字段，此方法用于记录迁移日志
-        // 实际数据清理由 Halo 的 Extension 机制自动处理
-        log.debug("Member {} spec cleanup completed, purpose field removed",
-            member.getMetadata().getName());
-    }
 }

@@ -227,8 +227,25 @@ function handleDeleteGroup({ deleteMembers }: { deleteMembers: boolean }) {
   <GroupEditingModal v-if="groupEditingModalVisible && group" :group="group" @close="groupEditingModalVisible = false" />
   <MemberEditingModal v-if="memberEditingModalVisible && selectedMember" :member="selectedMember" @close="handleEditingModalClose">
     <template #append-actions>
-      <span @click="handleSelectPrevious"><IconArrowLeft /></span>
-      <span @click="handleSelectNext"><IconArrowRight /></span>
+      <!-- 用原生 button：span 不可键盘聚焦，读屏也读不出这是个可点的东西 -->
+      <button
+        type="button"
+        class=":uno: cursor-pointer rounded px-1 py-0.5 hover:bg-gray-100"
+        aria-label="上一个成员"
+        title="上一个成员"
+        @click="handleSelectPrevious"
+      >
+        <IconArrowLeft />
+      </button>
+      <button
+        type="button"
+        class=":uno: cursor-pointer rounded px-1 py-0.5 hover:bg-gray-100"
+        aria-label="下一个成员"
+        title="下一个成员"
+        @click="handleSelectNext"
+      >
+        <IconArrowRight />
+      </button>
     </template>
   </MemberEditingModal>
 </template>
