@@ -540,7 +540,10 @@ public class MemberClaimEndpoint implements CustomEndpoint {
                 builder -> builder.attributes(attrs)
                     .author(UserIdentity.anonymousWithEmail(email))
                     .subject(subject)
-            ));
+            ))
+            // 通知中心卡住时不能让请求无限 pending，超时后由调用方的
+            // onErrorResume 回滚验证码并回 502
+            .timeout(MemberWithdrawEndpoint.NOTIFY_TIMEOUT);
     }
 
     /**
