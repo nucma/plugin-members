@@ -12,6 +12,8 @@ export interface Member {
     displayName: string;
     email: string;
     school?: string;
+    /** 学校简名（成员卡优先展示；为空时前台回落显示 school 全名） */
+    schoolAlias?: string;
     qq?: string;
     avatar?: string;
     background?: string;
@@ -85,6 +87,8 @@ export interface MemberFormState {
   displayName: string;
   email: string;
   school: string;
+  /** 学校简名（成员卡优先展示；为空时前台回落显示 school 全名） */
+  schoolAlias?: string;
   qq: string;
   avatar: string;
   background: string;
