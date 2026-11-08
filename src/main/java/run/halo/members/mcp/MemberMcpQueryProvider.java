@@ -6,7 +6,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 import org.springframework.beans.factory.ObjectProvider;
@@ -56,11 +55,6 @@ import run.halo.mcpserver.api.McpToolResult;
 public class MemberMcpQueryProvider extends AbstractMemberMcpToolProvider {
 
     private static final ObjectMapper EXPORT_MAPPER = new ObjectMapper();
-
-    /** 与自助提交 {@code MemberSubmitRequestValidator} 保持一致的邮箱/QQ 格式。 */
-    private static final Pattern EMAIL_PATTERN =
-        Pattern.compile("^[A-Za-z0-9+_.-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$");
-    private static final Pattern QQ_PATTERN = Pattern.compile("^\\d{5,12}$");
 
 
     private final MemberQueryService memberQueryService;
@@ -881,12 +875,12 @@ public class MemberMcpQueryProvider extends AbstractMemberMcpToolProvider {
     }
 
     private boolean isValidEmail(String email) {
-        return EMAIL_PATTERN.matcher(email).matches()
+        return securityService.isValidEmail(email)
             && !securityService.isTemporaryEmail(email);
     }
 
     private boolean isValidQq(String qq) {
-        return QQ_PATTERN.matcher(qq).matches();
+        return securityService.isValidQq(qq);
     }
 
 }

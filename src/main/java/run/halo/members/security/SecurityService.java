@@ -233,6 +233,42 @@ public class SecurityService {
         return background.startsWith("http://") || background.startsWith("https://");
     }
 
+    /** 邮箱格式口径：自助提交校验器、SafeEmail 注解与 MCP 工具共用，防止三处正则漂移。 */
+    public static final Pattern EMAIL_PATTERN =
+        Pattern.compile("^[A-Za-z0-9+_.-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$");
+
+    /** QQ 号口径：5-12 位数字。 */
+    public static final Pattern QQ_PATTERN = Pattern.compile("^\\d{5,12}$");
+
+    /**
+     * 验证邮箱格式是否合法。
+     *
+     * <p>只查格式，不查临时邮箱黑名单——是否允许临时邮箱由调用方按场景叠加
+     * {@link #isTemporaryEmail(String)}（自助提交与 MCP 不允许，SafeEmail 注解可配）。</p>
+     *
+     * @param email 邮箱
+     * @return true如果格式合法
+     */
+    public boolean isValidEmail(String email) {
+        if (!StringUtils.hasText(email)) {
+            return false;
+        }
+        return EMAIL_PATTERN.matcher(email).matches();
+    }
+
+    /**
+     * 验证 QQ 号是否合法：5-12 位数字。
+     *
+     * @param qq QQ号
+     * @return true如果合法
+     */
+    public boolean isValidQq(String qq) {
+        if (!StringUtils.hasText(qq)) {
+            return false;
+        }
+        return QQ_PATTERN.matcher(qq).matches();
+    }
+
     private Set<String> parseList(String value) {
         if (!StringUtils.hasText(value)) {
             return Set.of();

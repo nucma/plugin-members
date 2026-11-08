@@ -1,7 +1,5 @@
 package run.halo.members.validation;
 
-import java.util.regex.Pattern;
-
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.util.StringUtils;
 
@@ -16,10 +14,6 @@ import run.halo.members.security.SecurityService;
  * @since 2.0.0
  */
 public class SafeEmailValidator implements ConstraintValidator<SafeEmail, String> {
-    
-    private static final Pattern EMAIL_PATTERN = Pattern.compile(
-        "^[A-Za-z0-9+_.-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$"
-    );
     
     @Autowired
     private SecurityService securityService;
@@ -37,8 +31,8 @@ public class SafeEmailValidator implements ConstraintValidator<SafeEmail, String
             return false;
         }
         
-        // 基本格式验证
-        if (!EMAIL_PATTERN.matcher(email).matches()) {
+        // 基本格式验证（口径收口在 SecurityService）
+        if (!securityService.isValidEmail(email)) {
             context.disableDefaultConstraintViolation();
             context.buildConstraintViolationWithTemplate("邮箱格式不正确")
                 .addConstraintViolation();
