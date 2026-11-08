@@ -2,6 +2,7 @@ package run.halo.members.service;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -54,6 +55,8 @@ public class AiSchoolAffinityService implements SchoolAffinityService {
             .switchIfEmpty(Mono.error(new IllegalStateException("AI Foundation 未启用")))
             .flatMap(AiModelService::languageModel)
             .flatMap(model -> model.generateText(request))
+            // N15：模型调用必须有上限，否则一次 AI 卡死就占用端点线程并拖垮前端等待
+            .timeout(Duration.ofSeconds(30))
             .map(result -> parse(result.getText(), limited, effective))
             .onErrorResume(error -> {
                 log.warn("学校关联分析失败：{}", error.getMessage());
