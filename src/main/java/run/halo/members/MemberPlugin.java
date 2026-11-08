@@ -47,6 +47,17 @@ public class MemberPlugin extends BasePlugin {
             indexSpecs.add(IndexSpecs.<Member, String>single("spec.school", String.class)
                 .indexFunc(member -> member.getSpec() == null
                     ? null : StringUtils.trimToNull(member.getSpec().getSchool())));
+            // 认领令牌也要建索引：认领链接是匿名入口，validateToken 原来每次都全表扫成员。
+            // 令牌是 256 位随机串，索引条目数与成员数一一对应，不会膨胀。
+            indexSpecs.add(IndexSpecs.<Member, String>single("annotations.claimToken", String.class)
+                .indexFunc(member -> {
+                    var annotations = member.getMetadata().getAnnotations();
+                    if (annotations == null) {
+                        return null;
+                    }
+                    return StringUtils.trimToNull(annotations.get(
+                        run.halo.members.service.ClaimTokenService.CLAIM_TOKEN_ANNOTATION));
+                }));
         });
         schemeManager.register(MemberGroup.class);
         schemeManager.register(CronMemberSubmit.class);

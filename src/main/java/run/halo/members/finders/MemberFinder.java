@@ -26,11 +26,6 @@ public interface MemberFinder {
     Mono<ListResult<MemberVo>> listApprovedMemberList(@Nullable Integer page, @Nullable Integer size);
 
     /**
-     * 获取指定分组的成员
-     */
-    Flux<MemberVo> listMembersByGroup(String groupName);
-
-    /**
      * 获取所有分组
      */
     Flux<MemberGroupVo> listAllGroups();

@@ -46,7 +46,7 @@ const queryClient = useQueryClient();
 const selectedIncomplete = ref<string[]>([]);
 const selectedClaims = ref<string[]>([]);
 
-const { data: incompleteData, isLoading: incompleteLoading, refetch: refetchIncomplete } = useQuery<IncompleteMember[]>({
+const { data: incompleteData, isLoading: incompleteLoading, isError: incompleteError, refetch: refetchIncomplete } = useQuery<IncompleteMember[]>({
   queryKey: ["plugin:members:incomplete"],
   queryFn: async () => {
     const { data } = await axiosInstance.get(`${CLAIM_API_BASE}/members/-/incomplete`);
@@ -56,7 +56,7 @@ const { data: incompleteData, isLoading: incompleteLoading, refetch: refetchInco
 
 const incompleteMembers = computed(() => incompleteData.value || []);
 
-const { data: claimsData, isLoading: claimsLoading, refetch: refetchClaims } = useQuery<ClaimToken[]>({
+const { data: claimsData, isLoading: claimsLoading, isError: claimsError, refetch: refetchClaims } = useQuery<ClaimToken[]>({
   queryKey: ["plugin:members:claims"],
   queryFn: async () => {
     const { data } = await axiosInstance.get(`${CLAIM_API_BASE}/members/-/claims`);
@@ -171,16 +171,33 @@ const handleDistributeSelected = () => {
     Toast.warning("请先选择要分发认领链接的成员");
     return;
   }
-  if (!confirm(`确定要向 ${selectedIncomplete.value.length} 位成员发送认领链接邮件吗？邮件发送到成员可用的邮箱（登记邮箱或 QQ 号派生的 QQ 邮箱）；既无邮箱也无 QQ 号的成员会被跳过并在结果中列出。`)) {
-    return;
-  }
-  distributeMutation.mutate(selectedIncomplete.value);
+  Dialog.warning({
+    title: `向 ${selectedIncomplete.value.length} 位成员发送认领链接邮件？`,
+    description:
+      "邮件发送到成员可用的邮箱（登记邮箱或 QQ 号派生的 QQ 邮箱）；既无邮箱也无 QQ 号的成员会被跳过并在结果中列出。",
+    onConfirm: async () => {
+      try {
+        await distributeMutation.mutateAsync([...selectedIncomplete.value]);
+      } catch {
+        // onError 已提示，别把拒绝再抛回对话框
+      }
+    },
+  });
 };
 
 const handleInvalidate = (memberName: string) => {
-  if (confirm("确定要作废该认领链接吗？")) {
-    invalidateMutation.mutate(memberName);
-  }
+  Dialog.warning({
+    title: "作废该认领链接？",
+    description: "作废后成员手里的旧链接立即失效，需要重新生成才能认领。",
+    confirmType: "danger",
+    onConfirm: async () => {
+      try {
+        await invalidateMutation.mutateAsync(memberName);
+      } catch {
+        // onError 已提示
+      }
+    },
+  });
 };
 
 const handleBatchInvalidate = () => {
@@ -207,10 +224,37 @@ const handleBatchInvalidate = () => {
 const copyLink = (claim: ClaimToken) => {
   // 链接由服务端按站点外部地址生成，控制台域名可能与前台站点不同
   const link = claim.claimUrl || `${window.location.origin}/claim?token=${claim.token}`;
-  navigator.clipboard.writeText(link).then(() => {
-    Toast.success("链接已复制到剪贴板");
-  });
+  const done = () => Toast.success("链接已复制到剪贴板");
+  // 非安全上下文（http 站点或非 localhost）下 navigator.clipboard 是 undefined，
+  // 直接调用会抛 TypeError，先判存在再降级 execCommand。
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(link).then(done, () => copyViaExecCommand(link));
+  } else {
+    copyViaExecCommand(link);
+  }
 };
+
+function copyViaExecCommand(link: string) {
+  const textarea = document.createElement("textarea");
+  textarea.value = link;
+  textarea.setAttribute("readonly", "");
+  textarea.style.position = "fixed";
+  textarea.style.opacity = "0";
+  document.body.appendChild(textarea);
+  textarea.select();
+  let copied = false;
+  try {
+    copied = document.execCommand("copy");
+  } catch {
+    copied = false;
+  }
+  document.body.removeChild(textarea);
+  if (copied) {
+    Toast.success("链接已复制到剪贴板");
+  } else {
+    Toast.warning("复制失败，请从列表中手动复制链接");
+  }
+}
 
 const handleSelectAllIncomplete = () => {
   if (selectedIncomplete.value.length === incompleteMembers.value.length) {
@@ -300,44 +344,51 @@ const groupLabel = (item: { groupName?: string; groupDisplayName?: string }) =>
 
       <VLoading v-if="incompleteLoading" />
 
+      <div v-else-if="incompleteError" class="p-8 text-center">
+        <p class="text-gray-500">加载失败：可能是无权限或服务异常</p>
+        <VButton size="sm" class="mt-3" @click="refetchIncomplete()">重试</VButton>
+      </div>
+
       <div v-else-if="incompleteMembers.length === 0" class="p-8 text-center text-gray-500">
         所有成员的 QQ 链接信息已完善
       </div>
 
-      <table v-else class="w-full">
-        <thead class="bg-gray-50 text-xs text-gray-500 uppercase">
-          <tr>
-            <th class="px-4 py-3 text-left w-8"></th>
-            <th class="px-4 py-3 text-left">成员</th>
-            <th class="px-4 py-3 text-left">QQ</th>
-            <th class="px-4 py-3 text-left">邮箱</th>
-            <th class="px-4 py-3 text-left">学校</th>
-            <th class="px-4 py-3 text-left">分组</th>
-          </tr>
-        </thead>
-        <tbody class="divide-y">
-          <tr v-for="member in incompleteMembers" :key="member.memberName" class="hover:bg-gray-50">
-            <td class="px-4 py-3">
-              <input
-                type="checkbox"
-                :value="member.memberName"
-                v-model="selectedIncomplete"
-              />
-            </td>
-            <td class="px-4 py-3">
-              <div class="font-medium">{{ member.displayName }}</div>
-              <div class="text-xs text-gray-500">{{ member.memberName }}</div>
-            </td>
-            <td class="px-4 py-3 text-sm">{{ member.qq || "-" }}</td>
-            <td class="px-4 py-3 text-sm font-mono">
-              <span v-if="member.targetEmail">{{ member.targetEmail }}</span>
-              <span v-else class="text-red-600">无可用邮箱</span>
-            </td>
-            <td class="px-4 py-3 text-sm">{{ member.school || "-" }}</td>
-            <td class="px-4 py-3 text-sm">{{ groupLabel(member) }}</td>
-          </tr>
-        </tbody>
-      </table>
+      <div v-else class="overflow-x-auto">
+        <table class="w-full">
+          <thead class="bg-gray-50 text-xs text-gray-500 uppercase">
+            <tr>
+              <th class="px-4 py-3 text-left w-8"></th>
+              <th class="px-4 py-3 text-left">成员</th>
+              <th class="px-4 py-3 text-left">QQ</th>
+              <th class="px-4 py-3 text-left">邮箱</th>
+              <th class="px-4 py-3 text-left">学校</th>
+              <th class="px-4 py-3 text-left">分组</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y">
+            <tr v-for="member in incompleteMembers" :key="member.memberName" class="hover:bg-gray-50">
+              <td class="px-4 py-3">
+                <input
+                  type="checkbox"
+                  :value="member.memberName"
+                  v-model="selectedIncomplete"
+                />
+              </td>
+              <td class="px-4 py-3">
+                <div class="font-medium">{{ member.displayName }}</div>
+                <div class="text-xs text-gray-500">{{ member.memberName }}</div>
+              </td>
+              <td class="px-4 py-3 text-sm">{{ member.qq || "-" }}</td>
+              <td class="px-4 py-3 text-sm font-mono">
+                <span v-if="member.targetEmail">{{ member.targetEmail }}</span>
+                <span v-else class="text-red-600">无可用邮箱</span>
+              </td>
+              <td class="px-4 py-3 text-sm">{{ member.school || "-" }}</td>
+              <td class="px-4 py-3 text-sm">{{ groupLabel(member) }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
     </div>
 
     <!-- 已生成的认领链接 -->
@@ -372,72 +423,79 @@ const groupLabel = (item: { groupName?: string; groupDisplayName?: string }) =>
 
       <VLoading v-if="claimsLoading" />
 
+      <div v-else-if="claimsError" class="p-8 text-center">
+        <p class="text-gray-500">加载失败：可能是无权限或服务异常</p>
+        <VButton size="sm" class="mt-3" @click="refetchClaims()">重试</VButton>
+      </div>
+
       <div v-else-if="claims.length === 0" class="p-8 text-center text-gray-500">
         暂无已生成的认领链接
       </div>
 
-      <table v-else class="w-full">
-        <thead class="bg-gray-50 text-xs text-gray-500 uppercase">
-          <tr>
-            <th class="px-4 py-3 text-left w-8"></th>
-            <th class="px-4 py-3 text-left">成员</th>
-            <th class="px-4 py-3 text-left">分组</th>
-            <th class="px-4 py-3 text-left">QQ</th>
-            <th class="px-4 py-3 text-left">过期时间</th>
-            <th class="px-4 py-3 text-left">状态</th>
-            <th class="px-4 py-3 text-right">操作</th>
-          </tr>
-        </thead>
-        <tbody class="divide-y">
-          <tr v-for="claim in claims" :key="claim.memberName" class="hover:bg-gray-50">
-            <td class="px-4 py-3">
-              <input
-                type="checkbox"
-                :value="claim.memberName"
-                v-model="selectedClaims"
-              />
-            </td>
-            <td class="px-4 py-3">
-              <div class="font-medium">{{ claim.displayName }}</div>
-              <div class="text-xs text-gray-500">{{ claim.memberName }}</div>
-            </td>
-            <td class="px-4 py-3 text-sm">{{ groupLabel(claim) }}</td>
-            <td class="px-4 py-3 text-sm">{{ claim.qq || "-" }}</td>
-            <td class="px-4 py-3 text-sm">
-              {{ claim.expiresAt ? formatDatetime(claim.expiresAt) : "-" }}
-            </td>
-            <td class="px-4 py-3">
-              <span
-                v-if="claim.expired"
-                class="px-2 py-1 text-xs rounded-full bg-red-100 text-red-700"
-              >
-                已过期
-              </span>
-              <span v-else class="px-2 py-1 text-xs rounded-full bg-green-100 text-green-700">
-                有效
-              </span>
-            </td>
-            <td class="px-4 py-3 text-right">
-              <VSpace>
-                <VButton
-                  size="xs"
-                  type="secondary"
-                  @click="copyLink(claim)"
+      <div v-else class="overflow-x-auto">
+        <table class="w-full">
+          <thead class="bg-gray-50 text-xs text-gray-500 uppercase">
+            <tr>
+              <th class="px-4 py-3 text-left w-8"></th>
+              <th class="px-4 py-3 text-left">成员</th>
+              <th class="px-4 py-3 text-left">分组</th>
+              <th class="px-4 py-3 text-left">QQ</th>
+              <th class="px-4 py-3 text-left">过期时间</th>
+              <th class="px-4 py-3 text-left">状态</th>
+              <th class="px-4 py-3 text-right">操作</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y">
+            <tr v-for="claim in claims" :key="claim.memberName" class="hover:bg-gray-50">
+              <td class="px-4 py-3">
+                <input
+                  type="checkbox"
+                  :value="claim.memberName"
+                  v-model="selectedClaims"
+                />
+              </td>
+              <td class="px-4 py-3">
+                <div class="font-medium">{{ claim.displayName }}</div>
+                <div class="text-xs text-gray-500">{{ claim.memberName }}</div>
+              </td>
+              <td class="px-4 py-3 text-sm">{{ groupLabel(claim) }}</td>
+              <td class="px-4 py-3 text-sm">{{ claim.qq || "-" }}</td>
+              <td class="px-4 py-3 text-sm">
+                {{ claim.expiresAt ? formatDatetime(claim.expiresAt) : "-" }}
+              </td>
+              <td class="px-4 py-3">
+                <span
+                  v-if="claim.expired"
+                  class="px-2 py-1 text-xs rounded-full bg-red-100 text-red-700"
                 >
-                  复制链接
-                </VButton>
-                <VButton
-                  size="xs"
-                  type="danger"
-                  @click="handleInvalidate(claim.memberName)"
-                >
-                  作废
-                </VButton>
-              </VSpace>
-            </td>
-          </tr>
-        </tbody>
-      </table>
+                  已过期
+                </span>
+                <span v-else class="px-2 py-1 text-xs rounded-full bg-green-100 text-green-700">
+                  有效
+                </span>
+              </td>
+              <td class="px-4 py-3 text-right">
+                <VSpace>
+                  <VButton
+                    size="xs"
+                    type="secondary"
+                    @click="copyLink(claim)"
+                  >
+                    复制链接
+                  </VButton>
+                  <VButton
+                    size="xs"
+                    type="danger"
+                    @click="handleInvalidate(claim.memberName)"
+                  >
+                    作废
+                  </VButton>
+                </VSpace>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
     </div>
   </div>
 </template>

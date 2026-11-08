@@ -4,6 +4,32 @@
 
 ---
 
+## [0.0.14] - 2026-11-08
+
+*影响面：控制台后台的加载失败反馈、翻页体验、复制链接兼容性，以及认领令牌查询与两处死代码清理。均为审查报告（2026-11-08）整改，接口与数据格式不变。*
+
+### 修复（小）
+
+- **认领令牌验证改走索引**：`ClaimTokenService.validateToken` 原来每次认领都全表 list 成员再内存比对，成员越多越慢；现为 `annotations.claimToken` 注册 `IndexSpecs` 并改索引查询。索引查询异常时回退全表扫描（认领链接不因索引问题失效），但「查不到」不触发回退，避免无效令牌成为全表扫描入口。
+- **控制台加载失败不再伪装成空列表**：成员列表、认领链接管理、自助提交列表、撤回记录、定时任务五处补 `isError` 分支，403/500 显示「可能是无权限或服务异常 + 重试」；此前一律渲染成「暂无数据」。
+- **复制认领链接兼容非安全上下文**：`navigator.clipboard` 在 http 站点为 undefined 会直接抛错，现降级 `document.execCommand('copy')`，仍失败提示手动复制。
+- **原生 confirm 换成 Halo 对话框**：邮件分发与单条作废两处改 `Dialog.warning`，作废样式为 danger 且请求期间保持加载态。
+- **翻页/改筛选不再闪空表**：自助提交列表加 `keepPreviousData`（vue-query v4 参数名）。
+- **组内切换箭头可键盘操作**：成员卡的「上一个/下一个」由 `<span @click>` 换成 `<button type="button">`，补 `aria-label`。
+- **认领管理两张表加横向滚动容器**：窄屏不再顶破卡片。
+
+### 清理（小）
+
+- 删掉零调用的 `MemberFinder#listMembersByGroup`（接口 + 实现，含传 null 会 NPE 的隐患）与空的 `MemberReconciler#cleanDeprecatedPurposeField`（只打一条 debug 日志、注释却承诺清理数据）。
+- 删掉控制台 API 客户端里从未调用的 `exportCsv` / `exportJson` 死接口。
+- 成员列表轮询：有成员/分组正在删除时的全量重拉由 1s 降到 3s，后台标签页默认不轮询。
+
+### 依赖（小）
+
+- **vue-router 升到 ^5.4.0**：构建时 `vue-router` 被外置给 Halo 宿主（Halo 2.27 的 Console 提供 5.1.0），本地依赖只决定类型检查口径；升到同大版本后不再出现「provider 4.6.4 / host 5.1.0 跨大版本」的构建警告。代码里仅一处 `router.push(...)`，`pnpm typecheck` 通过。
+
+---
+
 ## [0.0.13] - 2026-11-08
 
 *影响面：学校关联分析（AI）调用超时。来自关系网专项核实 N15。*
