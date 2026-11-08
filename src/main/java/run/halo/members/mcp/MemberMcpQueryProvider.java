@@ -235,6 +235,10 @@ public class MemberMcpQueryProvider extends AbstractMemberMcpToolProvider {
                 validateProfileField("school", school, securityService::isValidSchoolName);
                 validateProfileField("email", email, this::isValidEmail);
                 validateProfileField("qq", qq, this::isValidQq);
+                validateProfileField("groupName", groupName, securityService::isValidGroupName);
+                // background 允许传 null 表示清除，非空时才做格式校验
+                validateProfileField("background", hasBackground ? backgroundInput : null,
+                    securityService::isValidBackground);
                 final String joinedAt;
                 if (!hasJoinedAt) {
                     joinedAt = null;
@@ -410,6 +414,7 @@ public class MemberMcpQueryProvider extends AbstractMemberMcpToolProvider {
                 }
                 // 批量写同样要过字段校验，不能绕过公示页的 XSS 加固
                 validateProfileField("school", school, securityService::isValidSchoolName);
+                validateProfileField("groupName", groupName, securityService::isValidGroupName);
                 final String friendLink;
                 if (!hasFriendLink) {
                     friendLink = null;

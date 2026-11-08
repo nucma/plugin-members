@@ -1,5 +1,6 @@
 package run.halo.members;
 
+import java.time.Duration;
 import java.util.Map;
 import java.util.Optional;
 
@@ -45,6 +46,12 @@ import static run.halo.members.MemberConstant.USER_MEMBER_CLAIM_LINK;
 @Component
 @RequiredArgsConstructor
 public class NotificationReasonPublisher {
+
+    /**
+     * 通知发布超时上限。通知中心卡住时不能让异步线程无限 pending，
+     * 与 {@code MemberWithdrawEndpoint#NOTIFY_TIMEOUT} 保持同一口径。
+     */
+    private static final Duration NOTIFY_TIMEOUT = Duration.ofSeconds(10);
 
     private final ExtensionClient client;
     private final SettingConfigMember settingConfigMember;
@@ -222,7 +229,7 @@ public class NotificationReasonPublisher {
                     builder.attributes(ReasonDataConverter.toAttributeMap(attributes))
                         .author(UserIdentity.anonymousWithEmail(spec.getEmail()))
                         .subject(reasonSubject);
-                }).block();
+                }).timeout(NOTIFY_TIMEOUT).block();
         }
 
         @Builder
@@ -264,7 +271,7 @@ public class NotificationReasonPublisher {
                     builder.attributes(ReasonDataConverter.toAttributeMap(attributes))
                         .author(UserIdentity.anonymousWithEmail(email))
                         .subject(reasonSubject);
-                }).block();
+                }).timeout(NOTIFY_TIMEOUT).block();
         }
 
         @Builder
@@ -309,7 +316,7 @@ public class NotificationReasonPublisher {
                     builder.attributes(ReasonDataConverter.toAttributeMap(attributes))
                         .author(UserIdentity.anonymousWithEmail(email))
                         .subject(reasonSubject);
-                }).block();
+                }).timeout(NOTIFY_TIMEOUT).block();
         }
 
         @Builder
@@ -353,7 +360,7 @@ public class NotificationReasonPublisher {
                     builder.attributes(ReasonDataConverter.toAttributeMap(attributes))
                         .author(UserIdentity.anonymousWithEmail(email))
                         .subject(reasonSubject);
-                }).block();
+                }).timeout(NOTIFY_TIMEOUT).block();
         }
 
         @Builder
@@ -398,7 +405,7 @@ public class NotificationReasonPublisher {
                     builder.attributes(ReasonDataConverter.toAttributeMap(attributes))
                         .author(UserIdentity.anonymousWithEmail(email))
                         .subject(reasonSubject);
-                }).block();
+                }).timeout(NOTIFY_TIMEOUT).block();
         }
 
         @Builder

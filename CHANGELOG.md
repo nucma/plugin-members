@@ -4,6 +4,18 @@
 
 ---
 
+## [0.0.11] - 2026-11-08
+
+*影响面：成员通知发布稳定性、认领发码链路超时、MCP 工具字段校验补漏。均为审查报告（2026-11-08）整改。*
+
+### 修复（小）
+
+- **通知发布无超时**：`NotificationReasonPublisher` 5 处 `block()` 全部加 10 秒上限（`NOTIFY_TIMEOUT`），通知中心不可用时不再无限挂起调用方。
+- **认领发码超时**：`MemberClaimEndpoint.publishClaimCode` 的订阅 + 发码链路补 `timeout`，行为与提现通知同口径。
+- **MCP 校验补漏**：`update_member` 补 `groupName` / `background` 校验（新方法 `isValidGroupName` / `isValidBackground` 下沉 `SecurityService`），`displayName` 补 2–50 长度上限，与自助提交（`MemberSubmitRequestValidator`）同口径；`batch_update_members` 接线同一批校验。
+
+---
+
 ## [0.0.10] - 2026-11-08
 
 *影响面：成员提现通知的稳定性、MCP 工具 update_member / batch_update_members 的字段校验。*

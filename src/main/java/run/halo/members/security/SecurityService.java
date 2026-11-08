@@ -189,8 +189,48 @@ public class SecurityService {
         if (!StringUtils.hasText(displayName)) {
             return false;
         }
+        // 长度与自助提交同口径：2-50 字符（此前只查字符集，长度无上限）
+        if (displayName.length() < 2 || displayName.length() > 50) {
+            return false;
+        }
         Pattern pattern = Pattern.compile("^[\\u4e00-\\u9fa5a-zA-Z0-9\\s\\-_]+$");
         return pattern.matcher(displayName).matches();
+    }
+
+    /**
+     * 验证成员分组名是否合法：非空、1-50 字符、不含控制字符。
+     *
+     * <p>MCP 直写与自助提交共用此口径，防止控制符/超长字符串经由
+     * {@code groupName} 直达公示页与工作证。</p>
+     *
+     * @param groupName 分组名
+     * @return true如果合法
+     */
+    public boolean isValidGroupName(String groupName) {
+        if (!StringUtils.hasText(groupName)) {
+            return false;
+        }
+        if (groupName.length() > 50) {
+            return false;
+        }
+        return !groupName.matches(".*\\p{Cntrl}.*");
+    }
+
+    /**
+     * 验证成员工作证背景图地址是否合法：允许空（表示清除）；
+     * 非空时必须是 http(s) 链接、不超过 500 字符且不含控制字符。
+     *
+     * @param background 背景图地址
+     * @return true如果合法
+     */
+    public boolean isValidBackground(String background) {
+        if (background == null || background.isBlank()) {
+            return true;
+        }
+        if (background.length() > 500 || background.matches(".*\\p{Cntrl}.*")) {
+            return false;
+        }
+        return background.startsWith("http://") || background.startsWith("https://");
     }
 
     private Set<String> parseList(String value) {
