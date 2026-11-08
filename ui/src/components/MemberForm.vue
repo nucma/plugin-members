@@ -24,6 +24,7 @@ const data = ref<MemberFormState>({
   displayName: "",
   email: "",
   school: "",
+  schoolAlias: "",
   qq: "",
   avatar: "",
   background: "",
@@ -147,6 +148,7 @@ async function onSubmit() {
 
         <FormKit type="text" name="displayName" v-model="data.displayName" validation="required" label="账号名称" help="例如：清华大学表白墙" />
         <FormKit type="text" name="school" v-model="data.school" validation="required" label="所属学校" help="例如：清华大学" />
+        <FormKit type="text" name="schoolAlias" v-model="data.schoolAlias" label="学校简名" help="选填。前台成员卡片的学校名优先显示简名，留空则显示全称；用于一行多列的紧凑布局下避免长校名被截断" />
         <FormKit type="datetime-local" name="joinedAt" v-model="data.joinedAt" label="加入时间" help="用于成员排序与加入时间展示；留空则使用创建时间" />
         <FormKit type="text" name="qqFriendLink" v-model="data.qqFriendLink" label="QQ加好友链接" help="需为 qm.qq.com 的官方链接（/q/ 或 /cgi-bin/qm/qr），可通过上传二维码自动获取" />
         <div class=":uno: py-2">

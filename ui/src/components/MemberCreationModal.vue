@@ -35,6 +35,7 @@ const { mutate, isPending } = useMutation({
         displayName: data.displayName,
         email: data.email,
         school: data.school,
+        schoolAlias: data.schoolAlias || undefined,
         qq: data.qq,
         avatar: qqAvatar(data.qq),
         background: data.background,

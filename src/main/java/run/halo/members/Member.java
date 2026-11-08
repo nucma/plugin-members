@@ -29,6 +29,9 @@ public class Member extends AbstractExtension {
         @Schema(description = "账号所属学校")
         private String school;
 
+        @Schema(description = "学校简名（备注），前台展示优先使用；为空时回退学校全称")
+        private String schoolAlias;
+
         @Schema(description = "QQ号")
         private String qq;
 
