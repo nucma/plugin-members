@@ -54,7 +54,7 @@ const canManage = computed(() => can("plugin:members:manage"));
 const approvingName = ref<string>();
 const rejectingName = ref<string>();
 
-const { data, isLoading, isFetching, refetch } = useQuery<WithdrawRecordList>({
+const { data, isLoading, isFetching, isError, refetch } = useQuery<WithdrawRecordList>({
   queryKey: [QK_WITHDRAW_REQUESTS],
   // 这个接口只有 manage 能读：权限不足时干脆不发请求，避免控制台刷一屏 403。
   enabled: () => canManage.value,
@@ -159,6 +159,12 @@ function recordStatus(record: WithdrawRecord) {
     </template>
 
     <div v-if="isLoading" class=":uno: py-16"><VLoading /></div>
+    <div v-else-if="isError" class=":uno: py-16 text-center text-sm text-gray-500">
+      撤回记录加载失败：可能是无权限或服务异常
+      <div class=":uno: mt-3">
+        <VButton size="sm" @click="refetch()">重试</VButton>
+      </div>
+    </div>
     <VEmpty
       v-else-if="!data?.items?.length"
       title="暂无撤回或下架记录"

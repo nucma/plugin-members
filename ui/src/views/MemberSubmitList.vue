@@ -101,9 +101,13 @@ const {
   data: membersData,
   isLoading,
   isFetching,
+  isError,
   refetch,
 } = useQuery({
   queryKey: [QK_MEMBER_SUBMITS, page, size, selectedStatus, selectedGroup, keyword, selectedSort],
+  // 换页/改筛选时保留上一页数据，避免表格先清空再填充导致的高度跳动与闪白
+  // vue-query v4 的参数名是 keepPreviousData（v5 才改成 placeholderData 搭配函数）
+  keepPreviousData: true,
   queryFn: async () => {
     const { data } = await membersBatchApiClient.member.list({
       page: page.value,
@@ -350,6 +354,12 @@ function deleteMember(member: Member) {
     </div>
 
     <div v-if="isLoading" class=":uno: py-16"><VLoading /></div>
+    <div v-else-if="isError" class=":uno: py-16 text-center text-sm text-gray-500">
+      申请列表加载失败：可能是无权限或服务异常
+      <div class=":uno: mt-3">
+        <VButton size="sm" @click="refetch()">重试</VButton>
+      </div>
+    </div>
     <VEmpty
       v-else-if="!members.length"
       title="当前没有成员申请"

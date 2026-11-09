@@ -48,21 +48,26 @@ const sortFilterOptions = [
   { label: "名称 Z-A", value: "name-desc" },
 ];
 
-const { data, isLoading, isFetching, refetch } = useQuery<GroupWithMembers[]>({
+const { data, isLoading, isFetching, isError, refetch } = useQuery<GroupWithMembers[]>({
   queryKey: [QK_GROUPED_MEMBERS, selectedStatusFilter, selectedSortFilter],
   queryFn: async () => {
     const { data: groupsData } = await membersCoreApiClient.memberGroup.list();
+    // 控制台分组是纯前端聚合：必须拿到全量成员才能按分组归堆，
+    // 服务端没有「按分组聚合成员」的接口，分页拉取会让分组统计失真。
+    // 当前站点规模（个位数到百级成员）下全量一次可接受；状态与排序已下推服务端。
     const params: Record<string, unknown> = { page: 1, size: 10000 };
     if (selectedStatusFilter.value !== "all") params.status = selectedStatusFilter.value;
     params.sort = selectedSortFilter.value;
     const { data: membersData } = await membersBatchApiClient.member.list(params);
     return groupMembers(groupsData.items || [], membersData.items || []);
   },
+  // 有成员/分组正在删除时轮询反映进度。1s 全量重拉太重，降到 3s；
+  // 后台标签页默认暂停轮询（refetchIntervalInBackground=false）。
   refetchInterval: (data) => {
     const hasDeleting = data?.some((g) =>
       g.members.some((m: Member) => !!m.metadata.deletionTimestamp)
     ) || data?.some((g) => !!g.group?.metadata.deletionTimestamp);
-    return hasDeleting ? 1000 : false;
+    return hasDeleting ? 3000 : false;
   },
 });
 
@@ -121,6 +126,16 @@ const filteredGroups = computed(() => data.value || []);
     </div>
 
     <VLoading v-if="isLoading" />
+
+    <div
+      v-else-if="isError"
+      class=":uno: border border-gray-200 rounded-lg border-dashed bg-white py-12 text-center text-sm text-gray-500"
+    >
+      成员列表加载失败：可能是无权限或服务异常
+      <div class=":uno: mt-3">
+        <VButton size="sm" @click="refetch()">重试</VButton>
+      </div>
+    </div>
 
     <div class=":uno: space-y-4" v-else-if="filteredGroups.length">
       <MembersCard

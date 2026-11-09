@@ -4,6 +4,131 @@
 
 ---
 
+## [0.0.15] - 2026-11-09
+
+*影响面：成员数据模型新增「学校简名」字段，控制台创建/编辑成员表单可填写；前台主题成员卡将优先展示简名。*
+
+### 新增（中）
+
+- **成员 `spec.schoolAlias`（学校简名）**：成员卡优先展示的简称（例如「清华」），留空时前台回落显示「所属学校」全名。控制台「创建成员」「编辑成员」表单新增「学校简名」输入项（可空），编辑走 JSON Patch 持久化。该字段为可选展示字段，不参与提交校验、认领流程与统计口径；前台成员卡展示需 theme-nucma 0.0.25+。
+
+
+
+*影响面：控制台后台的加载失败反馈、翻页体验、复制链接兼容性，以及认领令牌查询与两处死代码清理。均为审查报告（2026-11-08）整改，接口与数据格式不变。*
+
+### 修复（小）
+
+- **认领令牌验证改走索引**：`ClaimTokenService.validateToken` 原来每次认领都全表 list 成员再内存比对，成员越多越慢；现为 `annotations.claimToken` 注册 `IndexSpecs` 并改索引查询。索引查询异常时回退全表扫描（认领链接不因索引问题失效），但「查不到」不触发回退，避免无效令牌成为全表扫描入口。
+- **控制台加载失败不再伪装成空列表**：成员列表、认领链接管理、自助提交列表、撤回记录、定时任务五处补 `isError` 分支，403/500 显示「可能是无权限或服务异常 + 重试」；此前一律渲染成「暂无数据」。
+- **复制认领链接兼容非安全上下文**：`navigator.clipboard` 在 http 站点为 undefined 会直接抛错，现降级 `document.execCommand('copy')`，仍失败提示手动复制。
+- **原生 confirm 换成 Halo 对话框**：邮件分发与单条作废两处改 `Dialog.warning`，作废样式为 danger 且请求期间保持加载态。
+- **翻页/改筛选不再闪空表**：自助提交列表加 `keepPreviousData`（vue-query v4 参数名）。
+- **组内切换箭头可键盘操作**：成员卡的「上一个/下一个」由 `<span @click>` 换成 `<button type="button">`，补 `aria-label`。
+- **认领管理两张表加横向滚动容器**：窄屏不再顶破卡片。
+
+### 清理（小）
+
+- 删掉零调用的 `MemberFinder#listMembersByGroup`（接口 + 实现，含传 null 会 NPE 的隐患）与空的 `MemberReconciler#cleanDeprecatedPurposeField`（只打一条 debug 日志、注释却承诺清理数据）。
+- 删掉控制台 API 客户端里从未调用的 `exportCsv` / `exportJson` 死接口。
+- 成员列表轮询：有成员/分组正在删除时的全量重拉由 1s 降到 3s，后台标签页默认不轮询。
+
+### 依赖（小）
+
+- **vue-router 升到 ^5.4.0**：构建时 `vue-router` 被外置给 Halo 宿主（Halo 2.27 的 Console 提供 5.1.0），本地依赖只决定类型检查口径；升到同大版本后不再出现「provider 4.6.4 / host 5.1.0 跨大版本」的构建警告。代码里仅一处 `router.push(...)`，`pnpm typecheck` 通过。
+
+---
+
+## [0.0.13] - 2026-11-08
+
+*影响面：学校关联分析（AI）调用超时。来自关系网专项核实 N15。*
+
+### 修复（小）
+
+- **AI 关系分析加 30s 超时**：`AiSchoolAffinityService` 模型调用链加 `timeout(30s)`，超时按「分析失败」降级为空结果（前端显示 AI 不可用，失败不缓存可重试），不再出现 AI 卡死拖住端点与前端等待的情况。
+
+---
+
+## [0.0.12] - 2026-11-08
+
+*影响面：成员撤回接口的线程占用与邮件/QQ 校验口径。均为审查报告（2026-11-08）D7/D8 整改，接口行为与响应内容不变。*
+
+### 变更（小）
+
+- **撤回通知改响应式链**：`MemberWithdrawEndpoint` 的验证码 / 待审 / 自动通过三类通知从「逐步 `block()`（最坏串行 3-4 段、单请求可占 boundedElastic 线程约 40-50 秒）」改为 `subscribe → then(emit)` 响应式链 + 整链单 `timeout(10s)`；配置读取在撤回主流程只读一次并传参复用，删掉通知方法内部的重复读取。通知失败语义不变：验证码场景作废验证码并回 502，撤回主流程只记日志不吞结果。
+- **邮箱/QQ 校验收口**：格式正则三处复制（MCP / 自助提交校验器 / `SafeEmail` 注解）收口 `SecurityService.isValidEmail` / `isValidQq`（常量 `EMAIL_PATTERN` / `QQ_PATTERN`），防漂移；MCP 的临时邮箱拦截逻辑保持不变。
+
+---
+
+## [0.0.11] - 2026-11-08
+
+*影响面：成员通知发布稳定性、认领发码链路超时、MCP 工具字段校验补漏。均为审查报告（2026-11-08）整改。*
+
+### 修复（小）
+
+- **通知发布无超时**：`NotificationReasonPublisher` 5 处 `block()` 全部加 10 秒上限（`NOTIFY_TIMEOUT`），通知中心不可用时不再无限挂起调用方。
+- **认领发码超时**：`MemberClaimEndpoint.publishClaimCode` 的订阅 + 发码链路补 `timeout`，行为与提现通知同口径。
+- **MCP 校验补漏**：`update_member` 补 `groupName` / `background` 校验（新方法 `isValidGroupName` / `isValidBackground` 下沉 `SecurityService`），`displayName` 补 2–50 长度上限，与自助提交（`MemberSubmitRequestValidator`）同口径；`batch_update_members` 接线同一批校验。
+
+---
+
+## [0.0.10] - 2026-11-08
+
+*影响面：成员提现通知的稳定性、MCP 工具 update_member / batch_update_members 的字段校验。*
+
+### 修复（小）
+
+- **提现通知超时与异常隔离**：`MemberWithdrawEndpoint` 所有通知调用的 `.block()` 加 10 秒超时（`NOTIFY_TIMEOUT`），并 try-catch 包裹通知调用，通知失败（超时 / 网络异常）不影响主提现流程。
+
+### 变更（小）
+
+- **MCP 字段校验**：`MemberMcpQueryProvider` 的 `update_member` 复用 `SecurityService` 校验 displayName / email / school / qq，`batch_update_members` 校验 school，非法值（控制符、表情、超长、畸形邮箱）拒写入公示卡片，与自助提交 / 认领口径统一。
+
+### 说明
+
+- `./gradlew test` 全绿（测试构造更新为 7 参以匹配注入 SecurityService）。
+
+---
+
+## [0.0.9] - 2026-11-06
+
+*影响面：临时邮箱检测、成员自助认领的昵称/学校校验、学校关联分析接口的缓存与限流。*
+
+### 安全
+
+- **临时邮箱域名清单扩充**：`SecurityService.isTemporaryEmail` 原先只硬编码 6 个域名（`10minutemail.com` / `mailinator.com`…），临时邮箱服务别名成百上千，轻易绕过。现扩充到 50+ 知名域名（含 `guerrillamail` 的 `sharklasers.com` 等别名），并修正两处边界：无 `@` 或 `@` 后为空的畸形输入不再把整串当域名去比；域名去掉末尾 FQDN 点再比对。清单改用 `HashSet(List.of(...))`，避免 `Set.of` 遇重复元素抛异常导致整个类静态初始化失败。黑名单仍非唯一防线，配合验证码 + 限流构成纵深防御。
+- **学校关联分析接口防缓存击穿烧钱**：`SchoolAffinityEndpoint` 匿名可访问，每次 30 分钟缓存过期后的第一个请求会触发真实大模型调用，而缓存是单个 `volatile` 字段、无锁无单飞——过期瞬间 N 个并发请求会同时发起 N 次 LLM 调用。现改为「单飞」：同一签名的并发请求共享一个在途 Mono，只有第一个订阅者真正调用大模型，其余复用；失败不写缓存；另对匿名接口加 IP 限流（10 次/10 分钟），防被当免费 LLM 刷。
+
+### 变更
+
+- **认领昵称/学校校验与自助提交口径统一**：认领路径 `applyProfile` 原先只查「非空 + 长度」，会放行控制符、表情等非法字符进入公示卡片，与成员自助提交（查字符集 + 长度）两套口径。现昵称、学校都复用 `SecurityService` 的字符集校验（昵称放宽到 100 字上限，学校查长度 + 字符集）。
+
+### 说明
+
+- 新增 `SecurityService.isValidDisplayName`，与 `MemberSubmitRequestValidator` 的 `DISPLAY_NAME_PATTERN` 一致。
+- `./gradlew test` 202 个测试全部通过。
+
+---
+
+## [0.0.8] - 2026-11-06
+
+*影响面：认领链接管理接口与权限、全部错误响应体、MCP 工具实现（工具清单不变）。*
+
+### 安全
+
+- **认领令牌可被未登录访客整表拉走**：「列出认领令牌」「信息不完整的成员」两条 GET 端点原先与匿名认领流程一起放在 `api.plugin.halo.run` 分组。Halo 核心的 `role-template-public-apis` 对该分组授的是通配 `resources: ["*"]` + `verbs: ["get", "list"]`——也就是**插件自己写什么规则都拦不住这个分组下的任何 GET**。结果是任何访客访问 `GET /apis/api.plugin.halo.run/v1alpha1/plugins/PluginMembers/claims` 都能拿到全部成员的认领令牌和现成的认领链接（令牌等于成员身份凭证），而同一组路由的生成/作废反倒会被 RBAC 拦住，形成"看得见、改不了"的假象，很容易测不出问题。现在把这 5 条管理路由整体搬到 `api.member.plugin.halo.run`：该分组没有核心通配规则，匿名访问直接被拦成登录跳转，登录用户还要过角色模板里 `members/claim*` 的规则。认证后的管理端调用路径同步改为 `/apis/api.member.plugin.halo.run/v1alpha1/members/-/claims`（列表）、`.../members/-/incomplete`、`.../members/-/claims-generate`、`.../members/-/claims-distribute`、`DELETE .../members/{name}/claim`。
+
+### 变更
+
+- **错误响应统一为一种形态**：此前同一个插件里有 5 套写法（problem+json、跨类复用的内嵌 record、两份各自的 `ErrorResponse{message}`、`{success:false,message}`、以及 `{code,message,details,timestamp}`），前端只能按端点猜字段。现在统一为 RFC 7807：`type` / `title` / `status` / `detail` 四个标准字段，`code` / `errors` / `traceId` / `timestamp` 作为扩展字段**平铺在顶层**（不嵌套子对象）。**升级提示**：如果主题或第三方脚本读过旧的 `message` 字段，要改读 `detail`（本仓主题侧已同步，见主题 0.0.13）。
+- **MCP 工具实现按域拆成 5 个 provider**：原来 2,664 行的单文件拆为成员查询 / 分组 / 审核 / 认领 / 统计五个类，加共用基类与 `MemberMcpAudit`（统计与巡检共用同一套判定，避免两边口径漂移）。`mcp-tool-provider` 扩展点是多实例扩展，拆分后**工具名、参数与返回结构完全不变**。
+
+### 说明
+
+- 认领令牌仍以明文存进成员注解。这是有意保留的：管理端要能把链接整条复制出来重新分发，存散列就变成"只在生成时显示一次"，与现有运营流程冲突。可控之处在别处——令牌 256 位随机、默认 7 天过期、可按成员作废，读取它的接口已全部收进需要登录的 `api.member` 分组，公开端点只回裁剪过的 metadata、不回注解。理由与边界写进了 `ClaimTokenService` 的注释。
+- `CONTRIBUTING.md` 里指向工作区外脚本的路径改成了 Halo 官方《插件开发 · 本地调试》，单独 clone 仓库也能照做。
+
+---
+
 ## [0.0.6] - 2026-11-03
 
 ### 修复

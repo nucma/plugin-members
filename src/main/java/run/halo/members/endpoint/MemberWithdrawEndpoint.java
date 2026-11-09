@@ -55,6 +55,15 @@ public class MemberWithdrawEndpoint {
     /** 撤回原因上限：原因会写入成员注解并进入通知正文 */
     static final int MAX_REASON_LENGTH = 200;
 
+    /**
+     * 通知中心阻塞调用的超时上限。
+     *
+     * <p>通知中心是外部依赖，一旦卡住，无上限的 {@code block()} 会永久占住共享的
+     * boundedElastic 线程，把整个撤回（乃至其它复用该线程池的接口）一起拖垮。
+     * 这里统一给 10 秒：超时即放弃本次通知，不阻断主流程。
+     */
+    static final Duration NOTIFY_TIMEOUT = Duration.ofSeconds(10);
+
     private final ExtensionClient client;
     private final VerificationCodeService codeService;
     private final SettingConfigMember settingConfigMember;
@@ -111,8 +120,8 @@ public class MemberWithdrawEndpoint {
                 .findFirst();
 
             if (found.isEmpty()) {
-                return problem(HttpStatus.NOT_FOUND, "member-not-found",
-                    "未找到成员", "未找到匹配的成员记录");
+                return NoticeOutcome.responseOnly(problem(HttpStatus.NOT_FOUND,
+                    "member-not-found", "未找到成员", "未找到匹配的成员记录"));
             }
 
             Member member = found.get();
@@ -120,30 +129,32 @@ public class MemberWithdrawEndpoint {
             if (!"APPROVED".equals(status)
                 && !"PENDING".equals(status)
                 && !"WITHDRAW_REQUESTED".equals(status)) {
-                return problem(HttpStatus.CONFLICT, "withdraw-not-allowed",
-                    "成员状态不允许撤回", "该成员暂无申请记录，无法撤回");
+                return NoticeOutcome.responseOnly(problem(HttpStatus.CONFLICT,
+                    "withdraw-not-allowed", "成员状态不允许撤回",
+                    "该成员暂无申请记录，无法撤回"));
             }
 
             String key = verificationKey(email, qq);
             // 已存在未失效的验证码时直接复用，不再重发：
             // 否则刷新界面就能反复触发发信，把验证码接口变成向任意邮箱投递的入口
             if (codeService.hasValidCode(key)) {
-                return problem(HttpStatus.TOO_MANY_REQUESTS, "verification-code-already-sent",
-                    "验证码已发送", "验证码已在有效期内发送过，请查收邮件或稍后重试");
+                return NoticeOutcome.responseOnly(problem(HttpStatus.TOO_MANY_REQUESTS,
+                    "verification-code-already-sent", "验证码已发送",
+                    "验证码已在有效期内发送过，请查收邮件或稍后重试"));
             }
             String code = codeService.generateCode(key);
-            try {
-                publishVerificationCode(member, email, code);
-            } catch (RuntimeException error) {
-                // 邮件没提交成功就保留验证码，会让用户在有效期内既收不到邮件也无法重新获取
-                codeService.invalidate(verificationKey(email, qq));
-                log.error("提交撤回验证码通知失败", error);
-                return problem(HttpStatus.BAD_GATEWAY, "verification-code-send-failed",
-                    "验证码发送失败", "验证码邮件提交失败，请稍后重试或联系管理员");
-            }
-            return successResponse(
-                "验证码已发送至 " + EmailUtils.mask(email) + "，5 分钟内有效");
-        }).subscribeOn(Schedulers.boundedElastic());
+            Mono<Void> notice = publishVerificationCode(member, email, code)
+                // 邮件没提交成功就保留验证码，会让用户在有效期内既收不到邮件也无法重新获取，
+                // 所以通知失败时要作废刚生成的验证码并回 502
+                .doOnError(error -> codeService.invalidate(key));
+            return new NoticeOutcome(
+                successResponse("验证码已发送至 " + EmailUtils.mask(email) + "，5 分钟内有效"),
+                notice,
+                problem(HttpStatus.BAD_GATEWAY, "verification-code-send-failed",
+                    "验证码发送失败", "验证码邮件提交失败，请稍后重试或联系管理员"),
+                "提交撤回验证码通知失败");
+        }).subscribeOn(Schedulers.boundedElastic())
+            .flatMap(this::completeWithNotice);
     }
 
     /**
@@ -177,8 +188,8 @@ public class MemberWithdrawEndpoint {
         return Mono.fromCallable(() -> {
             boolean valid = codeService.verifyCode(verificationKey, code);
             if (!valid) {
-                return problem(HttpStatus.BAD_REQUEST, "invalid-verification-code",
-                    "验证码无效", "验证码错误，请重新输入");
+                return NoticeOutcome.responseOnly(problem(HttpStatus.BAD_REQUEST,
+                    "invalid-verification-code", "验证码无效", "验证码错误，请重新输入"));
             }
 
             List<Member> members = client.listAll(Member.class,
@@ -190,8 +201,8 @@ public class MemberWithdrawEndpoint {
                 .findFirst();
 
             if (found.isEmpty()) {
-                return problem(HttpStatus.NOT_FOUND, "member-not-found",
-                    "未找到成员", "未找到匹配的成员记录");
+                return NoticeOutcome.responseOnly(problem(HttpStatus.NOT_FOUND,
+                    "member-not-found", "未找到成员", "未找到匹配的成员记录"));
             }
 
             Member member = found.get();
@@ -209,7 +220,16 @@ public class MemberWithdrawEndpoint {
             client.update(member);
             memberFinder.evictCache();
 
-            SettingConfigMember.BasicConfig config = settingConfigMember.getBasicConfig().block();
+            SettingConfigMember.BasicConfig config;
+            try {
+                config = settingConfigMember.getBasicConfig()
+                    .timeout(NOTIFY_TIMEOUT)
+                    .block();
+            } catch (RuntimeException error) {
+                // 配置读取超时视为「未开启自动通过/通知」，撤回仍按手动审核流程提交成功
+                log.warn("撤回配置读取超时，按手动审核处理", error);
+                config = null;
+            }
             if (config != null && config.isAutoApproveWithdraw()) {
                 String adminEmail = config.getAdminEmail();
                 String reviewedAt = Instant.now().toString();
@@ -224,22 +244,66 @@ public class MemberWithdrawEndpoint {
                 annotations.put(OFFLINE_SOURCE, "SELF_WITHDRAW");
                 client.update(member);
                 memberFinder.evictCache();
-                if (config.isSendEmail()) {
-                    publishWithdrawReviewNotice(member, email, displayName, adminEmail,
-                        "APPROVED", "已通过", "已下架", reason != null ? reason : "");
-                }
-                return successResponse("撤回申请已自动通过，成员已下架");
+                Mono<Void> notice = config.isSendEmail()
+                    ? publishWithdrawReviewNotice(member, email, displayName, adminEmail,
+                        "APPROVED", "已通过", "已下架", reason != null ? reason : "", config)
+                    : null;
+                return new NoticeOutcome(
+                    successResponse("撤回申请已自动通过，成员已下架"), notice, null,
+                    "撤回自动通过通知发送失败，成员已下架");
             }
 
+            Mono<Void> notice = null;
             if (config != null && (config.isEnableAdminNotification()
                 || config.isSendEmail())) {
-                publishWithdrawNotice(member, email, statusBefore, reason != null ? reason : "");
+                notice = publishWithdrawNotice(member, email, statusBefore,
+                    reason != null ? reason : "", config);
             }
             if (config != null && config.isSendEmail()) {
-                return successResponse("撤回申请已提交，管理员审核后将通过邮件通知您");
+                return new NoticeOutcome(
+                    successResponse("撤回申请已提交，管理员审核后将通过邮件通知您"),
+                    notice, null, "撤回待审通知发送失败，申请已提交");
             }
-            return successResponse("撤回申请已提交，请等待管理员审核");
-        }).subscribeOn(Schedulers.boundedElastic());
+            return new NoticeOutcome(successResponse("撤回申请已提交，请等待管理员审核"),
+                notice, null, "撤回待审通知发送失败，申请已提交");
+        }).subscribeOn(Schedulers.boundedElastic())
+            .flatMap(this::completeWithNotice);
+    }
+
+    /**
+     * 业务准备结果与响应返回前要完成的通知链。
+     *
+     * @param response 最终响应
+     * @param notice   响应返回前要完成的通知链，null 表示无通知
+     * @param fallback 通知失败时改回的响应（如验证码场景回 502）；null 表示通知失败只记日志、
+     *                 仍返回 {@code response}（撤回主流程语义：通知不吞结果）
+     * @param failLog  通知失败时的日志文案
+     */
+    private record NoticeOutcome(ResponseEntity<Object> response, Mono<Void> notice,
+                                 ResponseEntity<Object> fallback, String failLog) {
+        static NoticeOutcome responseOnly(ResponseEntity<Object> response) {
+            return new NoticeOutcome(response, null, null, null);
+        }
+    }
+
+    /**
+     * 等通知链完成后再返回响应。通知失败不改变主流程结果：
+     * 有 fallback 时返回 fallback（并记 failLog），否则记 warn 后返回原响应。
+     */
+    private Mono<ResponseEntity<Object>> completeWithNotice(NoticeOutcome outcome) {
+        Mono<Void> notice = outcome.notice();
+        if (notice == null) {
+            return Mono.just(outcome.response());
+        }
+        return notice.then(Mono.just(outcome.response()))
+            .onErrorResume(error -> {
+                if (outcome.fallback() != null) {
+                    log.error(outcome.failLog(), error);
+                    return Mono.just(outcome.fallback());
+                }
+                log.warn(outcome.failLog(), error);
+                return Mono.just(outcome.response());
+            });
     }
 
     private ResponseEntity<Object> problem(HttpStatus status, String typeSuffix, String title,
@@ -259,7 +323,7 @@ public class MemberWithdrawEndpoint {
         return ResponseEntity.ok(okMap);
     }
 
-    private void publishVerificationCode(Member member, String email, String code) {
+    private Mono<Void> publishVerificationCode(Member member, String email, String code) {
         String url = externalLinkProcessor.processLink("/members");
         var subject = Reason.Subject.builder()
             .apiVersion(member.getApiVersion())
@@ -277,19 +341,21 @@ public class MemberWithdrawEndpoint {
         interestReason.setExpression("props.email == '%s'".formatted(escapeExpressionValue(email)));
         var subscriber = new run.halo.app.core.extension.notification.Subscription.Subscriber();
         subscriber.setName(UserIdentity.anonymousWithEmail(email).name());
-        notificationCenter.subscribe(subscriber, interestReason).block();
-        notificationReasonEmitter.emit(USER_MEMBER_WITHDRAW_CODE,
-            builder -> builder.attributes(attrs)
-                .author(UserIdentity.anonymousWithEmail(email))
-                .subject(subject)
-        ).block();
+        // 先 subscribe 再 emit：通知中心按订阅关系投递，顺序反了邮件发不出去。
+        // 整链一个超时，不再逐步 block 占住 boundedElastic 线程
+        return notificationCenter.subscribe(subscriber, interestReason)
+            .then(notificationReasonEmitter.emit(USER_MEMBER_WITHDRAW_CODE,
+                builder -> builder.attributes(attrs)
+                    .author(UserIdentity.anonymousWithEmail(email))
+                    .subject(subject)
+            ))
+            .timeout(NOTIFY_TIMEOUT);
     }
 
-    private void publishWithdrawNotice(Member member, String email, String statusBefore,
-        String withdrawReason) {
-        SettingConfigMember.BasicConfig config = settingConfigMember.getBasicConfig().block();
+    private Mono<Void> publishWithdrawNotice(Member member, String email, String statusBefore,
+        String withdrawReason, SettingConfigMember.BasicConfig config) {
         if (config == null) {
-            return;
+            return Mono.empty();
         }
 
         String adminUsername = StringUtils.defaultString(config.getAdminUsername());
@@ -298,7 +364,7 @@ public class MemberWithdrawEndpoint {
             && StringUtils.isNotBlank(adminUsername);
         boolean emailAdmin = config.isSendEmail() && StringUtils.isNotBlank(adminEmail);
         if (!notifyAdmin && !emailAdmin) {
-            return;
+            return Mono.empty();
         }
         var spec = member.getSpec();
         
@@ -321,27 +387,30 @@ public class MemberWithdrawEndpoint {
         attrs.put("withdrawReason", withdrawReason);
         attrs.put("reviewUrl", url);
         
+        Mono<Void> chain = Mono.empty();
         if (notifyAdmin) {
-            subscribeNotification(UserIdentity.of(adminUsername).name(), ADMIN_MEMBER_WITHDRAW,
-                "adminUsername", adminUsername);
+            chain = chain.then(subscribeNotification(UserIdentity.of(adminUsername).name(),
+                ADMIN_MEMBER_WITHDRAW, "adminUsername", adminUsername));
         }
         if (emailAdmin) {
-            subscribeNotification(UserIdentity.anonymousWithEmail(adminEmail).name(),
-                ADMIN_MEMBER_WITHDRAW, "adminEmail", adminEmail);
+            chain = chain.then(subscribeNotification(
+                UserIdentity.anonymousWithEmail(adminEmail).name(),
+                ADMIN_MEMBER_WITHDRAW, "adminEmail", adminEmail));
         }
-        
-        notificationReasonEmitter.emit(ADMIN_MEMBER_WITHDRAW,
-            builder -> builder.attributes(attrs)
-                .author(UserIdentity.anonymousWithEmail(email))
-                .subject(reasonSubject)
-            ).block();
+
+        return chain.then(notificationReasonEmitter.emit(ADMIN_MEMBER_WITHDRAW,
+                builder -> builder.attributes(attrs)
+                    .author(UserIdentity.anonymousWithEmail(email))
+                    .subject(reasonSubject)
+            ))
+            .timeout(NOTIFY_TIMEOUT);
     }
 
-    private void publishWithdrawReviewNotice(Member member, String email, String displayName, 
-            String adminEmail, String reviewResult, String reviewStatus, String statusBefore, String withdrawReason) {
-        var config = settingConfigMember.getBasicConfig().block();
+    private Mono<Void> publishWithdrawReviewNotice(Member member, String email, String displayName,
+            String adminEmail, String reviewResult, String reviewStatus, String statusBefore,
+            String withdrawReason, SettingConfigMember.BasicConfig config) {
         if (config == null || !config.isSendEmail() || StringUtils.isEmpty(email)) {
-            return;
+            return Mono.empty();
         }
 
         String url = externalLinkProcessor.processLink("/members");
@@ -369,20 +438,20 @@ public class MemberWithdrawEndpoint {
         interestReason.setExpression("props.email == '%s'".formatted(escapeExpressionValue(email)));
         var subscriber = new run.halo.app.core.extension.notification.Subscription.Subscriber();
         subscriber.setName(UserIdentity.anonymousWithEmail(email).name());
-        notificationCenter.subscribe(subscriber, interestReason).block();
-        
-        notificationReasonEmitter.emit(USER_MEMBER_WITHDRAW_REVIEW,
-            builder -> builder.attributes(attrs)
-                .author(UserIdentity.anonymousWithEmail(email))
-                .subject(reasonSubject)
-            ).block();
+        return notificationCenter.subscribe(subscriber, interestReason)
+            .then(notificationReasonEmitter.emit(USER_MEMBER_WITHDRAW_REVIEW,
+                builder -> builder.attributes(attrs)
+                    .author(UserIdentity.anonymousWithEmail(email))
+                    .subject(reasonSubject)
+            ))
+            .timeout(NOTIFY_TIMEOUT);
     }
 
     private String escapeExpressionValue(String value) {
         return value.replace("'", "''");
     }
 
-    private void subscribeNotification(String subscriberName, String reasonType,
+    private Mono<Void> subscribeNotification(String subscriberName, String reasonType,
         String propertyName, String value) {
         var interestReason = new run.halo.app.core.extension.notification.Subscription.InterestReason();
         interestReason.setReasonType(reasonType);
@@ -390,7 +459,8 @@ public class MemberWithdrawEndpoint {
             escapeExpressionValue(value)));
         var subscriber = new run.halo.app.core.extension.notification.Subscription.Subscriber();
         subscriber.setName(subscriberName);
-        notificationCenter.subscribe(subscriber, interestReason).block();
+        // 单步不做超时：整条通知链在调用方统一 timeout(NOTIFY_TIMEOUT)
+        return notificationCenter.subscribe(subscriber, interestReason).then();
     }
 
     private String verificationKey(String email, String qq) {

@@ -189,32 +189,6 @@ public class MemberFinderImpl implements MemberFinder {
     }
 
     @Override
-    public Flux<MemberVo> listMembersByGroup(String groupName) {
-        String cacheKey = CACHE_PREFIX_MEMBERS + ":" + groupName;
-        
-        // 尝试从缓存获取
-        List<MemberVo> cached = cachedList(cacheKey);
-        if (cached != null) {
-            log.debug("从缓存获取分组成员: {}", groupName);
-            return Flux.fromIterable(cached);
-        }
-        
-        return client.listAll(Member.class, new run.halo.app.extension.ListOptions(),
-                run.halo.app.extension.ExtensionUtil.defaultSort())
-            .filter(member -> "APPROVED".equals(member.getSpec().getStatus())
-                && groupName.equals(member.getSpec().getGroupName()))
-            .map(MemberVo::from)
-            .collectList()
-            .doOnSuccess(members -> {
-                members.sort(this::compareMemberOrder);
-                // 缓存结果
-                cacheService.put(cacheKey, members, CACHE_TTL_MEMBERS);
-                log.debug("分组成员查询完成: {}, 成员数: {}", groupName, members.size());
-            })
-            .flatMapMany(Flux::fromIterable);
-    }
-
-    @Override
     public Flux<MemberGroupVo> listAllGroups() {
         String cacheKey = CACHE_KEY_GROUPS_ALL;
         

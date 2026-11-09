@@ -19,9 +19,6 @@ public class MemberSubmitRequestValidator {
 
     private static final Pattern DISPLAY_NAME_PATTERN =
         Pattern.compile("^[\\u4e00-\\u9fa5a-zA-Z0-9\\s\\-_]+$");
-    private static final Pattern EMAIL_PATTERN =
-        Pattern.compile("^[A-Za-z0-9+_.-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$");
-    private static final Pattern QQ_PATTERN = Pattern.compile("^\\d{5,12}$");
 
     private final SecurityService securityService;
 
@@ -73,7 +70,7 @@ public class MemberSubmitRequestValidator {
         if (StringUtils.isBlank(email)) {
             throw new IllegalArgumentException("邮箱不能为空");
         }
-        if (!EMAIL_PATTERN.matcher(email).matches()) {
+        if (!securityService.isValidEmail(email)) {
             throw new IllegalArgumentException("邮箱格式不正确");
         }
         if (securityService.isTemporaryEmail(email)) {
@@ -94,7 +91,7 @@ public class MemberSubmitRequestValidator {
         if (StringUtils.isBlank(qq)) {
             throw new IllegalArgumentException("QQ号不能为空");
         }
-        if (!QQ_PATTERN.matcher(qq).matches()) {
+        if (!securityService.isValidQq(qq)) {
             throw new IllegalArgumentException("QQ号格式不正确");
         }
     }

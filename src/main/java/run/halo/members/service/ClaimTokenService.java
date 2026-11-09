@@ -7,12 +7,19 @@ import java.util.Base64;
 import java.util.Map;
 import java.util.Optional;
 
+import org.apache.commons.lang3.StringUtils;
+
 import org.springframework.stereotype.Service;
 
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import reactor.core.publisher.Mono;
+import run.halo.app.extension.ExtensionUtil;
+import run.halo.app.extension.ListOptions;
 import run.halo.app.extension.ReactiveExtensionClient;
 import run.halo.members.Member;
+
+import static run.halo.app.extension.index.query.Queries.equal;
 
 /**
  * 成员认领链接 token 服务
@@ -21,6 +28,7 @@ import run.halo.members.Member;
  * @since 1.9.0
  */
 @Service
+@Slf4j
 @RequiredArgsConstructor
 public class ClaimTokenService {
 
@@ -38,6 +46,13 @@ public class ClaimTokenService {
 
     /**
      * 为成员生成认领 token
+     *
+     * <p>令牌以明文存进成员注解 {@code member.plugin.halo.run/claim-token}，是有意为之：
+     * 管理端的「认领链接」列表要能把链接整条复制出来重新分发，存散列就变成"只在生成时显示一次"，
+     * 与现有运营流程冲突。可控之处在别处——令牌 256 位随机（{@link SecureRandom}）、
+     * 默认 7 天过期、可按成员作废，且读取它的接口已全部收进需要登录 + RBAC 的
+     * {@code api.member.plugin.halo.run}；公开端点 {@code MemberPublicEndpoint} 只回传
+     * name/creationTimestamp 的裁剪 metadata，不回注解，所以令牌不会随成员列表外泄。
      *
      * @param memberName 成员名称（metadata.name）
      * @param expiresAt 过期时间（可选，默认 7 天后）
@@ -70,29 +85,49 @@ public class ClaimTokenService {
      * @return 成员（如果 token 有效），否则 empty
      */
     public Mono<Member> validateToken(String token) {
-        return client.list(Member.class, member -> {
-            var annotations = member.getMetadata().getAnnotations();
-            if (annotations == null) {
-                return false;
-            }
-            String storedToken = annotations.get(CLAIM_TOKEN_ANNOTATION);
-            if (storedToken == null || !storedToken.equals(token)) {
-                return false;
-            }
-            // 检查过期时间
-            String expiresStr = annotations.get(CLAIM_TOKEN_EXPIRES_ANNOTATION);
-            if (expiresStr != null) {
-                try {
-                    Instant expires = Instant.parse(expiresStr);
-                    if (Instant.now().isAfter(expires)) {
-                        return false;
-                    }
-                } catch (DateTimeParseException e) {
+        if (StringUtils.isBlank(token)) {
+            return Mono.empty();
+        }
+        // 走 annotations.claimToken 索引（见 MemberPlugin 的 IndexSpecs 注册），
+        // 只读命中那一条；原来是全表 list 再内存 filter，成员越多越慢。
+        // 索引未就绪/查询异常时回退到内存过滤——认领链接不能因索引问题整体失效；
+        // 但「查不到」不触发回退，避免无效令牌变成全表扫描的入口。
+        var options = ListOptions.builder()
+            .andQuery(equal("annotations.claimToken", token))
+            .build();
+        return client.listAll(Member.class, options, ExtensionUtil.defaultSort())
+            .filter(member -> matchesToken(member, token))
+            .next()
+            .onErrorResume(error -> {
+                log.warn("认领令牌索引查询失败，回退全表扫描: {}", error.toString());
+                return client.listAll(Member.class, new ListOptions(), ExtensionUtil.defaultSort())
+                    .filter(member -> matchesToken(member, token))
+                    .next();
+            });
+    }
+
+    private boolean matchesToken(Member member, String token) {
+        var annotations = member.getMetadata().getAnnotations();
+        if (annotations == null) {
+            return false;
+        }
+        String storedToken = annotations.get(CLAIM_TOKEN_ANNOTATION);
+        if (storedToken == null || !storedToken.equals(token)) {
+            return false;
+        }
+        // 检查过期时间
+        String expiresStr = annotations.get(CLAIM_TOKEN_EXPIRES_ANNOTATION);
+        if (expiresStr != null) {
+            try {
+                Instant expires = Instant.parse(expiresStr);
+                if (Instant.now().isAfter(expires)) {
                     return false;
                 }
+            } catch (DateTimeParseException e) {
+                return false;
             }
-            return true;
-        }, null).next();
+        }
+        return true;
     }
 
     /**
