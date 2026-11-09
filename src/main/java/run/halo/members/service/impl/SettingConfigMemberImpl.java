@@ -11,6 +11,7 @@ import run.halo.members.service.SettingConfigMember;
 import run.halo.members.service.SettingConfigMember.AffinityGroupConfig;
 import run.halo.members.service.SettingConfigMember.BasicGroupConfig;
 import run.halo.members.service.SettingConfigMember.ClaimGroupConfig;
+import run.halo.members.service.SettingConfigMember.DisplayGroupConfig;
 import run.halo.members.service.SettingConfigMember.NotificationGroupConfig;
 import run.halo.members.service.SettingConfigMember.SecurityGroupConfig;
 
@@ -32,10 +33,11 @@ public class SettingConfigMemberImpl implements SettingConfigMember {
                 optionalGroup(NotificationGroupConfig.GROUP, NotificationGroupConfig.class),
                 optionalGroup(SecurityGroupConfig.GROUP, SecurityGroupConfig.class),
                 optionalGroup(AffinityGroupConfig.GROUP, AffinityGroupConfig.class),
-                optionalGroup(ClaimGroupConfig.GROUP, ClaimGroupConfig.class)
+                optionalGroup(ClaimGroupConfig.GROUP, ClaimGroupConfig.class),
+                optionalGroup(DisplayGroupConfig.GROUP, DisplayGroupConfig.class)
             )
             .map(tuple -> merge(tuple.getT1(), tuple.getT2(), tuple.getT3(), tuple.getT4(),
-                tuple.getT5()));
+                tuple.getT5(), tuple.getT6()));
     }
 
     private <T> Mono<Optional<T>> optionalGroup(String group, Class<T> type) {
@@ -48,7 +50,8 @@ public class SettingConfigMemberImpl implements SettingConfigMember {
                               Optional<NotificationGroupConfig> notification,
                               Optional<SecurityGroupConfig> security,
                               Optional<AffinityGroupConfig> affinity,
-                              Optional<ClaimGroupConfig> claim) {
+                              Optional<ClaimGroupConfig> claim,
+                              Optional<DisplayGroupConfig> display) {
         var config = new BasicConfig();
         config.setAutoApprove(basic.isAutoApprove());
         config.setAutoApproveWithdraw(basic.isAutoApproveWithdraw());
@@ -100,6 +103,12 @@ public class SettingConfigMemberImpl implements SettingConfigMember {
         config.setAffinityAspects(affinityConfig == null ? null : affinityConfig.getAffinityAspects());
         config.setAffinityMaxLinks(affinityConfig == null
             ? 12 : affinityConfig.getAffinityMaxLinks());
+
+        // 前台展示：学校显示方式 + 卡片列数，独立设置组，缺省用 effective 方法回退默认值
+        var displayConfig = display.orElse(null);
+        config.setSchoolDisplayMode(displayConfig == null
+            ? null : displayConfig.getSchoolDisplayMode());
+        config.setCardColumns(displayConfig == null ? null : displayConfig.getCardColumns());
 
         return config;
     }

@@ -44,6 +44,7 @@ const { mutate, isPending } = useMutation({
         status: data.status,
         origin: "CONSOLE",
         joinedAt: data.joinedAt || undefined,
+        remark: data.remark || "",
       },
     });
   },

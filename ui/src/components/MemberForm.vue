@@ -159,6 +159,7 @@ async function onSubmit() {
         </div>
 
         <FormKit type="email" name="email" v-model="data.email" label="邮箱" help="用于审核通知。留空则使用 QQ 邮箱（QQ号@qq.com），不必重复填写" />
+        <FormKit type="textarea" name="remark" v-model="data.remark" label="备注" help="选填。仅展示在工作证背面（成员档案），前台成员卡不显示。" />
         <div class=":uno: py-2">
           <div class=":uno: text-sm text-gray-900">头像</div>
           <div class=":uno: mt-1 flex items-center gap-3">

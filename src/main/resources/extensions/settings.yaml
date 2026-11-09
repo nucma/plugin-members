@@ -227,3 +227,35 @@ spec:
           value: 12
           step: 1
           validation: required|number|min:1|max:40
+
+    # ===== 6. 前台展示：成员卡学校显示方式与卡片列数 =====
+    - group: display
+      label: 前台展示
+      formSchema:
+        - $formkit: select
+          id: schoolDisplayMode
+          name: schoolDisplayMode
+          key: schoolDisplayMode
+          label: 成员卡显示学校
+          help: 成员卡上学校信息的显示方式。默认「名称 + 学校全称」；选「学校简名」时优先用成员的「学校简名」，未填简名的成员回落显示全名。
+          options:
+            - label: 学校全名
+              value: school
+            - label: 学校简名
+              value: alias
+            - label: 名称 + 学校全称
+              value: name_school
+            - label: 名称 + 学校简称
+              value: name_alias
+          value: name_school
+        - $formkit: number
+          id: cardColumns
+          name: cardColumns
+          key: cardColumns
+          label: 卡片每行列数
+          help: 首页成员/友链区、成员页、友链页的卡片每行显示几个；仅桌面端生效，平板和手机自动降为更少列。
+          value: 4
+          min: 1
+          max: 6
+          step: 1
+          validation: required|number|min:1|max:6

@@ -44,6 +44,11 @@ public interface SettingConfigMember {
         /** 返回给前端的最大连线数。 */
         private Integer affinityMaxLinks = 12;
 
+        /** 成员卡学校显示方式：school=全名 / alias=简名 / name_school=名称+全称 / name_alias=名称+简称。 */
+        private String schoolDisplayMode;
+        /** 卡片每行列数（1-6）。 */
+        private Integer cardColumns;
+
         /** 支持的关联维度：合作、地域/机构关联、共同小组织。 */
         public static final List<String> AFFINITY_ASPECT_KEYS =
             List.of("cooperation", "region", "organization");
@@ -101,6 +106,35 @@ public interface SettingConfigMember {
                 return 100;
             }
             return Math.min(pendingCapacity, 100_000);
+        }
+
+        /**
+         * 成员卡学校显示方式：school / alias / name_school / name_alias。
+         * 非法或未配置时回退 name_school（名称 + 学校全称）。
+         */
+        public String effectiveSchoolDisplayMode() {
+            if (schoolDisplayMode != null) {
+                switch (schoolDisplayMode) {
+                    case "school":
+                    case "alias":
+                    case "name_school":
+                    case "name_alias":
+                        return schoolDisplayMode;
+                    default:
+                        break;
+                }
+            }
+            return "name_school";
+        }
+
+        /**
+         * 卡片每行列数，收敛到 1-6；未配置回退 4。
+         */
+        public int effectiveCardColumns() {
+            if (cardColumns == null || cardColumns < 1) {
+                return 4;
+            }
+            return Math.min(cardColumns, 6);
         }
     }
 
@@ -176,5 +210,21 @@ public interface SettingConfigMember {
         private boolean affinityEnabled = false;
         private String[] affinityAspects;
         private Integer affinityMaxLinks = 12;
+    }
+
+    /**
+     * 前台展示（成员卡学校显示方式 + 卡片列数）的独立设置组。
+     *
+     * <p>这些是「展示类」配置，与安全/通知/申请审核无关，单独成组便于管理员
+     * 区分；通过 {@code memberFinder.schoolDisplayMode()} / {@code cardColumns()}
+     * 暴露给主题模板使用。</p>
+     */
+    @Data
+    class DisplayGroupConfig {
+        public static final String GROUP = "display";
+        /** 成员卡学校显示方式：school=全名 / alias=简名 / name_school=名称+全称 / name_alias=名称+简称。 */
+        private String schoolDisplayMode;
+        /** 卡片每行列数（1-6）。 */
+        private Integer cardColumns;
     }
 }
