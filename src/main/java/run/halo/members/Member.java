@@ -70,5 +70,8 @@ public class Member extends AbstractExtension {
         @Schema(description = "个人简介（已废弃）")
         @Deprecated
         private String description;
+
+        @Schema(description = "备注信息（仅工作证背面展示，前台成员卡不显示）")
+        private String remark;
     }
 }

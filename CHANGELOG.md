@@ -4,6 +4,29 @@
 
 ---
 
+## [0.0.16] - 2026-11-09
+
+*影响面：成员数据模型新增「备注」字段（仅工作证背面展示）；后台新增「前台展示」设置组（成员卡学校显示方式四选一 + 卡片列数）；主题模板新增两个 Finder 方法读取该配置。接口与既有数据向后兼容。*
+
+### 新增（中）
+
+- **成员 `spec.remark`（备注）**：仅用于 404 页工作证背面的「成员档案」简介，前台成员卡不显示。控制台「创建成员」「编辑成员」表单新增「备注」多行输入项（可空），编辑走 JSON Patch 持久化。未填时主题回落到已废弃的 `spec.description`。
+- **「前台展示」设置组（`display`）**：从主题迁入，含两项——
+  - `schoolDisplayMode` 成员卡显示学校：`school`（学校全名）/ `alias`（学校简名）/ `name_school`（名称 + 学校全称）/ `name_alias`（名称 + 学校简称），默认 `name_school`；非法值回落 `name_school`。
+  - `cardColumns` 卡片每行列数：1–6，默认 4，越界收敛到区间内。
+- **Finder 方法**：`MemberPublicQueryService` 新增 `schoolDisplayMode()` / `cardColumns()`，供主题模板 `${memberFinder.schoolDisplayMode()}` / `${memberFinder.cardColumns()}` 调用。两者都走 `SettingConfigMember#getBasicConfig()`，`display` 组在 `merge(...)` 里并入 `BasicConfig`，缺省时用 `effectiveXxx()` 回退默认值。
+
+### 修复（小）
+
+- **设置组装配补第 6 个 group**：`SettingConfigMemberImpl` 的 `Mono.zip` 由 5 组扩到 6 组并同步 `merge(...)` 签名，避免新增 `display` 组后其余组读取错位。
+
+### 依赖（小）
+
+- **theme-nucma 需 0.0.26+（本批主题改动后）**：主题用 `pluginFinder.available('PluginMembers','>=0.0.16')` 判断，旧版本插件下自动回落 `name_school` / 不设列数，不会报错。主题侧同时删除了自己的 `appearance.card_columns`，本版本起列数只有这一个来源。
+
+---
+
+
 ## [0.0.15] - 2026-11-09
 
 *影响面：成员数据模型新增「学校简名」字段，控制台创建/编辑成员表单可填写；前台主题成员卡将优先展示简名。*

@@ -46,6 +46,9 @@
   let tip = null;
   let submitBtn = null;
   let groupSelect = null;
+  let groupTrigger = null;
+  let groupLabel = null;
+  let groupMenu = null;
   let groupsLoaded = false;
   let captchaRow = null;
   let captchaImage = null;
@@ -83,20 +86,27 @@
             <div class="member-apply-widget-form-row">
               <label class="member-apply-widget-form-label" for="ma-email">邮箱 <span class="member-apply-widget-form-req">*</span></label>
               <input class="member-apply-widget-form-input" id="ma-email" name="email" type="email" required maxlength="254" autocomplete="email" placeholder="用于接收审核结果通知" />
-              <div class="member-apply-widget-form-hint">请填写常用邮箱：申请受理、审核通过／未通过和 QQ 链接补全通知都会发到这个地址，请勿使用临时邮箱。邮箱仅管理员可见。</div>
+              <div class="member-apply-widget-form-hint">请填写常用邮箱，申请受理与审核结果都发到这里，邮箱仅管理员可见。</div>
             </div>
             <div class="member-apply-widget-form-row">
-              <label class="member-apply-widget-form-label">QQ 好友链接（上传二维码自动解析）</label>
+              <label class="member-apply-widget-form-label">QQ 好友链接</label>
               <div class="member-apply-widget-qq-row">
                 <input class="member-apply-widget-form-input" id="ma-qqFriendLink" name="qqFriendLink" type="url" placeholder="https://qm.qq.com/...（可选）" />
                 <button type="button" class="member-apply-widget-btn-mini" onclick="document.getElementById('ma-qrFile').click()">上传二维码</button>
               </div>
               <input type="file" id="ma-qrFile" accept="image/*" style="display:none" onchange="MemberApplyWidget.parseQrCode(this)" />
-              <div class="member-apply-widget-form-hint" id="ma-qrHint">支持上传 QQ 二维码图片，自动解析好友链接并填入。</div>
+              <div class="member-apply-widget-form-hint" id="ma-qrHint">选填，可上传 QQ 二维码自动解析。</div>
             </div>
             <div class="member-apply-widget-form-row">
               <label class="member-apply-widget-form-label" for="ma-groupName">申请分组 <span class="member-apply-widget-form-req">*</span></label>
-              <select class="member-apply-widget-form-input" id="ma-groupName" name="groupName" required>
+              <div class="member-apply-widget-select" id="ma-groupName-wrap">
+                <button type="button" class="member-apply-widget-select-trigger" id="ma-groupName-trigger" aria-haspopup="listbox" aria-expanded="false">
+                  <span class="member-apply-widget-select-value" id="ma-groupName-label">请选择分组</span>
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+                </button>
+                <div class="member-apply-widget-select-menu" id="ma-groupName-menu" role="listbox" hidden></div>
+              </div>
+              <select class="member-apply-widget-form-input" id="ma-groupName" name="groupName" required hidden>
                 <option value="">加载中...</option>
               </select>
               <div class="member-apply-widget-form-hint" id="ma-groupHint"></div>
@@ -106,10 +116,10 @@
               <div class="member-apply-widget-captcha-row">
                 <input class="member-apply-widget-form-input" id="ma-captchaCode" name="captchaCode" type="text" maxlength="5" autocomplete="off" spellcheck="false" placeholder="5 位字符" />
                 <button type="button" class="member-apply-widget-captcha-btn" id="ma-captchaRefresh" title="换一张验证码" aria-label="换一张验证码">
-                  <img id="ma-captchaImage" alt="图形验证码" width="160" height="48" />
+                  <img id="ma-captchaImage" alt="图形验证码" width="132" height="40" />
                 </button>
               </div>
-              <div class="member-apply-widget-form-hint" id="ma-captchaHint">点击图片可以换一张验证码。</div>
+              <div class="member-apply-widget-form-hint" id="ma-captchaHint">看不清？点图换一张。</div>
             </div>
             <div class="member-apply-widget-form-tip" id="ma-tip"></div>
             <div class="member-apply-widget-modal-footer">
@@ -171,7 +181,7 @@
           display: flex;
           align-items: center;
           justify-content: space-between;
-          padding: 1rem;
+          padding: 0.7rem 1rem;
           border-bottom: 1px solid var(--member-apply-widget-border-color);
         }
 
@@ -197,16 +207,18 @@
         }
 
         .member-apply-widget-modal-form {
-          padding: 1rem;
+          padding: 0.9rem 1rem 1rem;
           display: flex;
           flex-direction: column;
-          gap: 1rem;
+          gap: 0.8rem;
         }
 
         .member-apply-widget-form-row {
           display: flex;
-          flex-direction: column;
-          gap: 6px;
+          flex-wrap: wrap;
+          align-items: flex-start;
+          column-gap: 0.75rem;
+          row-gap: 6px;
         }
 
         .member-apply-widget-form-row[hidden] {
@@ -217,6 +229,8 @@
           display: flex;
           align-items: center;
           gap: 8px;
+          flex: 1 1 auto;
+          min-width: 0;
         }
 
         .member-apply-widget-captcha-btn {
@@ -233,14 +247,21 @@
 
         .member-apply-widget-captcha-btn img {
           display: block;
-          width: 160px;
-          height: 48px;
+          width: 132px;
+          height: 40px;
         }
 
         .member-apply-widget-form-label {
+          flex: 0 0 88px;
           font-size: 0.8125rem;
           font-weight: 500;
           color: var(--member-apply-widget-text-primary);
+          line-height: 34px;
+        }
+
+        .member-apply-widget-form-row .member-apply-widget-form-input {
+          flex: 1 1 auto;
+          min-width: 0;
         }
 
         .member-apply-widget-form-req {
@@ -248,7 +269,7 @@
         }
 
         .member-apply-widget-form-input {
-          padding: 8px 12px;
+          padding: 7px 12px;
           border: 1px solid var(--member-apply-widget-border-color);
           border-radius: var(--member-apply-widget-radius-sm);
           background: var(--member-apply-widget-bg-primary);
@@ -279,7 +300,7 @@
           display: flex;
           justify-content: flex-end;
           gap: 0.5rem;
-          margin-top: 0.5rem;
+          margin-top: 0.4rem;
         }
 
         .member-apply-widget-btn-primary,
@@ -322,6 +343,8 @@
           display: flex;
           gap: 8px;
           align-items: stretch;
+          flex: 1 1 auto;
+          min-width: 0;
         }
 
         .member-apply-widget-qq-row .member-apply-widget-form-input {
@@ -346,10 +369,98 @@
         .member-apply-widget-btn-mini:hover { opacity: 0.88; }
         .member-apply-widget-btn-mini:disabled { opacity: 0.5; cursor: not-allowed; }
 
+        .member-apply-widget-select {
+          position: relative;
+          flex: 1 1 auto;
+          min-width: 0;
+        }
+
+        .member-apply-widget-select-trigger {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 8px;
+          width: 100%;
+          padding: 7px 12px;
+          border: 1px solid var(--member-apply-widget-border-color);
+          border-radius: var(--member-apply-widget-radius-sm);
+          background: var(--member-apply-widget-bg-primary);
+          color: var(--member-apply-widget-text-primary);
+          font-size: 0.875rem;
+          cursor: pointer;
+          text-align: left;
+          transition: border-color var(--member-apply-widget-transition-fast);
+        }
+
+        .member-apply-widget-select-trigger:hover { border-color: var(--member-apply-widget-text-tertiary); }
+        .member-apply-widget-select-trigger:focus-visible { outline: none; border-color: var(--member-apply-widget-primary); }
+
+        .member-apply-widget-select-trigger.is-open {
+          border-color: var(--member-apply-widget-primary);
+        }
+        .member-apply-widget-select-trigger.is-open svg { transform: rotate(180deg); }
+        .member-apply-widget-select-trigger svg { transition: transform var(--member-apply-widget-transition-fast); }
+
+        .member-apply-widget-select-value {
+          overflow: hidden;
+          text-overflow: ellipsis;
+          white-space: nowrap;
+        }
+        .member-apply-widget-select-value.is-placeholder { color: var(--member-apply-widget-text-tertiary); }
+
+        .member-apply-widget-select-menu {
+          position: absolute;
+          left: 0;
+          right: 0;
+          z-index: 10;
+          max-height: 200px;
+          overflow-y: auto;
+          background: var(--member-apply-widget-bg-primary);
+          border: 1px solid var(--member-apply-widget-border-color);
+          border-radius: var(--member-apply-widget-radius-md);
+          box-shadow: 0 8px 24px rgba(0,0,0,0.12);
+          padding: 4px;
+        }
+
+        .member-apply-widget-select-menu[hidden] { display: none; }
+
+        .member-apply-widget-select-option {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 8px;
+          padding: 7px 10px;
+          font-size: 0.875rem;
+          color: var(--member-apply-widget-text-primary);
+          border-radius: var(--member-apply-widget-radius-sm);
+          cursor: pointer;
+          white-space: nowrap;
+          overflow: hidden;
+          text-overflow: ellipsis;
+        }
+
+        .member-apply-widget-select-option:hover { background: var(--member-apply-widget-bg-secondary); }
+
+        .member-apply-widget-select-option.is-selected {
+          color: var(--member-apply-widget-primary);
+          background: rgba(var(--member-apply-widget-primary), 0.06);
+          font-weight: 500;
+        }
+
+        .member-apply-widget-select-group-label {
+          padding: 8px 10px 4px;
+          font-size: 0.6875rem;
+          font-weight: 600;
+          letter-spacing: 0.04em;
+          color: var(--member-apply-widget-text-tertiary);
+        }
+
         .member-apply-widget-form-hint {
+          flex-basis: 100%;
           font-size: 0.75rem;
           color: var(--member-apply-widget-text-tertiary);
-          line-height: 1.5;
+          line-height: 1.4;
+          margin-left: 100px;
         }
 
         .member-apply-widget-form-hint.is-success { color: #16a34a; }
@@ -378,6 +489,9 @@
     tip = document.getElementById('ma-tip');
     submitBtn = document.getElementById('ma-submit');
     groupSelect = document.getElementById('ma-groupName');
+    groupTrigger = document.getElementById('ma-groupName-trigger');
+    groupLabel = document.getElementById('ma-groupName-label');
+    groupMenu = document.getElementById('ma-groupName-menu');
     captchaRow = document.getElementById('ma-captchaRow');
     captchaImage = document.getElementById('ma-captchaImage');
     captchaInput = document.getElementById('ma-captchaCode');
@@ -385,6 +499,79 @@
     var captchaRefresh = document.getElementById('ma-captchaRefresh');
     if (captchaRefresh) {
       captchaRefresh.addEventListener('click', function() { loadCaptcha(true); });
+    }
+    if (groupTrigger) {
+      groupTrigger.addEventListener('click', function(e) {
+        e.stopPropagation();
+        toggleGroupMenu();
+      });
+    }
+    document.addEventListener('click', function(e) {
+      if (groupMenu && !groupMenu.hidden && !groupMenu.contains(e.target) && groupTrigger && !groupTrigger.contains(e.target)) {
+        closeGroupMenu();
+      }
+    });
+  }
+
+  // ===== 自定义下拉：展示层，值与隐藏 <select> 同步 =====
+  function toggleGroupMenu() {
+    if (!groupMenu) return;
+    if (groupMenu.hidden) openGroupMenu();
+    else closeGroupMenu();
+  }
+
+  function openGroupMenu() {
+    if (!groupMenu || !groupTrigger) return;
+    // 动态决定展开方向与最大高度：优先在剩余空间更大的一侧展开，且不超出弹窗内容区
+    var box = document.querySelector('.member-apply-widget-modal-box');
+    var triggerRect = groupTrigger.getBoundingClientRect();
+    var boxRect = box ? box.getBoundingClientRect() : null;
+    var spaceUp = boxRect ? (triggerRect.top - boxRect.top - 8) : 200;
+    var spaceDown = boxRect ? (boxRect.bottom - triggerRect.bottom - 8) : 200;
+    var openUp = spaceUp >= spaceDown;
+    var maxH = Math.max(120, Math.min(240, openUp ? spaceUp : spaceDown));
+    groupMenu.style.bottom = openUp ? 'calc(100% + 4px)' : 'auto';
+    groupMenu.style.top = openUp ? 'auto' : 'calc(100% + 4px)';
+    groupMenu.style.maxHeight = maxH + 'px';
+    groupMenu.hidden = false;
+    groupTrigger.classList.add('is-open');
+    groupTrigger.setAttribute('aria-expanded', 'true');
+  }
+
+  function closeGroupMenu() {
+    if (!groupMenu || !groupTrigger) return;
+    groupMenu.hidden = true;
+    groupTrigger.classList.remove('is-open');
+    groupTrigger.setAttribute('aria-expanded', 'false');
+  }
+
+  // 分组排序：身份/成员类（官方成员、核心成员）在前，地区类在中，默认/其他在后
+  function rankGroup(displayName) {
+    var n = (displayName || '').trim();
+    if (/官方成员|核心成员|成员$/.test(n) && !/地区$/.test(n)) return 0;
+    if (/地区$/.test(n)) return 1;
+    if (/默认|其他|未知/.test(n)) return 3;
+    return 2;
+  }
+
+  function setGroupSelectValue(value) {
+    if (!groupSelect) return;
+    groupSelect.value = value;
+    var text = '';
+    if (value) {
+      var opt = groupSelect.options[groupSelect.selectedIndex];
+      if (opt && opt.value === value) text = opt.textContent || opt.value;
+    }
+    if (groupLabel) {
+      groupLabel.textContent = text || '请选择分组';
+      groupLabel.classList.toggle('is-placeholder', !text);
+    }
+    // 同步菜单选中态
+    if (groupMenu) {
+      var items = groupMenu.querySelectorAll('.member-apply-widget-select-option');
+      for (var i = 0; i < items.length; i++) {
+        items[i].classList.toggle('is-selected', items[i].getAttribute('data-value') === value);
+      }
     }
   }
 
@@ -402,18 +589,57 @@
           groupSelect.innerHTML = '<option value="">暂无可申请的分组</option>';
           return;
         }
-        groups.forEach(function(g) {
+        // 排序：身份类在前、地区类居中、默认/其他在后
+        var sorted = groups.slice().sort(function(a, b) {
+          var ra = rankGroup(a.spec && a.spec.displayName);
+          var rb = rankGroup(b.spec && b.spec.displayName);
+          return ra - rb;
+        });
+        sorted.forEach(function(g) {
+          var displayName = (g.spec && g.spec.displayName) || g.metadata.name;
           var opt = document.createElement('option');
           opt.value = g.metadata.name;
-          opt.textContent = g.spec.displayName || g.metadata.name;
+          opt.textContent = displayName;
           groupSelect.appendChild(opt);
         });
+        renderGroupMenu(sorted);
         groupsLoaded = true;
       })
       .catch(function(err) {
         groupSelect.innerHTML = '<option value="">分组加载失败</option>';
         showTip('分组列表加载失败：' + err.message, 'error');
       });
+  }
+
+  // 渲染自定义下拉面板（带分组标题）
+  function renderGroupMenu(groups) {
+    if (!groupMenu) return;
+    groupMenu.innerHTML = '';
+    var lastRank = -1;
+    groups.forEach(function(g) {
+      var displayName = (g.spec && g.spec.displayName) || g.metadata.name;
+      var rank = rankGroup(displayName);
+      var groupTitle = rank === 0 ? '成员身份' : (rank === 1 ? '地区' : '其他');
+      if (rank !== lastRank) {
+        var gl = document.createElement('div');
+        gl.className = 'member-apply-widget-select-group-label';
+        gl.textContent = groupTitle;
+        groupMenu.appendChild(gl);
+        lastRank = rank;
+      }
+      var item = document.createElement('div');
+      item.className = 'member-apply-widget-select-option';
+      item.setAttribute('data-value', g.metadata.name);
+      item.setAttribute('role', 'option');
+      item.textContent = displayName;
+      item.addEventListener('click', function() {
+        setGroupSelectValue(g.metadata.name);
+        closeGroupMenu();
+        var schoolInput = document.getElementById('ma-school');
+        if (schoolInput) schoolInput.focus();
+      });
+      groupMenu.appendChild(item);
+    });
   }
 
   function setCaptchaHint(msg, type) {
@@ -447,7 +673,7 @@
         captchaChallengeId = (data && data.challengeId) || '';
         if (captchaImage) captchaImage.src = data.image;
         showCaptchaRow(true);
-        setCaptchaHint('看不清？点击图片可以换一张。');
+        setCaptchaHint('看不清？点图换一张。');
       })
       .catch(function(err) {
         captchaChallengeId = '';
@@ -476,6 +702,12 @@
   function submitForm() {
     if (!form || !form.checkValidity()) {
       if (form) form.reportValidity();
+      return;
+    }
+    // 分组改用自定义下拉，原生 required 校验对隐藏 select 失效，这里手动兜底
+    if (!groupSelect || !groupSelect.value) {
+      setGroupHint('请选择申请分组', 'error');
+      if (groupTrigger) groupTrigger.focus();
       return;
     }
 
@@ -523,9 +755,12 @@
 
   function setGroupHint(msg, type) {
     var hint = document.getElementById('ma-groupHint');
-    if (!hint) return;
-    hint.className = 'member-apply-widget-form-hint' + (type ? ' is-' + type : '');
-    hint.textContent = msg;
+    if (hint) {
+      hint.className = 'member-apply-widget-form-hint' + (type ? ' is-' + type : '');
+      hint.textContent = msg;
+    }
+    // 任何一处设置分组后，同步自定义下拉的显示与选中态
+    if (groupSelect) setGroupSelectValue(groupSelect.value);
   }
 
   // 地区关键字映射
@@ -769,7 +1004,7 @@
       var qrHint = document.getElementById('ma-qrHint');
       if (qrHint) {
         qrHint.className = 'member-apply-widget-form-hint';
-        qrHint.textContent = '支持上传 QQ 二维码图片，自动解析好友链接并填入。';
+        qrHint.textContent = '选填，可上传 QQ 二维码自动解析。';
       }
       captchaChallengeId = '';
       captchaRequired = false;

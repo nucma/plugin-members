@@ -28,6 +28,8 @@ export interface Member {
     // 保留旧字段以兼容现有数据
     website?: string;
     description?: string;
+    /** 备注信息（仅工作证背面展示，前台成员卡不显示） */
+    remark?: string;
   };
 }
 
@@ -100,6 +102,8 @@ export interface MemberFormState {
   joinedAt?: string;
   /** @deprecated Legacy data only; no longer used for sorting or editing. */
   priority?: number;
+  /** 备注信息（仅工作证背面展示，前台成员卡不显示） */
+  remark?: string;
   annotations?: Record<string, string>;
 }
 
