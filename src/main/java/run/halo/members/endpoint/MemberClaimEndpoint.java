@@ -433,10 +433,10 @@ public class MemberClaimEndpoint implements CustomEndpoint {
             if (name.length() > 100) {
                 return "账号名称不能超过100个字符";
             }
-            // 与成员自助提交保持一致：昵称只接受中英文/数字/空格与 -_，挡住控制符与
-            // 表情符号注入公示卡片。长度上限比「新建」的 50 更宽，因为这里是改既有成员。
-            if (!securityService.isValidDisplayName(name)) {
-                return "账号名称包含非法字符";
+            // 与成员自助提交一致：昵称只接受中英文/数字/空格与 -_，挡住控制符与
+            // 表情符号注入公示卡片。认领改名的长度上限 100（与上方检查一致）。
+            if (!securityService.isValidDisplayName(name, 100)) {
+                return "账号名称不合法（2-100 个字符，仅中英文/数字/空格/-_）";
             }
             spec.setDisplayName(name);
         }

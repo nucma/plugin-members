@@ -186,11 +186,22 @@ public class SecurityService {
      * @return true如果合法
      */
     public boolean isValidDisplayName(String displayName) {
+        return isValidDisplayName(displayName, 50);
+    }
+
+    /**
+     * 带长度上限的账号名称校验（新建/自助提交 50，认领改名 100）。
+     *
+     * @param displayName 账号名称
+     * @param maxLength 允许的最大字符数
+     * @return true如果合法
+     */
+    public boolean isValidDisplayName(String displayName, int maxLength) {
         if (!StringUtils.hasText(displayName)) {
             return false;
         }
-        // 长度与自助提交同口径：2-50 字符（此前只查字符集，长度无上限）
-        if (displayName.length() < 2 || displayName.length() > 50) {
+        // 长度与自助提交同口径：2-maxLength 字符（此前只查字符集，长度无上限）
+        if (displayName.length() < 2 || displayName.length() > maxLength) {
             return false;
         }
         Pattern pattern = Pattern.compile("^[\\u4e00-\\u9fa5a-zA-Z0-9\\s\\-_]+$");
