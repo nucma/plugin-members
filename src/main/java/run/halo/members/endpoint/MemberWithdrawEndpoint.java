@@ -216,10 +216,8 @@ public class MemberWithdrawEndpoint {
             annotations.remove(WITHDRAW_REVIEW_ACTION);
             annotations.remove(WITHDRAW_REVIEWED_AT);
 
-            member.getSpec().setStatus("WITHDRAW_REQUESTED");
-            client.update(member);
-            memberFinder.evictCache();
-
+            // 配置先读：自动通过与手动两条路径各只做一次 update，
+            // 避免「先 WITHDRAW_REQUESTED 再 REJECTED」两段落库在中断/并发冲突时卡中间态。
             SettingConfigMember.BasicConfig config;
             try {
                 config = settingConfigMember.getBasicConfig()
@@ -252,6 +250,10 @@ public class MemberWithdrawEndpoint {
                     successResponse("撤回申请已自动通过，成员已下架"), notice, null,
                     "撤回自动通过通知发送失败，成员已下架");
             }
+
+            member.getSpec().setStatus("WITHDRAW_REQUESTED");
+            client.update(member);
+            memberFinder.evictCache();
 
             Mono<Void> notice = null;
             if (config != null && (config.isEnableAdminNotification()
