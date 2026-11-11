@@ -29,11 +29,6 @@ import static run.halo.members.MemberConstant.REVIEW_ACTION;
 import static run.halo.members.MemberConstant.REVIEW_ACTION_OFFLINE;
 import static run.halo.members.MemberConstant.REVIEW_ACTION_WITHDRAW;
 import static run.halo.members.MemberConstant.REVIEW_ACTION_WITHDRAW_REJECT;
-import static run.halo.members.MemberConstant.WITHDRAW_EMAIL;
-import static run.halo.members.MemberConstant.WITHDRAW_REASON;
-import static run.halo.members.MemberConstant.WITHDRAW_REVIEW_ACTION;
-import static run.halo.members.MemberConstant.WITHDRAW_REVIEWED_AT;
-import static run.halo.members.MemberConstant.WITHDRAW_STATUS_BEFORE;
 import static run.halo.members.MemberConstant.USER_MEMBER_SUBMIT;
 import static run.halo.members.MemberConstant.SUBMISSION_NOTIFICATION;
 import static run.halo.members.MemberConstant.SUBMISSION_NOTIFICATION_PENDING;
@@ -65,11 +60,11 @@ public class MemberReconciler implements Reconciler<Reconciler.Request> {
 
     @Override
     public Result reconcile(Request request) {
-        log.info("Reconciling member: {}", request.name());
+        log.debug("Reconciling member: {}", request.name());
         client.fetch(Member.class, request.name())
             .ifPresent(member -> {
                 if (ExtensionUtil.isDeleted(member)) {
-                    log.info("Member {} is being deleted", request.name());
+                    log.debug("Member {} is being deleted", request.name());
                     removeFinalizers(member.getMetadata(), Set.of(FINALIZER_NAME));
                     client.update(member);
                     memberFinder.evictCache();
@@ -87,13 +82,15 @@ public class MemberReconciler implements Reconciler<Reconciler.Request> {
                 // 分组」，一致就什么都不做，避免原来「每次 reconcile 全清」把命中率打成 0。
                 memberFinder.evictIfVisibleStateChanged(member);
 
-                String email = spec.getEmail();
+                // 申请表已不收集邮箱，老数据可能为空：统一按 QQ 号推导后再订阅通知。
+                String email = run.halo.members.utils.EmailUtils.resolveEmail(
+                    spec.getEmail(), spec.getQq());
                 String status = spec.getStatus();
 
-                log.info("Member {} status: {}", request.name(), status);
+                log.debug("Member {} status: {}", request.name(), status);
 
                 if (addFinalizers(member.getMetadata(), Set.of(FINALIZER_NAME))) {
-                    log.info("Adding finalizers for member: {}", request.name());
+                    log.debug("Adding finalizers for member: {}", request.name());
                     var basicConfig = basicConfigOrNull();
                     boolean sendEmail = basicConfig != null && basicConfig.isSendEmail();
 
@@ -109,38 +106,17 @@ public class MemberReconciler implements Reconciler<Reconciler.Request> {
                             userNoticeSubscription(email);
                         }
                     }
+                    // 撤回审核的状态恢复由 MemberWithdrawReviewService 在写入时完成。
+                    // 这里原本还有一段「WITHDRAW_REQUESTED + 已审核标记 → 恢复原状态」的兜底，
+                    // 但它被放在 addFinalizers 为 true 的分支里：只有「本次刚补上 finalizer」时
+                    // 才会进入，而已有 finalizer 的成员永远走不到，等于死代码（见
+                    // MemberReconcilerTest#withdrawRequestedWithExistingFinalizerKeepsStatus）。
 
-                    // WITHDRAW_REQUESTED 状态：清除撤回标记后恢复为PENDING
-                    if ("WITHDRAW_REQUESTED".equals(status) && member.getMetadata().getAnnotations() != null
-                            && member.getMetadata().getAnnotations().containsKey(WITHDRAW_REVIEWED_AT)) {
-                        log.info("Member {} withdraw reviewed, resetting to PENDING", request.name());
-                        // 恢复原始状态
-                        String statusBefore = member.getMetadata().getAnnotations().get(WITHDRAW_STATUS_BEFORE);
-                        if (StringUtils.isNotEmpty(statusBefore)) {
-                            spec.setStatus(statusBefore);
-                        } else {
-                            spec.setStatus("PENDING");
-                        }
-                        // 清除撤回标记
-                        member.getMetadata().getAnnotations().remove(WITHDRAW_REVIEW_ACTION);
-                        member.getMetadata().getAnnotations().remove(WITHDRAW_REVIEWED_AT);
-                        member.getMetadata().getAnnotations().remove(WITHDRAW_STATUS_BEFORE);
-                        member.getMetadata().getAnnotations().remove(WITHDRAW_EMAIL);
-                        member.getMetadata().getAnnotations().remove(WITHDRAW_REASON);
-                        // 缓存只在真正写入之后失效。放在 update 之前，是因为 update 成功后
-                        // 可能立刻有人来读；update 失败时多清一次只是多一次查询，无害。
-                        memberFinder.evictCache();
-                        client.update(member);
-                        return;
-                    }
-
+                    // 提交通知标记只改注解，不影响前台可见集合，无需清列表缓存。
                     boolean publishSubmission = tryMarkSubmissionAsNotified(member);
-                    if (publishSubmission) {
-                        memberFinder.evictCache();
-                    }
                     client.update(member);
                     if (publishSubmission) {
-                        log.info("Publishing MemberEvent for: {}", request.name());
+                        log.debug("Publishing MemberEvent for: {}", request.name());
                         eventPublisher.publishEvent(new MemberEvent(this, member));
                     }
                     return;
@@ -152,7 +128,7 @@ public class MemberReconciler implements Reconciler<Reconciler.Request> {
                         : member.getMetadata().getAnnotations().get(REVIEW_ACTION);
                     if (REVIEW_ACTION_WITHDRAW.equals(reviewAction)
                         || REVIEW_ACTION_WITHDRAW_REJECT.equals(reviewAction)) {
-                        log.info("Member {} withdraw flow already sends its own notification", request.name());
+                        log.debug("Member {} withdraw flow already sends its own notification", request.name());
                         return;
                     }
                     if (!tryConsumeReviewNotification(member)) {
@@ -162,7 +138,7 @@ public class MemberReconciler implements Reconciler<Reconciler.Request> {
                     // 状态审批通过/驳回会改变前台可见集合，必须让列表缓存失效
                     memberFinder.evictCache();
                     client.update(member);
-                    log.info("Member {} status changed to: {}, publishing ReviewMemberEvent", request.name(), status);
+                    log.debug("Member {} status changed to: {}, publishing ReviewMemberEvent", request.name(), status);
                     var basicConfig = basicConfigOrNull();
                     boolean sendEmail = basicConfig != null && basicConfig.isSendEmail();
                     if (sendEmail && StringUtils.isNotEmpty(email)) {
@@ -170,7 +146,7 @@ public class MemberReconciler implements Reconciler<Reconciler.Request> {
                     }
                     eventPublisher.publishEvent(new ReviewMemberEvent(this, member));
                 } else {
-                    log.info("Member {} status is: {}, no review event needed", request.name(), status);
+                    log.debug("Member {} status is: {}, no review event needed", request.name(), status);
                 }
             });
         return Result.doNotRetry();

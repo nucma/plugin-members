@@ -35,7 +35,6 @@ import run.halo.members.security.captcha.MemberCaptchaService;
 import run.halo.members.service.MemberService;
 import run.halo.members.service.SettingConfigMember;
 import run.halo.members.utils.RequestUtils;
-import run.halo.members.validation.SafeEmail;
 import run.halo.members.validation.ValidSchool;
 
 /**
@@ -240,9 +239,9 @@ public class MemberEndpoint implements CustomEndpoint {
                  message = "账号名称包含非法字符")
         String displayName,
         
-        @NotBlank(message = "邮箱不能为空")
+        // 邮箱可不传：申请表已隐藏该字段，缺省时服务端按 QQ 号推导为 `${qq}@qq.com`
+        // （见 MemberSubmitRequestValidator），这里只对显式传入的值做格式约束。
         @Email(message = "邮箱格式不正确")
-        @SafeEmail(allowTemporary = false)
         String email,
         
         @NotBlank(message = "学校不能为空")

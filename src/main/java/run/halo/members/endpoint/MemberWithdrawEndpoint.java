@@ -109,15 +109,43 @@ public class MemberWithdrawEndpoint {
                 : sendVerificationCodeNow(email, qq));
     }
 
+    /**
+     * 按「QQ + 邮箱」定位可撤回的成员。
+     *
+     * <p>两个字段都建了索引（见 MemberPlugin#start），直接下推查询即可；
+     * 原来每次发码/提交都 `listAll` 全表进内存再 filter，成员上万后单次请求的
+     * 耗时与内存都随人数线性增长。索引失败时退回全表，保证撤回流程不被一次索引重建打断。
+     */
+    private Optional<Member> findMemberForWithdraw(String email, String qq) {
+        var options = run.halo.app.extension.ListOptions.builder()
+            .andQuery(run.halo.app.extension.index.query.Queries.equal("spec.qq", qq))
+            .andQuery(run.halo.app.extension.index.query.Queries.equal("spec.email",
+                StringUtils.lowerCase(StringUtils.trim(email))))
+            .build();
+        try {
+            return matchWithdrawable(
+                client.listAll(Member.class, options,
+                    run.halo.app.extension.ExtensionUtil.defaultSort()), email, qq);
+        } catch (RuntimeException error) {
+            log.warn("成员索引查询失败，撤回回退全表扫描: {}", error.toString());
+            return matchWithdrawable(
+                client.listAll(Member.class, new run.halo.app.extension.ListOptions(),
+                    run.halo.app.extension.ExtensionUtil.defaultSort()), email, qq);
+        }
+    }
+
+    private Optional<Member> matchWithdrawable(List<Member> members, String email, String qq) {
+        return members.stream()
+            .filter(member -> member.getSpec() != null)
+            .filter(member -> qq.equals(StringUtils.trim(member.getSpec().getQq())))
+            .filter(member -> StringUtils.equalsIgnoreCase(email,
+                StringUtils.trim(member.getSpec().getEmail())))
+            .findFirst();
+    }
+
     private Mono<ResponseEntity<Object>> sendVerificationCodeNow(String email, String qq) {
         return Mono.fromCallable(() -> {
-            List<Member> members = client.listAll(Member.class,
-                new run.halo.app.extension.ListOptions(),
-                run.halo.app.extension.ExtensionUtil.defaultSort());
-            Optional<Member> found = members.stream()
-                .filter(m -> qq.equals(m.getSpec().getQq())
-                    && StringUtils.equalsIgnoreCase(email, m.getSpec().getEmail()))
-                .findFirst();
+            Optional<Member> found = findMemberForWithdraw(email, qq);
 
             if (found.isEmpty()) {
                 return NoticeOutcome.responseOnly(problem(HttpStatus.NOT_FOUND,
@@ -192,13 +220,7 @@ public class MemberWithdrawEndpoint {
                     "invalid-verification-code", "验证码无效", "验证码错误，请重新输入"));
             }
 
-            List<Member> members = client.listAll(Member.class,
-                new run.halo.app.extension.ListOptions(),
-                run.halo.app.extension.ExtensionUtil.defaultSort());
-            Optional<Member> found = members.stream()
-                .filter(m -> qq.equals(m.getSpec().getQq())
-                    && StringUtils.equalsIgnoreCase(email, m.getSpec().getEmail()))
-                .findFirst();
+            Optional<Member> found = findMemberForWithdraw(email, qq);
 
             if (found.isEmpty()) {
                 return NoticeOutcome.responseOnly(problem(HttpStatus.NOT_FOUND,
@@ -207,7 +229,8 @@ public class MemberWithdrawEndpoint {
 
             Member member = found.get();
             String statusBefore = member.getSpec().getStatus();
-            String userEmail = member.getSpec().getEmail();
+            String userEmail = EmailUtils.resolveEmail(
+                member.getSpec().getEmail(), member.getSpec().getQq());
             String displayName = member.getSpec().getDisplayName();
             Map<String, String> annotations = MetadataUtil.nullSafeAnnotations(member);
             annotations.put(WITHDRAW_STATUS_BEFORE, statusBefore);

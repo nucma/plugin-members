@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static run.halo.members.MemberConstant.SUBMISSION_NOTIFICATION;
@@ -15,6 +16,8 @@ import static run.halo.members.MemberConstant.REVIEW_NOTIFICATION_PENDING;
 import static run.halo.members.MemberConstant.REVIEW_NOTIFICATION_SENT;
 
 import java.util.HashMap;
+import java.util.List;
+import java.util.Optional;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import reactor.core.publisher.Mono;
@@ -79,6 +82,44 @@ class MemberReconcilerTest {
             reasonCaptor.getAllValues().get(1).getExpression());
     }
 
+
+    /**
+     * F12：撤回审核完成后的状态恢复原本写在 addFinalizers 成功分支里，
+     * 只有「本次刚补上 finalizer」才会进入；已有 finalizer 的成员永远走不到。
+     * 这个用例把现状锁住：状态保持 WITHDRAW_REQUESTED，且不产生任何写入。
+     */
+    @Test
+    void withdrawRequestedWithExistingFinalizerKeepsStatus() {
+        var annotations = new HashMap<String, String>();
+        annotations.put(REVIEW_NOTIFICATION, REVIEW_NOTIFICATION_PENDING);
+        annotations.put("member.plugin.halo.run/withdraw-reviewed-at", "2026-01-01T00:00:00Z");
+        annotations.put("member.plugin.halo.run/status-before-withdraw", "APPROVED");
+
+        var member = memberWithAnnotations(annotations);
+        member.getMetadata().setName("member-old");
+        member.getMetadata().setFinalizers(
+            new java.util.LinkedHashSet<>(List.of(
+                run.halo.members.MemberConstant.FINALIZER_NAME)));
+        var spec = new Member.MemberSpec();
+        spec.setStatus("WITHDRAW_REQUESTED");
+        spec.setQq("12345678");
+        member.setSpec(spec);
+
+        var client = mock(run.halo.app.extension.ExtensionClient.class);
+        when(client.fetch(Member.class, "member-old")).thenReturn(Optional.of(member));
+        var reconciler = new MemberReconciler(client,
+            mock(org.springframework.context.ApplicationEventPublisher.class),
+            mock(NotificationCenter.class),
+            mock(run.halo.members.service.SettingConfigMember.class),
+            mock(MemberFinderImpl.class));
+
+        var result = reconciler.reconcile(new run.halo.app.extension.controller.Reconciler.Request(
+            "member-old"));
+
+        assertEquals("WITHDRAW_REQUESTED", member.getSpec().getStatus());
+        assertFalse(result.reEnqueue());
+        verify(client, never()).update(any());
+    }
     private Member memberWithAnnotations(HashMap<String, String> annotations) {
         var member = new Member();
         var metadata = new Metadata();

@@ -178,7 +178,8 @@ public abstract class AbstractMemberMcpToolProvider implements McpToolProvider {
         Map<String, Object> content = new LinkedHashMap<>();
         content.put("name", member.getMetadata().getName());
         content.put("displayName", spec.getDisplayName());
-        content.put("email", spec.getEmail());
+        content.put("email", run.halo.members.utils.EmailUtils.resolveEmail(
+            spec.getEmail(), spec.getQq()));
         content.put("school", spec.getSchool());
         content.put("qq", spec.getQq());
         content.put("groupName", spec.getGroupName());

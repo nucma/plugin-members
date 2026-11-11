@@ -337,7 +337,7 @@ DELETE /apis/api.member.plugin.halo.run/v1alpha1/members/{memberName}/claim
 
 ## MCP 工具
 
-安装并启用 Halo MCP Server 插件后，本插件注册 27 个工具（协议名带 `PluginMembers__` 前缀）。未安装 MCP Server 时相关类不会被加载，插件功能不受影响。
+安装并启用 Halo MCP Server 插件后，本插件注册 31 个工具（协议名带 `PluginMembers__` 前缀）。未安装 MCP Server 时相关类不会被加载，插件功能不受影响。
 
 > MCP Server 1.3.x 的 API 只提供 tools，没有 resources / prompts 能力，因此「一次性读取的只读快照」由 `get_member_overview` 承担：它用 `sections` 裁剪、一次返回花名册全貌，等价于 `members://overview` 这类资源的替代物。
 
@@ -352,8 +352,12 @@ DELETE /apis/api.member.plugin.halo.run/v1alpha1/members/{memberName}/claim
 | `member_duplicate_check` | 成员查询 | `field`、`minCount` | 按邮箱、QQ 或学校列出重复成员簇 |
 | `audit_member_data` | 成员查询 | `checks`、`limit`(1-100) | 六项数据质量巡检：重复、联系方式、学校、分组引用、头像、状态 |
 | `export_member_data` | 成员查询 | `format`、`names`、`status`、`groupName` | 导出成员 CSV/JSON |
+| `get_member_cron_config` | 成员查询 | 无 | 读取申请清理定时任务：周期、开关、保留天数、上次执行时间与清理数量 |
 | `validate_qq_link` | 成员查询 | `link`（必填） | 校验并归一化 QQ 加好友链接，落库前先判 |
 | `review_member_submissions` | 成员审核 | `names`（必填）、`approved`（必填） | 批量通过/驳回 |
+| `list_member_submissions` | 成员审核 | `limit`(1-200)、`groupName`、`status`(默认 PENDING) | 待审申请列表：姓名、学校、QQ、分组、状态、提交时间；不含令牌 |
+| `approve_member_submission` | 成员审核 | `name`（必填）、`note` | 通过单个申请，可附审核说明 |
+| `reject_member_submission` | 成员审核 | `name`（必填）、`reason` | 拒绝单个申请，可附理由 |
 | `review_member_withdrawals` | 成员审核 | `names`（必填）、`approved`（必填） | 批量处理撤回申请 |
 | `list_member_withdrawals` | 成员审核 | 无 | 列出待处理撤回申请及撤回理由、撤回前状态 |
 | `update_member` | 成员审核 | `name`（必填）与至少一个资料字段（含 `qqFriendLink`、`joinedAt`、`background`） | 修改成员资料 |

@@ -8,6 +8,7 @@ import org.springframework.stereotype.Component;
 import lombok.RequiredArgsConstructor;
 import run.halo.members.endpoint.MemberEndpoint;
 import run.halo.members.security.SecurityService;
+import run.halo.members.utils.EmailUtils;
 import run.halo.members.utils.QqLinkUtils;
 
 /**
@@ -36,9 +37,14 @@ public class MemberSubmitRequestValidator {
         String groupName = StringUtils.trimToNull(request.groupName());
 
         validateDisplayName(displayName);
-        validateEmail(email);
         validateSchool(school);
         validateQq(qq);
+        // 邮箱不再由用户填写：缺省（或只填了空白）时统一按 QQ 号推导，
+        // 让老客户端即使仍传空值也能提交成功。
+        if (StringUtils.isBlank(email)) {
+            email = EmailUtils.resolveEmail(null, qq);
+        }
+        validateEmail(email);
         validateQqFriendLink(qqFriendLink);
 
         return new MemberEndpoint.MemberSubmitRequest(

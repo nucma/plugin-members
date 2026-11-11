@@ -82,6 +82,55 @@ public class MemberQueryService {
             });
     }
 
+    /**
+     * 按状态/分组流式取成员：条件先下推到索引，再逐条回传。
+     *
+     * <p>与 {@link #listMembers(MemberQuery)} 的区别是**没有 MAX_SIZE 截断**：
+     * 批量导出、重复检测这类工具本来就要求看全量，走分页会因为 size 上限静默丢数据；
+     * 而只要前 N 条的工具（例如自动生成认领令牌）可以在流上 {@code take(n)} 提前结束，
+     * 不必先把整张表读进内存。
+     */
+    public Flux<Member> streamMembers(String status, String groupName) {
+        String normalizedStatus = StringUtils.trimToNull(status);
+        String normalizedGroup = StringUtils.trimToNull(groupName);
+        var optionsBuilder = ListOptions.builder();
+        if (normalizedStatus != null) {
+            optionsBuilder.andQuery(equal("spec.status", normalizedStatus));
+        }
+        if (normalizedGroup != null) {
+            optionsBuilder.andQuery(equal("spec.groupName", normalizedGroup));
+        }
+        return listByOptions(optionsBuilder.build())
+            .filter(member -> matchesStatus(member, normalizedStatus))
+            .filter(member -> matchesGroup(member, normalizedGroup));
+    }
+
+    /**
+     * 只统计数量时走 {@code countBy}，不把实体拉进内存。
+     *
+     * <p>索引重建期间 countBy 也可能失败，此时回退到按条件计数，保证工具不因一次重建报错。
+     */
+    public Mono<Long> countMembers(String status, String groupName) {
+        String normalizedStatus = StringUtils.trimToNull(status);
+        String normalizedGroup = StringUtils.trimToNull(groupName);
+        if (normalizedStatus == null && normalizedGroup == null) {
+            // countBy 需要至少一个可下推条件，无条件时退回流式计数
+            return streamMembers(null, null).count();
+        }
+        var optionsBuilder = ListOptions.builder();
+        if (normalizedStatus != null) {
+            optionsBuilder.andQuery(equal("spec.status", normalizedStatus));
+        }
+        if (normalizedGroup != null) {
+            optionsBuilder.andQuery(equal("spec.groupName", normalizedGroup));
+        }
+        return client.countBy(Member.class, optionsBuilder.build())
+            .onErrorResume(error -> {
+                log.warn("成员索引计数失败，回退流式计数", error);
+                return streamMembers(normalizedStatus, normalizedGroup).count();
+            });
+    }
+
     private ListResult<MemberVo> toListResult(List<MemberVo> members, MemberQuery query) {
         members.sort(comparator(query.sort()));
 

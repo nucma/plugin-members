@@ -332,8 +332,12 @@ public class MemberClaimEndpoint implements CustomEndpoint {
                                         "message", "QQ 链接已更新"
                                     )));
                             })
-                            // 与「命中但后续校验失败」同一措辞，减少按 QQ 号探测存在性的信息量
-                            .switchIfEmpty(errorResponse(404, "请检查 QQ 号，或该号暂未登记"));
+                            // 未命中必须与「命中但后续校验失败」返回完全相同的状态码与措辞：
+                            // 404 等于直接告诉调用方「该 QQ 号没登记」，可以逐号试出本站成员。
+                            .switchIfEmpty(Mono.defer(() -> "email".equals(verifyMode)
+                                ? errorResponse(400,
+                                    "验证码只能发往该成员登记邮箱或 QQ 邮箱，请使用发送验证码时的邮箱")
+                                : errorResponse(409, "该成员的 QQ 链接已设置，无法重复认领")));
                     });
             })
             .onErrorResume(error -> {
