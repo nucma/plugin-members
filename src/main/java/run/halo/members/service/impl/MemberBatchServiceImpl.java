@@ -123,7 +123,11 @@ public class MemberBatchServiceImpl implements MemberBatchService {
         int success = successList.size();
         int total = memberNames.size();
 
-        memberFinder.evictCache();
+        // 批量操作都会改到前台可见集合（状态/分组/删除），但一次都没成功时集合没变，
+        // 这时候清缓存只会白白打掉命中率，等下次真的写入再清。
+        if (success > 0) {
+            memberFinder.evictCache();
+        }
 
         if (success == total) {
             return BatchOperationResult.success(total);
@@ -448,13 +452,16 @@ public class MemberBatchServiceImpl implements MemberBatchService {
      * 按行汇总导入结果。总数 = 提交行数 = 成功 + 失败 + 跳过。
      */
     private BatchOperationResult toImportResult(int total, List<ImportOutcome> outcomes, int skipped) {
-        memberFinder.evictCache();
-
         List<ImportOutcome> failedRows = outcomes.stream()
             .filter(outcome -> outcome.error() != null)
             .toList();
         int failed = failedRows.size();
         int success = outcomes.size() - failed;
+
+        // 全失败（或全部跳过）时成员集合没有变化，不需要清列表缓存。
+        if (success > 0) {
+            memberFinder.evictCache();
+        }
 
         if (failed == 0 && skipped == 0) {
             return BatchOperationResult.success(total);

@@ -351,14 +351,24 @@ public class MemberMcpGroupProvider extends AbstractMemberMcpToolProvider {
                             + ". Use list_member_groups to see available groups.");
                     }
 
-                    var query = new MemberQueryService.MemberQuery(
-                        1, MemberQueryService.MAX_SIZE, null, status, null,
-                        "createdTime-asc");
-                    return memberQueryService.listMembers(query).flatMap(result -> {
+                    // 扫描基数用 countBy 统计（不拉实体）；分组条件已下推索引，
+                    // 成员按创建时间升序处理，保证「先到先得」的分配顺序稳定。
+                    var scannedCount = memberQueryService.countMembers(status, null);
+                    var orderedMembers = memberQueryService.streamMembers(status, null)
+                        .map(MemberVo::from)
+                        .collectSortedList((left, right) -> {
+                            var leftTime = left.getMetadata().getCreationTimestamp();
+                            var rightTime = right.getMetadata().getCreationTimestamp();
+                            if (leftTime == null) {
+                                return rightTime == null ? 0 : -1;
+                            }
+                            return rightTime == null ? 1 : leftTime.compareTo(rightTime);
+                        });
+                    return Mono.zip(scannedCount, orderedMembers).flatMap(pair -> {
                         var assignments = new ArrayList<Map<String, Object>>();
                         Map<String, List<String>> byGroup = new LinkedHashMap<>();
                         int matched = 0;
-                        for (MemberVo member : result.getItems()) {
+                        for (MemberVo member : pair.getT2()) {
                             var spec = member.getSpec();
                             if (onlyUngrouped && spec.getGroupName() != null
                                 && !spec.getGroupName().isBlank()) {
@@ -389,7 +399,7 @@ public class MemberMcpGroupProvider extends AbstractMemberMcpToolProvider {
                         content.put("status", status);
                         content.put("onlyUngrouped", onlyUngrouped);
                         content.put("limit", limit);
-                        content.put("scanned", result.getTotal());
+                        content.put("scanned", pair.getT1());
                         content.put("matched", matched);
                         content.put("planned", assignments.size());
                         content.put("assignments", assignments);

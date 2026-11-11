@@ -80,7 +80,8 @@ public class MemberWithdrawAdminEndpoint {
                         : annotations.getOrDefault(WITHDRAW_REVIEW_ACTION, "APPROVED"));
                     item.put("reason", annotations.getOrDefault(WITHDRAW_REASON, ""));
                     item.put("email", annotations.getOrDefault(WITHDRAW_EMAIL,
-                        StringUtils.defaultString(member.getSpec().getEmail())));
+                        StringUtils.defaultString(run.halo.members.utils.EmailUtils.resolveEmail(
+                            member.getSpec().getEmail(), member.getSpec().getQq()))));
                     item.put("statusBefore",
                         annotations.getOrDefault(WITHDRAW_STATUS_BEFORE, "PENDING"));
                     item.put("recordedAt", pendingWithdraw
@@ -94,7 +95,9 @@ public class MemberWithdrawAdminEndpoint {
                         : "OFFLINE");
                     item.put("reason", annotations.getOrDefault(OFFLINE_REASON,
                         annotations.getOrDefault(REVIEW_DESCRIPTION, "")));
-                    item.put("email", StringUtils.defaultString(member.getSpec().getEmail()));
+                    item.put("email", StringUtils.defaultString(
+                        run.halo.members.utils.EmailUtils.resolveEmail(
+                            member.getSpec().getEmail(), member.getSpec().getQq())));
                     item.put("statusBefore", "APPROVED");
                     item.put("recordedAt", annotations.getOrDefault(OFFLINE_AT,
                         creationTimestamp(member)));

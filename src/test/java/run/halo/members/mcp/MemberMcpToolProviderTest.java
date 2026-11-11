@@ -69,14 +69,16 @@ class MemberMcpToolProviderTest {
         "create_member_group", "update_member_group", "delete_member_group",
         "list_member_withdrawals", "analyze_school_affinity", "list_claim_tokens",
         "revoke_claim_token", "validate_qq_link", "audit_member_data",
-        "batch_update_members", "get_member_overview");
+        "batch_update_members", "get_member_overview",
+        "list_member_submissions", "approve_member_submission", "reject_member_submission",
+        "get_member_cron_config");
 
     private static final List<String> READ_TOOLS = List.of(
         "list_members", "get_member", "list_member_groups", "get_member_statistics",
         "export_member_data", "search_members_advanced", "generate_member_report",
         "member_duplicate_check", "list_member_withdrawals", "analyze_school_affinity",
         "list_claim_tokens", "validate_qq_link", "audit_member_data",
-        "get_member_overview");
+        "get_member_overview", "list_member_submissions", "get_member_cron_config");
 
     private final RoleService roleService = mock(RoleService.class);
     private final ReactiveExtensionClient client = mock(ReactiveExtensionClient.class);
@@ -198,6 +200,11 @@ class MemberMcpToolProviderTest {
         assertThat(allowed("list_members")).isTrue();
         assertThat(allowed("review_member_submissions")).isFalse();
         assertThat(allowed("assign_member_group")).isFalse();
+        // 新增的申请/定时任务工具一律沿用 manage，不下放到 view
+        assertThat(allowed("list_member_submissions")).isFalse();
+        assertThat(allowed("approve_member_submission")).isFalse();
+        assertThat(allowed("reject_member_submission")).isFalse();
+        assertThat(allowed("get_member_cron_config")).isFalse();
         assertThat(allowed("auto_approve_pending")).isFalse();
         assertThat(allowed("auto_assign_group")).isFalse();
     }
@@ -255,8 +262,7 @@ class MemberMcpToolProviderTest {
             Instant.parse("2026-01-01T00:00:00Z"));
         var late = member("late", "Bob", "bob@example.com",
             Instant.parse("2026-06-01T00:00:00Z"));
-        when(memberQueryService.listMembers(any())).thenReturn(Mono.just(
-            new ListResult<>(1, 20, 2, List.of(MemberVo.from(early), MemberVo.from(late)))));
+        stubMemberSource(early, late);
 
         var result = execute("search_members_advanced",
             Map.of("createdAfter", "2026-03-01T00:00:00Z"), true);
@@ -271,8 +277,7 @@ class MemberMcpToolProviderTest {
         grantRoles("super-role");
         var alice = member("m1", "Alice", "alice@example.com",
             Instant.parse("2026-06-01T00:00:00Z"));
-        when(memberQueryService.listMembers(any())).thenReturn(Mono.just(
-            new ListResult<>(1, 20, 1, List.of(MemberVo.from(alice)))));
+        stubMemberSource(alice);
 
         var hit = execute("search_members_advanced",
             Map.of("keyword", "ace", "fuzzyMatch", true), true);
@@ -301,9 +306,7 @@ class MemberMcpToolProviderTest {
         var first = member("a", "A", "same@example.com", Instant.parse("2026-01-01T00:00:00Z"));
         var second = member("b", "B", "SAME@example.com", Instant.parse("2026-01-02T00:00:00Z"));
         var unique = member("c", "C", "other@example.com", Instant.parse("2026-01-03T00:00:00Z"));
-        when(memberQueryService.listMembers(any())).thenReturn(Mono.just(new ListResult<>(
-            1, 20, 3, List.of(MemberVo.from(first), MemberVo.from(second),
-                MemberVo.from(unique)))));
+        stubMemberSource(first, second, unique);
 
         var result = execute("member_duplicate_check", Map.of(), true);
 
@@ -385,9 +388,7 @@ class MemberMcpToolProviderTest {
         grantRoles("super-role");
         var first = memberWithSchool("p1", "清华大学", "PENDING");
         var second = memberWithSchool("p2", "北京大学", "PENDING");
-        when(memberQueryService.listMembers(any())).thenReturn(Mono.just(new ListResult<>(
-            1, MemberQueryService.MAX_SIZE, 2,
-            List.of(MemberVo.from(first), MemberVo.from(second)))));
+        stubMemberSource(first, second);
 
         var result = execute("auto_approve_pending", Map.of(), true);
 
@@ -405,9 +406,7 @@ class MemberMcpToolProviderTest {
         grantRoles("super-role");
         var tsinghua = memberWithSchool("p1", "清华大学", "PENDING");
         var peking = memberWithSchool("p2", "北京大学", "PENDING");
-        when(memberQueryService.listMembers(any())).thenReturn(Mono.just(new ListResult<>(
-            1, MemberQueryService.MAX_SIZE, 2,
-            List.of(MemberVo.from(tsinghua), MemberVo.from(peking)))));
+        stubMemberSource(tsinghua, peking);
         when(memberBatchService.batchApprove(any(), anyBoolean())).thenReturn(
             Mono.just(MemberBatchService.BatchOperationResult.success(1)));
 
@@ -442,9 +441,7 @@ class MemberMcpToolProviderTest {
         var ungrouped = memberWithSchool("m1", "清华大学", "APPROVED");
         var grouped = memberWithSchool("m2", "清华附中", "APPROVED");
         grouped.getSpec().setGroupName("union");
-        when(memberQueryService.listMembers(any())).thenReturn(Mono.just(new ListResult<>(
-            1, MemberQueryService.MAX_SIZE, 2,
-            List.of(MemberVo.from(ungrouped), MemberVo.from(grouped)))));
+        stubMemberSource(ungrouped, grouped);
 
         var result = execute("auto_assign_group",
             Map.of("rules", Map.of("清华", "union")), true);
@@ -468,8 +465,7 @@ class MemberMcpToolProviderTest {
         when(memberFinder.listAllGroups()).thenReturn(Flux.just(group("union")));
         var grouped = memberWithSchool("m2", "清华大学", "APPROVED");
         grouped.getSpec().setGroupName("union");
-        when(memberQueryService.listMembers(any())).thenReturn(Mono.just(new ListResult<>(
-            1, MemberQueryService.MAX_SIZE, 1, List.of(MemberVo.from(grouped)))));
+        stubMemberSource(grouped);
 
         var result = execute("auto_assign_group",
             Map.of("rules", Map.of("清华", "union"), "onlyUngrouped", false), true);
@@ -485,8 +481,7 @@ class MemberMcpToolProviderTest {
         grantRoles("super-role");
         when(memberFinder.listAllGroups()).thenReturn(Flux.just(group("union")));
         var ungrouped = memberWithSchool("m1", "清华大学", "APPROVED");
-        when(memberQueryService.listMembers(any())).thenReturn(Mono.just(new ListResult<>(
-            1, MemberQueryService.MAX_SIZE, 1, List.of(MemberVo.from(ungrouped)))));
+        stubMemberSource(ungrouped);
         when(memberBatchService.batchChangeGroup(any(), any())).thenReturn(
             Mono.just(MemberBatchService.BatchOperationResult.success(1)));
 
@@ -539,9 +534,7 @@ class MemberMcpToolProviderTest {
         var noLink = member("m2", "B", "b@example.com",
             Instant.parse("2026-01-02T00:00:00Z"));
         noLink.getSpec().setQq("67890");
-        when(memberQueryService.listMembers(any())).thenReturn(Mono.just(new ListResult<>(
-            1, MemberQueryService.MAX_SIZE, 2,
-            List.of(MemberVo.from(hasLink), MemberVo.from(noLink)))));
+        stubMemberSource(hasLink, noLink);
         when(claimTokenService.generateToken("m2", null)).thenReturn(Mono.just("tok-2"));
 
         var result = execute("generate_claim_tokens",
@@ -1097,6 +1090,17 @@ class MemberMcpToolProviderTest {
         member.setMetadata(metadata);
         member.setSpec(spec);
         return member;
+    }
+
+    /**
+     * 新的查询类工具走 streamMembers / countMembers（索引下推，无 MAX_SIZE 截断），
+     * 测试在这里统一供数，避免每个用例各自拼 ListResult。
+     */
+    private void stubMemberSource(Member... members) {
+        when(memberQueryService.streamMembers(any(), any()))
+            .thenReturn(Flux.fromIterable(List.of(members)));
+        when(memberQueryService.countMembers(any(), any()))
+            .thenReturn(Mono.just((long) members.length));
     }
 
     private void grantRoles(String... roles) {

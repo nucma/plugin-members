@@ -86,7 +86,9 @@ public class NotificationReasonPublisher {
         }
 
         var status = member.getSpec().getStatus();
-        String email = member.getSpec().getEmail();
+        // 申请表已不再单独收集邮箱，老数据也可能没有 email：统一按 QQ 号推导。
+        String email = EmailUtils.resolveEmail(member.getSpec().getEmail(),
+            member.getSpec().getQq());
         if (config.isSendEmail() && StringUtils.isNotEmpty(email) && "PENDING".equals(status)) {
             userMemberSubmitNoticeReasonPublisher.publishReasonBy(member, email);
         }
@@ -96,7 +98,9 @@ public class NotificationReasonPublisher {
     @EventListener(ReviewMemberEvent.class)
     public void onMemberReviewed(ReviewMemberEvent event) {
         Member member = event.getMember();
-        String email = member.getSpec().getEmail();
+        // 与提交侧同一口径：没有登记邮箱时回退到 `${qq}@qq.com`。
+        String email = EmailUtils.resolveEmail(member.getSpec().getEmail(),
+            member.getSpec().getQq());
 
         var basicConfig = settingConfigMember.getBasicConfig().blockOptional();
         if (basicConfig.isEmpty() || !basicConfig.get().isSendEmail()) {
@@ -202,7 +206,8 @@ public class NotificationReasonPublisher {
         public void publishReasonBy(Member member, String adminUsername, String adminEmail) {
             String url = externalLinkProcessor.processLink("/console/members");
             var spec = member.getSpec();
-            
+            String memberEmail = EmailUtils.resolveEmail(spec.getEmail(), spec.getQq());
+
             var reasonSubject = Reason.Subject.builder()
                 .apiVersion(member.getApiVersion())
                 .kind(member.getKind())
@@ -216,7 +221,7 @@ public class NotificationReasonPublisher {
                     var attributes = AdminReasonData.builder()
                         .adminUsername(adminUsername)
                         .adminEmail(adminEmail)
-                        .email(spec.getEmail())
+                        .email(memberEmail)
                         .displayName(spec.getDisplayName())
                         .school(spec.getSchool())
                         .qq(spec.getQq())
@@ -227,7 +232,7 @@ public class NotificationReasonPublisher {
                         .description(spec.getDescription() != null ? spec.getDescription() : "")
                         .build();
                     builder.attributes(ReasonDataConverter.toAttributeMap(attributes))
-                        .author(UserIdentity.anonymousWithEmail(spec.getEmail()))
+                        .author(UserIdentity.anonymousWithEmail(memberEmail))
                         .subject(reasonSubject);
                 }).timeout(NOTIFY_TIMEOUT).block();
         }

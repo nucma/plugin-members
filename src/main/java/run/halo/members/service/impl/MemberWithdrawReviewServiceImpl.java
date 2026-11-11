@@ -112,7 +112,9 @@ public class MemberWithdrawReviewServiceImpl implements MemberWithdrawReviewServ
 
                 var annotations = MetadataUtil.nullSafeAnnotations(member);
                 String statusBefore = annotations.getOrDefault(WITHDRAW_STATUS_BEFORE, "PENDING");
-                String email = member.getSpec().getEmail();
+                // 老数据可能没有 email，撤回结果通知统一回退到 QQ 邮箱
+                String email = run.halo.members.utils.EmailUtils.resolveEmail(
+                    member.getSpec().getEmail(), member.getSpec().getQq());
                 String displayName = member.getSpec().getDisplayName();
                 String withdrawReason =
                     StringUtils.defaultString(annotations.get(WITHDRAW_REASON));

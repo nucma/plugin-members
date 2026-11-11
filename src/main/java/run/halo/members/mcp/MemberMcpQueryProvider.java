@@ -8,6 +8,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
 
+import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.ReactiveSecurityContextHolder;
@@ -22,6 +23,7 @@ import run.halo.app.extension.ListResult;
 import run.halo.app.extension.Metadata;
 import run.halo.app.extension.ReactiveExtensionClient;
 import run.halo.app.infra.ExternalLinkProcessor;
+import run.halo.members.CronMemberSubmit;
 import run.halo.members.Member;
 import run.halo.members.MemberConstant;
 import run.halo.members.MemberGroup;
@@ -88,7 +90,8 @@ public class MemberMcpQueryProvider extends AbstractMemberMcpToolProvider {
             searchMembersAdvancedTool(),
             generateMemberReportTool(),
             memberDuplicateCheckTool(),
-            auditMemberDataTool());
+            auditMemberDataTool(),
+            getMemberCronConfigTool());
     }
 
     private McpToolDefinition listMembersTool() {
@@ -310,12 +313,11 @@ public class MemberMcpQueryProvider extends AbstractMemberMcpToolProvider {
                 if (status == null && groupName == null) {
                     return exportMembers(null, format);
                 }
-                var query = new MemberQueryService.MemberQuery(
-                    1, MemberQueryService.MAX_SIZE, null, status, groupName, null);
-                return memberQueryService.listMembers(query)
-                    .flatMap(result -> exportMembers(
-                        result.getItems().stream().map(m -> m.getMetadata().getName()).toList(),
-                        format));
+                // 导出要求覆盖全部匹配记录：走流式索引查询，不再用分页 size 上限截断。
+                return memberQueryService.streamMembers(status, groupName)
+                    .map(member -> member.getMetadata().getName())
+                    .collectList()
+                    .flatMap(memberNames -> exportMembers(memberNames, format));
             }))
             .build();
     }
@@ -531,16 +533,19 @@ public class MemberMcpQueryProvider extends AbstractMemberMcpToolProvider {
                 final Instant before = instantArg(args, "createdBefore");
 
                 // Fuzzy and date filtering are evaluated after the base query, so the base
-                // query must not pre-filter on keyword or paginate.
-                var query = new MemberQueryService.MemberQuery(
-                    1, MemberQueryService.MAX_SIZE,
-                    fuzzy ? null : keyword, status, groupName, sort);
-                return memberQueryService.listMembers(query)
-                    .map(result -> {
-                        var matched = result.getItems().stream()
-                            .filter(member -> !fuzzy || fuzzyKeywordMatch(member, keyword))
+                // query must not pre-filter on keyword or paginate. status/groupName 下推索引；
+                // 不再用 MAX_SIZE 分页，避免超过上限时静默丢结果。
+                return memberQueryService.streamMembers(status, groupName)
+                    .map(MemberVo::from)
+                    .collectList()
+                    .map(all -> {
+                        var matched = new ArrayList<>(all.stream()
+                            .filter(member -> keyword == null
+                                || (fuzzy ? fuzzyKeywordMatch(member, keyword)
+                                    : substringKeywordMatch(member, keyword)))
                             .filter(member -> withinRange(member, after, before))
-                            .toList();
+                            .toList());
+                        matched.sort(memberComparator(sort));
                         int total = matched.size();
                         // page 上限没有约束，(page-1)*size 在 int 下会溢出成负数，
                         // 随后 subList(-1, ...) 直接抛 IndexOutOfBoundsException
@@ -568,6 +573,35 @@ public class MemberMcpQueryProvider extends AbstractMemberMcpToolProvider {
                     });
             }))
             .build();
+    }
+
+    private boolean substringKeywordMatch(MemberVo member, String keyword) {
+        String needle = keyword.toLowerCase();
+        var spec = member.getSpec();
+        return containsIgnoreCase(spec.getDisplayName(), needle)
+            || containsIgnoreCase(spec.getEmail(), needle)
+            || containsIgnoreCase(spec.getSchool(), needle)
+            || containsIgnoreCase(spec.getQq(), needle);
+    }
+
+    private static boolean containsIgnoreCase(String value, String lowerNeedle) {
+        return value != null && value.toLowerCase().contains(lowerNeedle);
+    }
+
+    /** 与 MemberQueryService 的排序口径保持一致，避免流式查询后顺序漂移。 */
+    private static java.util.Comparator<MemberVo> memberComparator(String sort) {
+        java.util.Comparator<MemberVo> byCreatedAt = java.util.Comparator.comparing(
+            member -> member.getMetadata().getCreationTimestamp() == null
+                ? Instant.EPOCH : member.getMetadata().getCreationTimestamp());
+        java.util.Comparator<MemberVo> byName = java.util.Comparator.comparing(
+            member -> StringUtils.defaultString(
+                member.getSpec() == null ? null : member.getSpec().getDisplayName()));
+        return switch (sort == null ? "" : sort) {
+            case "createdTime-asc" -> byCreatedAt;
+            case "name-asc" -> byName;
+            case "name-desc" -> byName.reversed();
+            default -> byCreatedAt.reversed();
+        };
     }
 
     private boolean fuzzyKeywordMatch(MemberVo member, String keyword) {
@@ -757,11 +791,13 @@ public class MemberMcpQueryProvider extends AbstractMemberMcpToolProvider {
                 final String field = fieldArg != null ? fieldArg : "email";
                 final int minCount = Math.max(2, intArg(args, "minCount", 2));
 
-                var query = new MemberQueryService.MemberQuery(
-                    1, MemberQueryService.MAX_SIZE, null, null, null, null);
-                return memberQueryService.listMembers(query)
-                    .map(result -> {
-                        Map<String, List<MemberVo>> byValue = result.getItems().stream()
+                // 重复检测必须看全量，但没有可用作过滤的索引条件；用流式查询避免
+                // MAX_SIZE 分页在这类站点上静默截断（截断会让重复簇统计失真）。
+                return memberQueryService.streamMembers(null, null)
+                    .map(MemberVo::from)
+                    .collectList()
+                    .map(members -> {
+                        Map<String, List<MemberVo>> byValue = members.stream()
                             .filter(member -> {
                                 String value = MemberMcpAudit.duplicateValue(member, field);
                                 return value != null && !value.isBlank();
@@ -787,7 +823,7 @@ public class MemberMcpQueryProvider extends AbstractMemberMcpToolProvider {
                         Map<String, Object> content = new LinkedHashMap<>();
                         content.put("field", field);
                         content.put("minCount", minCount);
-                        content.put("scannedMembers", result.getTotal());
+                        content.put("scannedMembers", members.size());
                         content.put("clusterCount", clusters.size());
                         content.put("clusters", clusters);
                         return McpToolResult.success(content,
@@ -834,6 +870,61 @@ public class MemberMcpQueryProvider extends AbstractMemberMcpToolProvider {
                         .map(groups -> auditResult(members, groups, checks, limit)));
             }))
             .build();
+    }
+
+
+    private McpToolDefinition getMemberCronConfigTool() {
+        return McpToolDefinition.builder()
+            .name("get_member_cron_config")
+            .title("Get member cron config")
+            .description("Read the scheduled cleanup task for member applications: cron "
+                + "expression, enabled switches, retention days, and the last run time / "
+                + "cleaned count reported by the plugin. Read-only.")
+            .displayTitle("定时任务配置")
+            .displayDescription("读取成员申请定时清理任务的开关、周期、保留天数与上次执行时间/清理数量。")
+            .category(CATEGORY_QUERY)
+            .inputSchema(objectSchema(Map.of(), List.of()))
+            .annotations(McpToolAnnotations.readOnly("Get member cron config"))
+            .permission(invocation -> canManage())
+            .handler(invocation -> execute(invocation, canManage(), args ->
+                client.listAll(CronMemberSubmit.class,
+                        new run.halo.app.extension.ListOptions(),
+                        run.halo.app.extension.ExtensionUtil.defaultSort())
+                    .collectList()
+                    .map(tasks -> {
+                        Map<String, Object> content = new LinkedHashMap<>();
+                        if (tasks.isEmpty()) {
+                            content.put("exists", false);
+                            content.put("tasks", List.of());
+                            return McpToolResult.success(content,
+                                "No member cron task configured");
+                        }
+                        var items = tasks.stream().map(this::cronConfigItem).toList();
+                        content.put("exists", true);
+                        content.put("count", items.size());
+                        content.put("tasks", items);
+                        return McpToolResult.success(content,
+                            "%d member cron task(s) configured".formatted(items.size()));
+                    })))
+            .build();
+    }
+
+    private Map<String, Object> cronConfigItem(CronMemberSubmit task) {
+        var spec = task.getSpec() == null ? new CronMemberSubmit.Spec() : task.getSpec();
+        var status = task.getStatus() == null ? new CronMemberSubmit.Status() : task.getStatus();
+        Map<String, Object> item = new LinkedHashMap<>();
+        item.put("name", task.getMetadata().getName());
+        item.put("cron", spec.getCron());
+        item.put("enabled", spec.isEnabled());
+        item.put("cleanupRejected", spec.isCleanupRejected());
+        item.put("rejectedRetentionDays", spec.getRejectedRetentionDays());
+        item.put("cleanupPending", spec.isCleanupPending());
+        item.put("pendingRetentionDays", spec.getPendingRetentionDays());
+        item.put("lastScheduledTimestamp", status.getLastScheduledTimestamp());
+        item.put("nextSchedulingTimestamp", status.getNextSchedulingTimestamp());
+        item.put("lastCleanedCount", status.getLastCleanedCount());
+        item.put("lastMessage", status.getLastMessage());
+        return item;
     }
 
     private McpToolResult auditResult(List<Member> members, List<MemberGroupVo> groups,

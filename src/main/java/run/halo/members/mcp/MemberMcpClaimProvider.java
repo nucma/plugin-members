@@ -107,21 +107,20 @@ public class MemberMcpClaimProvider extends AbstractMemberMcpToolProvider {
                 }
 
                 if (names == null) {
-                    var query = new MemberQueryService.MemberQuery(
-                        1, MemberQueryService.MAX_SIZE, null, "APPROVED", null, null);
-                    return memberQueryService.listMembers(query).flatMap(result -> {
-                        var candidates = result.getItems().stream()
-                            .filter(m -> {
-                                var spec = m.getSpec();
-                                return spec.getQq() != null && !spec.getQq().isBlank()
-                                    && (spec.getQqFriendLink() == null
-                                        || spec.getQqFriendLink().isBlank());
-                            })
-                            .limit(limit)
-                            .map(m -> m.getMetadata().getName())
-                            .toList();
-                        return generateTokensForNames(candidates);
-                    });
+                    // status 已下推索引，take(limit) 让流在凑够候选后立即结束，
+                    // 不必把全部 APPROVED 成员读进内存再截断。
+                    return memberQueryService.streamMembers("APPROVED", null)
+                        .filter(member -> {
+                            var spec = member.getSpec();
+                            return spec != null
+                                && spec.getQq() != null && !spec.getQq().isBlank()
+                                && (spec.getQqFriendLink() == null
+                                    || spec.getQqFriendLink().isBlank());
+                        })
+                        .take(limit)
+                        .map(member -> member.getMetadata().getName())
+                        .collectList()
+                        .flatMap(this::generateTokensForNames);
                 }
 
                 return generateTokensForNames(names.subList(0, Math.min(names.size(), limit)));

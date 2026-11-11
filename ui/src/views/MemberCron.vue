@@ -3,6 +3,7 @@ import { membersCoreApiClient } from "@/api";
 import { useUiPermissions } from "@/composables/use-ui-permissions";
 import type { CronMemberSubmit } from "@/types";
 import { formatDatetime } from "@/utils/date";
+import { errorMessage } from "@/utils/error";
 import {
   Toast,
   VAlert,
@@ -67,15 +68,43 @@ const cronOptions = [
   { label: "每小时", value: "@hourly" },
 ];
 
-const { isLoading, isError, refetch } = useQuery({
+// Halo 的列表接口是 1 基分页：page<1 会被服务端钳到 1，所以这里显式传 1 与接口语义一致。
+// 任务尚未创建时接口本身返回空列表属正常，只有真正请求失败才提示。
+const { isLoading, isError, error, refetch } = useQuery({
   queryKey: ["plugin:members:cron-submit"],
   queryFn: async () => {
     const { data } = await membersCoreApiClient.cronMemberSubmit.list({ page: 1, size: 100 });
     return data.items.find((item) => item.metadata.name === TASK_NAME);
   },
+  // 401/403 是权限问题，重试没有意义；其余情况（插件升级/重启窗口里 CRD 尚未就绪的 404、
+  // 网关 5xx）重试两次，避免站长刚升级完插件打开页面就看到红字。
+  retry: (failureCount, err) => {
+    const status = (err as { response?: { status?: number } })?.response?.status;
+    if (status === 401 || status === 403) return false;
+    return failureCount < 2;
+  },
+  retryDelay: (attempt) => Math.min(1000 * 2 ** attempt, 4000),
   onSuccess(task) {
     formState.value = task || createDefaultTask();
   },
+});
+
+// 失败原因要说人话：403/404 与普通 5xx 的处理方式完全不同，
+// 一句「可能是无权限或服务异常」会让站长无从下手。
+const loadErrorText = computed(() => {
+  const status = (error.value as { response?: { status?: number } })?.response?.status;
+  if (status === 403) {
+    return `没有读取定时任务配置的权限（403）：当前账号缺少插件授予的成员管理权限（plugin:members:manage / plugin:members:view），请联系站点管理员授权。`;
+  }
+  if (status === 404) {
+    return `定时任务接口暂时不存在（404）：插件可能正在升级或重启，稍后点「重试」；若持续出现，请确认插件已启用且版本与后台一致。`;
+  }
+  if (status === 401) {
+    return `登录状态已失效（401）：请重新登录控制台后再试。`;
+  }
+  const detail = errorMessage(error.value, "");
+  const prefix = status ? `定时任务配置加载失败（HTTP ${status}）` : "定时任务配置加载失败";
+  return detail ? `${prefix}：${detail}` : `${prefix}：服务异常，请稍后重试或查看服务端日志。`;
 });
 
 const { mutate: save, isLoading: isSaving } = useMutation({
@@ -125,7 +154,7 @@ function handleSubmit() {
     </div>
 
     <div v-else-if="isError" class=":uno: py-12 text-center text-sm text-gray-500">
-      定时任务配置加载失败：可能是无权限或服务异常
+      {{ loadErrorText }}
       <div class=":uno: mt-3">
         <VButton size="sm" @click="refetch()">重试</VButton>
       </div>

@@ -68,6 +68,9 @@ public class MemberMcpReviewProvider extends AbstractMemberMcpToolProvider {
     public Flux<McpToolDefinition> tools() {
         return Flux.just(
             reviewMemberSubmissionsTool(),
+            listMemberSubmissionsTool(),
+            approveMemberSubmissionTool(),
+            rejectMemberSubmissionTool(),
             reviewMemberWithdrawalsTool(),
             listMemberWithdrawalsTool(),
             autoApprovePendingTool());
@@ -191,7 +194,8 @@ public class MemberMcpReviewProvider extends AbstractMemberMcpToolProvider {
         item.put("name", member.getMetadata().getName());
         item.put("displayName", spec.getDisplayName());
         item.put("school", spec.getSchool());
-        item.put("email", spec.getEmail());
+        item.put("email",
+            run.halo.members.utils.EmailUtils.resolveEmail(spec.getEmail(), spec.getQq()));
         item.put("qq", spec.getQq());
         item.put("groupName", spec.getGroupName());
         item.put("hasFriendLink", spec.getQqFriendLink() != null
@@ -231,20 +235,23 @@ public class MemberMcpReviewProvider extends AbstractMemberMcpToolProvider {
                 final String groupName = stringArg(args, "groupName");
                 final Instant before = instantArg(args, "createdBefore");
 
-                var query = new MemberQueryService.MemberQuery(
-                    1, MemberQueryService.MAX_SIZE, null, "PENDING", groupName,
-                    "createdTime-asc");
-                return memberQueryService.listMembers(query).flatMap(result -> {
-                    var candidates = result.getItems().stream()
-                        .filter(member -> schoolMatches(member, school))
-                        .filter(member -> withinRange(member, null, before))
-                        .limit(limit)
-                        .toList();
+                // 待审总数用 countBy（不拉实体），候选走索引下推的流式查询后按
+                // 创建时间升序取前 N 条——和原来的 createdTime-asc + limit 完全等价，
+                // 但不再受 MAX_SIZE 分页上限影响。
+                var pendingCount = memberQueryService.countMembers("PENDING", groupName);
+                var candidateList = memberQueryService.streamMembers("PENDING", groupName)
+                    .map(MemberVo::from)
+                    .filter(member -> schoolMatches(member, school))
+                    .filter(member -> withinRange(member, null, before))
+                    .collectSortedList(MemberMcpReviewProvider::compareByCreatedAtAsc)
+                    .map(all -> all.stream().limit(limit).toList());
+                return Mono.zip(pendingCount, candidateList).flatMap(pair -> {
+                    var candidates = pair.getT2();
 
                     Map<String, Object> content = new LinkedHashMap<>();
                     content.put("dryRun", dryRun);
                     content.put("limit", limit);
-                    content.put("pendingScanned", result.getTotal());
+                    content.put("pendingScanned", pair.getT1());
                     content.put("matched", candidates.size());
                     content.put("candidates", candidates.stream()
                         .map(this::pendingCandidate)
@@ -267,6 +274,161 @@ public class MemberMcpReviewProvider extends AbstractMemberMcpToolProvider {
                 });
             }))
             .build();
+    }
+
+    private static int compareByCreatedAtAsc(MemberVo left, MemberVo right) {
+        var leftTime = left.getMetadata().getCreationTimestamp();
+        var rightTime = right.getMetadata().getCreationTimestamp();
+        if (leftTime == null && rightTime == null) {
+            return 0;
+        }
+        if (leftTime == null) {
+            return -1;
+        }
+        if (rightTime == null) {
+            return 1;
+        }
+        return leftTime.compareTo(rightTime);
+    }
+
+
+    private McpToolDefinition listMemberSubmissionsTool() {
+        return McpToolDefinition.builder()
+            .name("list_member_submissions")
+            .title("List member submissions")
+            .description("List members waiting for an approval decision, newest first. Each "
+                + "item returns name, display name, school, QQ, group, status and submit time "
+                + "only - claim or withdraw tokens are never exposed. Use "
+                + "approve_member_submission or reject_member_submission afterwards.")
+            .displayTitle("待审成员申请")
+            .displayDescription("列出待审核的成员申请（姓名/学校/QQ/分组/状态/提交时间），不含任何令牌。")
+            .category(CATEGORY_REVIEW)
+            .inputSchema(objectSchema(Map.of(
+                "limit", integerProperty("Maximum applications to return. 1-200, default 50."),
+                "groupName", stringProperty("Only applications in this member group."),
+                "status", enumProperty(List.of("PENDING", "APPROVED", "REJECTED",
+                        "WITHDRAW_REQUESTED"),
+                    "Status filter. Default PENDING.")),
+                List.of()))
+            .annotations(McpToolAnnotations.readOnly("List member submissions"))
+            .permission(invocation -> canManage())
+            .handler(invocation -> execute(invocation, canManage(), args -> {
+                final int limit = Math.clamp(intArg(args, "limit", 50), 1, 200);
+                final String groupName = stringArg(args, "groupName");
+                final String statusArg = stringArg(args, "status");
+                final String status = statusArg == null ? "PENDING" : statusArg;
+
+                var total = memberQueryService.countMembers(status, groupName);
+                var items = memberQueryService.streamMembers(status, groupName)
+                    .map(MemberVo::from)
+                    .take(limit)
+                    .map(this::submissionItem)
+                    .collectList();
+                return Mono.zip(total, items).map(pair -> {
+                    Map<String, Object> content = new LinkedHashMap<>();
+                    content.put("status", status);
+                    content.put("groupName", groupName == null ? "" : groupName);
+                    content.put("total", pair.getT1());
+                    content.put("returned", pair.getT2().size());
+                    content.put("items", pair.getT2());
+                    return McpToolResult.success(content,
+                        "%d of %d member submissions".formatted(pair.getT2().size(),
+                            pair.getT1()));
+                });
+            }))
+            .build();
+    }
+
+    private McpToolDefinition approveMemberSubmissionTool() {
+        return McpToolDefinition.builder()
+            .name("approve_member_submission")
+            .title("Approve a member submission")
+            .description("Approve one member application by account name. Optionally record a "
+                + "review note; the member is notified with the plugin's usual review mail.")
+            .displayTitle("通过成员申请")
+            .displayDescription("按成员名通过单个申请，可附带审核说明。")
+            .category(CATEGORY_REVIEW)
+            .inputSchema(objectSchema(Map.of(
+                "name", stringProperty("Member account name (metadata.name)."),
+                "note", stringProperty("Optional review note shown to the member.")),
+                List.of("name")))
+            .annotations(McpToolAnnotations.defaults("Approve a member submission"))
+            .permission(invocation -> canManage())
+            .handler(invocation -> execute(invocation, canManage(), args ->
+                reviewOne(requireString(args, "name"), true, stringArg(args, "note"))))
+            .build();
+    }
+
+    private McpToolDefinition rejectMemberSubmissionTool() {
+        return McpToolDefinition.builder()
+            .name("reject_member_submission")
+            .title("Reject a member submission")
+            .description("Reject one member application by account name. The member record is "
+                + "kept for audit; provide a reason so the rejection mail is actionable.")
+            .displayTitle("拒绝成员申请")
+            .displayDescription("按成员名拒绝单个申请，可附拒绝理由（保留记录，仅变更状态）。")
+            .category(CATEGORY_REVIEW)
+            .inputSchema(objectSchema(Map.of(
+                "name", stringProperty("Member account name (metadata.name)."),
+                "reason", stringProperty("Why the application is rejected, sent to the "
+                    + "member.")),
+                List.of("name")))
+            .annotations(McpToolAnnotations.defaults("Reject a member submission"))
+            .permission(invocation -> canManage())
+            .handler(invocation -> execute(invocation, canManage(), args ->
+                reviewOne(requireString(args, "name"), false, stringArg(args, "reason"))))
+            .build();
+    }
+
+    /**
+     * 单个申请的通过/拒绝：与后台审核弹窗写入同一组注解，
+     * 让通知、状态徽标与审计信息都走既有链路。
+     */
+    private Mono<McpToolResult> reviewOne(String name, boolean approved, String note) {
+        return client.fetch(Member.class, name)
+            .switchIfEmpty(Mono.error(new McpToolException("NOT_FOUND",
+                "Member '" + name + "' does not exist.")))
+            .flatMap(member -> {
+                var spec = member.getSpec();
+                if (spec == null) {
+                    return Mono.error(new McpToolException("INVALID_STATE",
+                        "Member '" + name + "' has no spec."));
+                }
+                spec.setStatus(approved ? "APPROVED" : "REJECTED");
+                var annotations = run.halo.app.extension.MetadataUtil
+                    .nullSafeAnnotations(member);
+                annotations.put(MemberConstant.REVIEW_DESCRIPTION,
+                    note == null ? "" : note);
+                annotations.put(MemberConstant.REVIEW_ACTION,
+                    approved ? "APPROVE" : "REJECT");
+                annotations.put(MemberConstant.REVIEW_NOTIFICATION,
+                    MemberConstant.REVIEW_NOTIFICATION_PENDING);
+                // 列表缓存交给 MemberReconciler 的可见态比对处理（与其它 MCP 写工具一致）。
+                return client.update(member);
+            })
+            .map(updated -> {
+                Map<String, Object> content = new LinkedHashMap<>();
+                content.put("name", updated.getMetadata().getName());
+                content.put("displayName", updated.getSpec().getDisplayName());
+                content.put("status", updated.getSpec().getStatus());
+                content.put("note", note == null ? "" : note);
+                return McpToolResult.success(content, approved
+                    ? "Member application approved: " + name
+                    : "Member application rejected: " + name);
+            });
+    }
+
+    private Map<String, Object> submissionItem(MemberVo member) {
+        var spec = member.getSpec();
+        Map<String, Object> item = new LinkedHashMap<>();
+        item.put("name", member.getMetadata().getName());
+        item.put("displayName", spec.getDisplayName());
+        item.put("school", spec.getSchool());
+        item.put("qq", spec.getQq());
+        item.put("groupName", spec.getGroupName());
+        item.put("status", spec.getStatus());
+        item.put("submittedAt", member.getMetadata().getCreationTimestamp());
+        return item;
     }
 
     private static boolean schoolMatches(MemberVo member, String keyword) {

@@ -74,6 +74,7 @@
             <div class="member-apply-widget-form-row">
               <label class="member-apply-widget-form-label" for="ma-qq">QQ 号 <span class="member-apply-widget-form-req">*</span></label>
               <input class="member-apply-widget-form-input" id="ma-qq" name="qq" type="text" required pattern="\\d{5,12}" placeholder="5-12 位数字" />
+              <div class="member-apply-widget-form-hint">审核结果将发送到你的 QQ 邮箱（QQ号@qq.com），QQ 号与邮箱仅管理员可见。</div>
             </div>
             <div class="member-apply-widget-form-row">
               <label class="member-apply-widget-form-label" for="ma-displayName">账号名称 <span class="member-apply-widget-form-req">*</span></label>
@@ -82,11 +83,6 @@
             <div class="member-apply-widget-form-row">
               <label class="member-apply-widget-form-label" for="ma-school">学校 <span class="member-apply-widget-form-req">*</span></label>
               <input class="member-apply-widget-form-input" id="ma-school" name="school" type="text" required placeholder="所在学校全称" />
-            </div>
-            <div class="member-apply-widget-form-row">
-              <label class="member-apply-widget-form-label" for="ma-email">邮箱 <span class="member-apply-widget-form-req">*</span></label>
-              <input class="member-apply-widget-form-input" id="ma-email" name="email" type="email" required maxlength="254" autocomplete="email" placeholder="用于接收审核结果通知" />
-              <div class="member-apply-widget-form-hint">请填写常用邮箱，申请受理与审核结果都发到这里，邮箱仅管理员可见。</div>
             </div>
             <div class="member-apply-widget-form-row">
               <label class="member-apply-widget-form-label">QQ 好友链接</label>
@@ -711,11 +707,19 @@
       return;
     }
 
+    // 邮箱不再单独填写：QQ 号必填且为 5-12 位数字，邮箱统一推导为 QQ 邮箱。
+    var qq = form.qq.value.trim();
+    if (!/^\d{5,12}$/.test(qq)) {
+      showTip('QQ 号格式不正确，请填写 5-12 位数字。', 'error');
+      form.qq.focus();
+      return;
+    }
+
     var payload = {
       displayName: form.displayName.value.trim(),
-      email: form.email.value.trim(),
+      email: qq + '@qq.com',
       school: form.school.value.trim(),
-      qq: form.qq.value.trim(),
+      qq: qq,
       qqFriendLink: form.qqFriendLink.value.trim() || null,
       groupName: form.groupName.value
     };
