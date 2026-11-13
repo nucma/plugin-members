@@ -73,5 +73,13 @@ public class Member extends AbstractExtension {
 
         @Schema(description = "备注信息（仅工作证背面展示，前台成员卡不显示）")
         private String remark;
+
+        /**
+         * 工作证版式。历史数据没有这个字段，读出来是 null，一律按品牌红处理。
+         * 之前是主题设置里填一份「黑金工牌成员」名单来判定，名单要另外维护、
+         * 而且成员改名就失效，所以改成挂在成员自己身上。
+         */
+        @Schema(description = "工作证版式: red(品牌红，默认) / gold(黑金)")
+        private String badgeStyle;
     }
 }

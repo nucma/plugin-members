@@ -45,6 +45,7 @@ const { mutate, isPending } = useMutation({
         origin: "CONSOLE",
         joinedAt: data.joinedAt || undefined,
         remark: data.remark || "",
+        badgeStyle: data.badgeStyle || "red",
       },
     });
   },

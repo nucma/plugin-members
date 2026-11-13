@@ -32,6 +32,7 @@ const data = ref<MemberFormState>({
   groupName: "",
   status: "PENDING",
   joinedAt: "",
+  badgeStyle: "red",
 });
 
 const qrCodeProcessing = shallowRef(false);
@@ -160,6 +161,13 @@ async function onSubmit() {
 
         <FormKit type="email" name="email" v-model="data.email" label="邮箱" help="用于审核通知。留空则使用 QQ 邮箱（QQ号@qq.com），不必重复填写" />
         <FormKit type="textarea" name="remark" v-model="data.remark" label="备注" help="选填。仅展示在工作证背面（成员档案），前台成员卡不显示。" />
+        <FormKit type="select" name="badgeStyle" v-model="data.badgeStyle" label="工作证版式"
+          help="该成员的工作证与分享图卡面样式。黑金 = 炭黑底 + 金箔字；默认品牌红。"
+          :options="[
+            { label: '品牌红（默认）', value: 'red' },
+            { label: '黑金', value: 'gold' }
+          ]"
+        />
         <div class=":uno: py-2">
           <div class=":uno: text-sm text-gray-900">头像</div>
           <div class=":uno: mt-1 flex items-center gap-3">
