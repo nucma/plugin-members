@@ -30,6 +30,8 @@ export interface Member {
     description?: string;
     /** 备注信息（仅工作证背面展示，前台成员卡不显示） */
     remark?: string;
+    /** 工作证版式：red(品牌红，默认) / gold(黑金)。历史数据为空，按 red 处理 */
+    badgeStyle?: string;
   };
 }
 
@@ -104,6 +106,8 @@ export interface MemberFormState {
   priority?: number;
   /** 备注信息（仅工作证背面展示，前台成员卡不显示） */
   remark?: string;
+  /** 工作证版式：red(品牌红，默认) / gold(黑金) */
+  badgeStyle?: string;
   annotations?: Record<string, string>;
 }
 

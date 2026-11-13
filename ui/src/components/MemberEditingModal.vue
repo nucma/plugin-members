@@ -47,6 +47,7 @@ const { mutate, isPending } = useMutation({
       { op: "add", path: "/spec/status", value: data.status },
       { op: "add", path: "/spec/joinedAt", value: data.joinedAt || "" },
       { op: "add", path: "/spec/remark", value: data.remark || "" },
+      { op: "add", path: "/spec/badgeStyle", value: data.badgeStyle || "red" },
       {
         op: "add",
         path: "/metadata/annotations",
@@ -112,6 +113,7 @@ function handleDelete() {
         status: member.spec.status,
         joinedAt: member.spec.joinedAt || '',
         remark: member.spec.remark || '',
+        badgeStyle: member.spec.badgeStyle || 'red',
         annotations: member.metadata.annotations,
       }"
       :show-status="showStatus"
