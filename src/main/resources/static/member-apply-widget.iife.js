@@ -1008,6 +1008,187 @@
     jsQrPromise.then(callback);
   }
 
+  /* ---- 解码：jsQR 只认「方方正正、黑白、带静区」的码 ----
+     QQ 的二维码是蓝色的，深色模式下截图还是反相（白码深底），圆点/圆角风格的更认不出来 ——
+     原图直接丢给 jsQR 会稳定返回 null，这就是「未识别到二维码」的来源。
+     按「越轻越好」的顺序依次试，命中就停（干净黑码第 1 步就中，没有额外开销）：
+       1 原图                干净黑码、已经规整过的图
+       2 灰度 + 拉伸          彩色（QQ 蓝）、反相（深色底白码）靠这一步
+       3 Otsu 二值           低对比、灰底、渐变背景
+       4 3x + 模糊 + 二值     模块边缘发虚（被转发/压缩过、缩小过的图）
+       5 8x + 模糊 + 二值     圆点风格；只在短边 ≤ 400 时跑，否则像素量爆炸 */
+  var QR_MAX_SIDE = 1600;
+
+  function qrBaseCanvas(img) {
+    var w = img.naturalWidth || img.width;
+    var h = img.naturalHeight || img.height;
+    if (!w || !h) return null;
+    var k = Math.min(1, QR_MAX_SIDE / Math.max(w, h));
+    var canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(w * k));
+    canvas.height = Math.max(1, Math.round(h * k));
+    var ctx = canvas.getContext('2d');
+    if (k < 1) ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+    return canvas;
+  }
+
+  function qrGrayStretch(data) {
+    var a = data.data;
+    var min = 255;
+    var max = 0;
+    var i;
+    var g;
+    for (i = 0; i < a.length; i += 4) {
+      g = (a[i] * 299 + a[i + 1] * 587 + a[i + 2] * 114) / 1000;
+      if (g < min) min = g;
+      if (g > max) max = g;
+    }
+    var span = (max - min) || 1;
+    for (i = 0; i < a.length; i += 4) {
+      g = (a[i] * 299 + a[i + 1] * 587 + a[i + 2] * 114) / 1000;
+      g = (g - min) * 255 / span;
+      a[i] = a[i + 1] = a[i + 2] = g;
+    }
+    return data;
+  }
+
+  /* Otsu：按直方图找类间方差最大的阈值，比固定阈值抗「灰底」「渐变」 */
+  function qrOtsu(data) {
+    var a = data.data;
+    var total = a.length / 4;
+    var hist = new Array(256);
+    var i;
+    for (i = 0; i < 256; i++) hist[i] = 0;
+    for (i = 0; i < a.length; i += 4) {
+      var g = Math.round((a[i] * 299 + a[i + 1] * 587 + a[i + 2] * 114) / 1000);
+      a[i] = a[i + 1] = a[i + 2] = g;
+      hist[g]++;
+    }
+    var sum = 0;
+    for (i = 0; i < 256; i++) sum += i * hist[i];
+    var sumB = 0;
+    var wB = 0;
+    var maxVar = 0;
+    var thr = 127;
+    for (i = 0; i < 256; i++) {
+      wB += hist[i];
+      if (!wB) continue;
+      var wF = total - wB;
+      if (!wF) break;
+      sumB += i * hist[i];
+      var mB = sumB / wB;
+      var mF = (sum - sumB) / wF;
+      var v = wB * wF * (mB - mF) * (mB - mF);
+      if (v > maxVar) { maxVar = v; thr = i; }
+    }
+    for (i = 0; i < a.length; i += 4) {
+      var b = a[i] > thr ? 255 : 0;
+      a[i] = a[i + 1] = a[i + 2] = b;
+    }
+    return data;
+  }
+
+  function qrDraw(canvas, filter) {
+    var out = document.createElement('canvas');
+    out.width = canvas.width;
+    out.height = canvas.height;
+    var ctx = out.getContext('2d');
+    if (filter) ctx.filter = filter;
+    ctx.drawImage(canvas, 0, 0);
+    /* 不清掉 filter：后面还要 getImageData，某些实现会把 filter 带进采样 */
+    ctx.filter = 'none';
+    return out;
+  }
+
+  function qrScale(canvas, k) {
+    var out = document.createElement('canvas');
+    out.width = Math.round(canvas.width * k);
+    out.height = Math.round(canvas.height * k);
+    var ctx = out.getContext('2d');
+    /* 放大时关掉插值：放大要的是「把方块撑大」，不是「糊出一层灰边」 */
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(canvas, 0, 0, out.width, out.height);
+    return out;
+  }
+
+  function qrTry(jsQR, canvas) {
+    if (!canvas) return null;
+    try {
+      var ctx = canvas.getContext('2d');
+      var data = ctx.getImageData(0, 0, canvas.width, canvas.height);
+      /* attemptBoth：深色模式下截的码是反相的（白码深底），只认正相会全部落空 */
+      var code = jsQR(data.data, data.width, data.height, { inversionAttempts: 'attemptBoth' });
+      return code && code.data ? code : null;
+    } catch (err) {
+      return null;
+    }
+  }
+
+  function qrWithData(canvas, data) {
+    var out = document.createElement('canvas');
+    out.width = canvas.width;
+    out.height = canvas.height;
+    out.getContext('2d').putImageData(data, 0, 0);
+    return out;
+  }
+
+  function qrResample(canvas, k) {
+    if (k === 1) return canvas;
+    var out = document.createElement('canvas');
+    out.width = Math.max(1, Math.round(canvas.width * k));
+    out.height = Math.max(1, Math.round(canvas.height * k));
+    var ctx = out.getContext('2d');
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(canvas, 0, 0, out.width, out.height);
+    return out;
+  }
+
+  function decodeQr(jsQR, img) {
+    var base = qrBaseCanvas(img);
+    if (!base) return null;
+
+    /* 手机截图里的二维码常常只占画面一小块：整图缩一档，码的相对尺寸就变大了，
+       jsQR 的定位图案更容易命中（这是主题侧补全链接那套验证过的做法） */
+    var scales = [1, 0.62, 0.4];
+    var s;
+    var i;
+    for (s = 0; s < scales.length; s++) {
+      var view = qrResample(base, scales[s]);
+      var code = qrTry(jsQR, view);
+      if (code) return code;
+
+      var ctx = view.getContext('2d');
+      var raw = ctx.getImageData(0, 0, view.width, view.height);
+      var pixels = new Uint8ClampedArray(raw.data);
+
+      code = qrTry(jsQR, qrWithData(view, qrGrayStretch(new ImageData(new Uint8ClampedArray(pixels), raw.width, raw.height))));
+      if (code) return code;
+
+      /* Otsu 只用最小的那一档跑一次就够了：它对分辨率不敏感，但很贵 */
+      if (s === scales.length - 1) {
+        code = qrTry(jsQR, qrWithData(view, qrOtsu(new ImageData(new Uint8ClampedArray(pixels), raw.width, raw.height))));
+        if (code) return code;
+      }
+    }
+
+    /* 模块边缘发虚（被转发压缩过、或截图里码很小）：放大 + 轻微模糊 + 二值。
+       放大很吃内存（1600² 的图放 3 倍就是 4800²），所以只对短边 ≤ 800 的图跑 */
+    if (Math.min(base.width, base.height) <= 800) {
+      var soft = qrScale(qrDraw(base, 'blur(1.2px)'), 3);
+      var softCode = qrTry(jsQR, qrWithData(soft, qrOtsu(soft.getContext('2d').getImageData(0, 0, soft.width, soft.height))));
+      if (softCode) return softCode;
+    }
+
+    /* 圆点风格：点之间是断开的，得先糊到一起再二值；8 倍只在短边 ≤ 300 时做，否则像素量爆炸 */
+    if (Math.min(base.width, base.height) <= 300) {
+      var dotted = qrScale(qrDraw(base, 'blur(3px)'), 8);
+      var dotCode = qrTry(jsQR, qrWithData(dotted, qrOtsu(dotted.getContext('2d').getImageData(0, 0, dotted.width, dotted.height))));
+      if (dotCode) return dotCode;
+    }
+    return null;
+  }
+
   function parseQrCode(input) {
     var file = input.files && input.files[0];
     if (!file) return;
@@ -1029,17 +1210,25 @@
       }
 
       var reader = new FileReader();
+      reader.onerror = function() {
+        if (hint) {
+          hint.className = 'member-apply-widget-form-hint is-error';
+          hint.textContent = '图片读取失败，请换一张图片或手动填写好友链接。';
+        }
+        input.value = '';
+      };
       reader.onload = function(e) {
         var img = new Image();
+        img.onerror = function() {
+          if (hint) {
+            hint.className = 'member-apply-widget-form-hint is-error';
+            hint.textContent = '这张图片打不开（可能是 HEIC 等浏览器不支持的格式），请手动填写好友链接。';
+          }
+          input.value = '';
+        };
         img.onload = function() {
-          var canvas = document.createElement('canvas');
-          var ctx = canvas.getContext('2d');
-          canvas.width = img.width;
-          canvas.height = img.height;
-          ctx.drawImage(img, 0, 0);
-          var imageData = ctx.getImageData(0, 0, img.width, img.height);
-          var code = jsQR(imageData.data, imageData.width, imageData.height);
-          if (code && code.data) {
+          var code = decodeQr(jsQR, img);
+          if (code) {
             if (linkInput) linkInput.value = code.data;
             if (hint) {
               hint.className = 'member-apply-widget-form-hint is-success';
@@ -1048,7 +1237,7 @@
           } else {
             if (hint) {
               hint.className = 'member-apply-widget-form-hint is-error';
-              hint.textContent = '未识别到二维码内容，请确认图片是否为 QQ 二维码。';
+              hint.textContent = '未识别到二维码内容，请换一张更清晰的截图，或手动填写好友链接。';
             }
           }
           input.value = '';
