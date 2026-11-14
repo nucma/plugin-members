@@ -279,8 +279,10 @@ public class MemberFinderImpl implements MemberFinder {
      * 所以 reconcile 需要兜底，但也不能像原来那样「每次 reconcile 都全清」，那会让缓存
      * 命中率归零（reconcile 自己 update 一次又会再触发一轮）。
      *
-     * <p>折中：只比对决定「是否出现在列表里 / 出现在哪个分组」的两个字段。其余字段
-     * （姓名、链接等）改了最多让缓存显示旧值到 TTL 到期，不值得为它每次 reconcile 都查一次。
+     * <p>折中：只比对「决定卡片长什么样」的三个字段 —— 状态、分组、有没有 QQ 加好友链接。
+     * 补链接这条口子原来没算进来，导致后台明明有链接、前台还挂着「补全链接」，故补上。
+     * 其余字段（姓名、学校、头像等）改了最多让缓存显示旧值到 TTL 到期，不值得为它每次
+     * reconcile 都查一次。
      *
      * @return true 表示这次确实清了缓存
      */
@@ -333,12 +335,22 @@ public class MemberFinderImpl implements MemberFinder {
         visibleFingerprints.putAll(snapshot);
     }
 
-    /** 决定「是否出现在前台列表 / 出现在哪个分组」的字段。 */
+    /**
+     * 决定「前台渲染出来的卡片长什么样」的字段。
+     *
+     * <p>除了「是否出现在列表里 / 在哪个分组」，还要算上**有没有 QQ 加好友链接**：
+     * 没有链接时卡片走「未补全」分支（灰底 + 「补全链接」胶囊），有链接时是整张卡可点进 QQ 的
+     * 空心 {@code <a>}，两者 DOM 完全不同。只比 status|groupName 的话，补全链接、后台手填链接、
+     * 批量导入带链接这类「只改链接」的写入永远不会让缓存失效，前台就会在最长一个 TTL 里
+     * 坚持显示「补全链接」，而后台（直读资源本体）立刻有值 —— 2026-11 那次反馈即此。
+     */
     private static String visibleFingerprint(Member.MemberSpec spec) {
         if (spec == null) {
             return "";
         }
-        return spec.getStatus() + "|" + spec.getGroupName();
+        var link = spec.getQqFriendLink();
+        var hasLink = link != null && !link.isBlank();
+        return spec.getStatus() + "|" + spec.getGroupName() + "|" + (hasLink ? "1" : "0");
     }
 
     /**

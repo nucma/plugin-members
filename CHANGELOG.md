@@ -4,6 +4,32 @@
 
 ---
 
+## [0.0.32] - 2026-11-14
+
+*影响面：只改「成员列表缓存什么时候失效」，接口契约、数据库字段、设置项一律未动；前台渲染逻辑没改。修的是「后台已有链接、前台还显示补全链接」这个最长 5 分钟的空窗。*
+
+### 修复（小）
+
+- **补全链接后前台仍显示「补全链接」**。前台成员卡走 `memberFinder.listApprovedMembers()` / `listApprovedMemberList()`，两条路都把结果缓存在插件内存里（`member:approved:all` / `:flat`，TTL **5 分钟**）。而缓存失效指纹原本只比两个字段：
+  ```java
+  return spec.getStatus() + "|" + spec.getGroupName();
+  ```
+  补全链接只改 `spec.qqFriendLink`，状态与分组都不动 ⇒ 指纹不变 ⇒ 缓存不清 ⇒ 前台继续拿「链接为空」的旧对象渲染，卡片落在 `cards.html` 的未补全分支（`member.spec.qq` 有值，于是「补全链接」胶囊照常出现）。后台读的是资源本体、直连库，所以立刻有链接 —— 两边对不上。
+- **改法一 · 认领写完立刻清缓存**（`MemberClaimEndpoint`）：自助认领（`claimByQq`，含自动通过 / 转待审两条分支）与一次性 token 认领（`claimByToken`）在 `client.update` 之后统一 `memberFinder.evictCache()`，和 withdraw 那几个接口一致，让「同一秒刷新就能看到」。
+- **改法二 · 把链接并入失效指纹**（`MemberFinderImpl.visibleFingerprint`）：指纹变成 `status|groupName|有没有链接`。这样连不经过插件 service 的写入（管理员在 Halo 后台成员编辑里手填/粘贴链接、MCP 工具更新、直接改扩展资源）也能被 reconciler 兜底清掉。链接**内容**变了不影响渲染，所以只比「有没有」。
+- **`EmailUtilsTest` 的断言过期**：0.0.30 把邮箱脱敏从 `20***@qq***.com` 改成保留域名 `20***@qq.com`（打码域名等于没说该去哪个信箱），测试没跟着改，`./gradlew build` 一直卡在这条。按现行规则改正。
+
+### 说明
+
+- 本地实测（0.0.31 与 0.0.32 各跑一次同一条路径，直接用控制台 API 改 `spec.qqFriendLink`，不经过认领接口）：
+  - 0.0.31：清掉链接后 `PUT 200`，前台**立刻**仍是「已认证 4 / 未补全 0」，要等 5 分钟 TTL 才变 —— 与反馈一致。
+  - 0.0.32：写回链接后前台在 **+1742ms** 变成「已认证 4 / 未补全 0 / 补全按钮 0」；清掉则同样在秒级变回未补全。慢的那 1.7s 是 reconciler 取到事件的时间，认领接口那条路是显式清，不存在这段延迟。
+- 新增单测 `MemberFinderImplCacheTest#linkChangeEvictsCache`：状态、分组都不动、只把链接从无到有，断言 `evictIfVisibleStateChanged` 返回 `true`。原有 6 条缓存用例（未变化不清、新成员清、下架清、换分组清、PENDING 不清）全部照旧通过。
+- 回退：`git revert` 本次提交后重新 `./gradlew build`。只想撤一半也行 —— 去掉指纹里的链接段就退回「只有认领会清缓存」，去掉 `doOnNext(evictCache)` 就退回「只靠 reconciler 兜底」。
+- 版本 `0.0.31` → `0.0.32`（`build.gradle` / `src/main/resources/plugin.yaml` / `ui/package.json` 三处已对齐）。
+
+---
+
 ## [0.0.31] - 2026-11-14
 
 *影响面：只改前台「申请加入」弹窗里上传二维码的解码实现，接口、请求体、数据库字段、设置项一律未动；会员数据无需迁移。旧版对彩色码 / 圆点风格 / 深色反相截图 / 整屏截图解不出，升级后一并补齐。*

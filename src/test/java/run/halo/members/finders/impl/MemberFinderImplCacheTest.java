@@ -188,6 +188,18 @@ class MemberFinderImplCacheTest {
         assertThat(finder.evictIfVisibleStateChanged(pending)).isFalse();
     }
 
+    @Test
+    @DisplayName("补全 QQ 链接后缓存必须失效（否则前台还挂着「补全链接」）")
+    void linkChangeEvictsCache() {
+        stubListAll(approved("a", "2024-01-01T00:00:00Z", "A"));
+        finder.listApprovedMemberList(1, 10).block();
+
+        // 状态、分组都没变，只有链接从无到有 —— 卡片 DOM 会从「未补全」变成整张可点，必须重算
+        var linked = approved("a", "2024-01-01T00:00:00Z", "A");
+        linked.getSpec().setQqFriendLink("https://qm.qq.com/q/abcdefg");
+        assertThat(finder.evictIfVisibleStateChanged(linked)).isTrue();
+    }
+
     private void stubListAll(Member... members) {
         when(client.listAll(eq(Member.class), any(ListOptions.class), any(Sort.class)))
             .thenReturn(Flux.fromArray(members));

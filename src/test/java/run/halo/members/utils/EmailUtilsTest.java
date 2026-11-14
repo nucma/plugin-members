@@ -15,11 +15,12 @@ class EmailUtilsTest {
     }
 
     @Test
-    @DisplayName("脱敏只保留邮箱前缀和顶级域名")
+    @DisplayName("脱敏只打码邮箱前缀，域名原样保留")
     void masksLocalPartOnly() {
-        assertThat(EmailUtils.mask("zhangsan@example.com")).isEqualTo("zh***@example***.com");
-        assertThat(EmailUtils.mask("ab@example.com")).isEqualTo("a***@example***.com");
-        assertThat(EmailUtils.mask("  ZhangSan@Example.com ")).isEqualTo("zh***@example***.com");
+        // 域名要能指认「去哪个信箱查验证码」，所以不再把 domain 也打码（0.0.30 起）
+        assertThat(EmailUtils.mask("zhangsan@example.com")).isEqualTo("zh***@example.com");
+        assertThat(EmailUtils.mask("ab@example.com")).isEqualTo("a***@example.com");
+        assertThat(EmailUtils.mask("  ZhangSan@Example.com ")).isEqualTo("zh***@example.com");
     }
 
     @Test
