@@ -22,6 +22,13 @@ public interface SettingConfigMember {
         private String adminUsername = "admin";
         private boolean sendEmail;
         private String adminEmail;
+        /**
+         * 下架/撤回申请的处理邮件抄送地址（如 support@…）。
+         *
+         * <p>与 adminEmail 是两个独立收件人：admin 负责决策，support 负责兜底与留档，
+         * 所以两封是分别订阅发出的，不是 cc。
+         */
+        private String supportEmail;
         private String defaultGroupName;
         private String[] forbidSelectedGroupName;
         private boolean enableRateLimit = true;

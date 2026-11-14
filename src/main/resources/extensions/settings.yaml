@@ -29,8 +29,8 @@ spec:
           name: autoApproveWithdraw
           id: autoApproveWithdraw
           key: autoApproveWithdraw
-          label: 自动通过撤回
-          help: 用户提交撤回申请后直接处理，无需管理员手动审核
+          label: 自动通过下架
+          help: 用户提交下架申请后直接处理，无需管理员手动审核
           value: false
         - $formkit: select
           id: defaultGroupName
@@ -160,7 +160,7 @@ spec:
           id: enableAdminNotification
           key: enableAdminNotification
           label: 管理员站内通知
-          help: 新申请和撤回申请会显示在指定 Halo 用户的站内通知中
+          help: 新申请和下架申请会显示在指定 Halo 用户的站内通知中
           value: true
         - $formkit: text
           if: $get(enableAdminNotification).value === true
@@ -185,8 +185,16 @@ spec:
           key: adminEmail
           value: ""
           label: 管理员邮箱
-          help: 用于接收新申请和撤回申请提醒
+          help: 用于接收新申请和下架申请提醒
           validation: required|email
+        - $formkit: text
+          if: $get(sendEmail).value === true
+          id: supportEmail
+          name: supportEmail
+          key: supportEmail
+          value: ""
+          label: 客服邮箱（下架申请抄送）
+          help: 同时接收下架申请的处理邮件（与管理员邮箱各收一封，不是抄送）。留空则只发管理员邮箱。
 
     # ===== 5. 学校关联分析：关系网连线（调用 AI Foundation）=====
     - group: affinity

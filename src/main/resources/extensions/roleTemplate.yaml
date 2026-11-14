@@ -133,6 +133,15 @@ rules:
     resources: [ "plugins/claim" ]
     resourceNames: [ "PluginMembers" ]
     verbs: [ "create" ]
+  # 下架审核页的「通过 / 驳回」表单。
+  # 路径 /apis/api.plugin.halo.run/v1alpha1/plugins/PluginMembers/withdraw/review
+  # 解析成 resource=plugins、name=PluginMembers、subresource=withdraw（最后那段 review 只是
+  # subName，不参与匹配），POST→create。少了这条，邮件里的按钮点下去会被踢到
+  # /login?authentication_required —— 免登录链接就白做了。
+  - apiGroups: [ "api.plugin.halo.run" ]
+    resources: [ "plugins/withdraw" ]
+    resourceNames: [ "PluginMembers" ]
+    verbs: [ "create" ]
   # 认领页要读回令牌对应的成员信息与验证方式。
   # 注：这一条其实是冗余的——Halo 核心 role-template-public-apis 已给
   # api.plugin.halo.run 授了 resources:["*"] + get/list，匿名读该分组本来就是通的。

@@ -42,6 +42,8 @@
   }
 
   let modal = null;
+  // 退场动画期间用来还原状态；不清掉的话「关→立刻再开」会被上一轮的定时器把新弹窗收掉
+  let closeTimer = null;
   let form = null;
   let tip = null;
   let submitBtn = null;
@@ -154,13 +156,62 @@
           align-items: center;
           justify-content: center;
           padding: 1rem;
-          opacity: 0;
-          transition: opacity var(--member-apply-widget-transition-normal);
+        }
+
+        /* 开关动效用 keyframes 而不是 transition：遮罩是从 display:none 变成 flex 的，
+           同一帧里改 background-color 没有起始值可插值，transition 不会跑（这就是之前「点了直接出现」的原因）。
+           动画不受影响 —— 元素一被显示，动画就自己开始。
+           位移 12px、缩到 0.97、280ms：只够让人看清「弹窗是从遮罩层中间浮出来的」，
+           幅度再大就成了演示动画。
+           淡的是遮罩的 background-color，不是遮罩容器的 opacity —— 面板是它的子元素，
+           动 opacity 会把面板一起淡掉，中途能看到背后页面从面板里透出来。 */
+        @keyframes member-apply-modal-mask-in {
+          from { background-color: rgba(0, 0, 0, 0); }
+          to { background-color: rgba(0, 0, 0, 0.5); }
+        }
+        @keyframes member-apply-modal-box-in {
+          from { opacity: 0; transform: translateY(12px) scale(0.97); }
+          to { opacity: 1; transform: translateY(0) scale(1); }
+        }
+        /* 退场比入场快一点：关掉是明确的意图，不需要再慢慢演一遍 */
+        @keyframes member-apply-modal-mask-out {
+          from { background-color: rgba(0, 0, 0, 0.5); }
+          to { background-color: rgba(0, 0, 0, 0); }
+        }
+        @keyframes member-apply-modal-box-out {
+          from { opacity: 1; transform: translateY(0) scale(1); }
+          to { opacity: 0; transform: translateY(8px) scale(0.98); }
         }
 
         .member-apply-widget-modal.is-open {
           display: flex;
-          opacity: 1;
+          animation: member-apply-modal-mask-in 200ms ease-out both;
+        }
+
+        .member-apply-widget-modal.is-open .member-apply-widget-modal-box {
+          animation: member-apply-modal-box-in 280ms cubic-bezier(0.22, 0.68, 0.3, 1) both;
+        }
+
+        /* 关闭时先播退场，JS 等动画播完再摘掉 is-open */
+        .member-apply-widget-modal.is-closing {
+          display: flex;
+          animation: member-apply-modal-mask-out 160ms ease-in both;
+        }
+
+        .member-apply-widget-modal.is-closing .member-apply-widget-modal-box {
+          animation: member-apply-modal-box-out 160ms ease-in both;
+        }
+
+        /* 系统开了「减少动态效果」：只留淡入淡出，不位移不缩放 */
+        @media (prefers-reduced-motion: reduce) {
+          .member-apply-widget-modal.is-open,
+          .member-apply-widget-modal.is-closing {
+            animation-duration: 120ms;
+          }
+          .member-apply-widget-modal.is-open .member-apply-widget-modal-box,
+          .member-apply-widget-modal.is-closing .member-apply-widget-modal-box {
+            animation: none;
+          }
         }
 
         .member-apply-widget-modal-box {
@@ -177,7 +228,8 @@
           display: flex;
           align-items: center;
           justify-content: space-between;
-          padding: 0.7rem 1rem;
+          /* 标题栏原来 0.7rem，压得标题贴着边线。加高一点让标题自己站住 */
+          padding: 1.05rem 1.35rem;
           border-bottom: 1px solid var(--member-apply-widget-border-color);
         }
 
@@ -203,10 +255,13 @@
         }
 
         .member-apply-widget-modal-form {
-          padding: 0.9rem 1rem 1rem;
+          /* 行与行之间 0.8rem→1.15rem、四周 1rem→1.35rem：
+             六个字段挤在一个 480 宽的盒子里，原来每组只隔 12.8px，
+             标签、输入框、说明文字三段黏成一块，看着喘不上气 */
+          padding: 1.3rem 1.35rem 1.35rem;
           display: flex;
           flex-direction: column;
-          gap: 0.8rem;
+          gap: 1.15rem;
         }
 
         .member-apply-widget-form-row {
@@ -214,7 +269,7 @@
           flex-wrap: wrap;
           align-items: flex-start;
           column-gap: 0.75rem;
-          row-gap: 6px;
+          row-gap: 8px;
         }
 
         .member-apply-widget-form-row[hidden] {
@@ -252,7 +307,13 @@
           font-size: 0.8125rem;
           font-weight: 500;
           color: var(--member-apply-widget-text-primary);
-          line-height: 34px;
+          /* 让标签文字落在输入框文字的同一水平线上：输入框上下内距 8px、
+             行高继承主题的 1.7 —— 标签照抄这两条就自然对齐，
+             比写死 line-height 稳（主题改了行高也不会错位）。
+             不用 align-self:center：窄屏下 QQ 链接、验证码那两行会折成
+             「输入框 + 按钮」上下两排，居中会让标签飘到两排中间去。 */
+          line-height: 1.7;
+          margin-top: 8px;
         }
 
         .member-apply-widget-form-row .member-apply-widget-form-input {
@@ -265,7 +326,7 @@
         }
 
         .member-apply-widget-form-input {
-          padding: 7px 12px;
+          padding: 8px 12px;
           border: 1px solid var(--member-apply-widget-border-color);
           border-radius: var(--member-apply-widget-radius-sm);
           background: var(--member-apply-widget-bg-primary);
@@ -296,7 +357,8 @@
           display: flex;
           justify-content: flex-end;
           gap: 0.5rem;
-          margin-top: 0.4rem;
+          /* 按钮区原来是 0.4rem 紧贴最后一组说明文字，抬到 0.9rem 给收尾留口气 */
+          margin-top: 0.9rem;
         }
 
         .member-apply-widget-btn-primary,
@@ -455,7 +517,8 @@
           flex-basis: 100%;
           font-size: 0.75rem;
           color: var(--member-apply-widget-text-tertiary);
-          line-height: 1.4;
+          /* 说明文字两行时原来行距 1.4 挤成一坨，放到 1.55 */
+          line-height: 1.55;
           margin-left: 100px;
         }
 
@@ -1013,6 +1076,12 @@
       captchaChallengeId = '';
       captchaRequired = false;
       showCaptchaRow(false);
+      // 上一轮退场还没播完就被重新打开：取消收尾，直接从当前状态重新入场
+      if (closeTimer) {
+        clearTimeout(closeTimer);
+        closeTimer = null;
+      }
+      modal.classList.remove('is-closing');
       modal.classList.add('is-open');
       document.body.style.overflow = 'hidden';
       loadGroups();
@@ -1022,8 +1091,20 @@
 
     close: function() {
       if (!modal) return;
+      // 已经在关的过程里就别再排一次：点遮罩、按 Esc、点关闭按钮可能同一轮都触发
+      if (closeTimer || !modal.classList.contains('is-open')) {
+        return;
+      }
       modal.classList.remove('is-open');
-      document.body.style.overflow = '';
+      modal.classList.add('is-closing');
+      // 先播退场再真正收起；页面滚动锁定也留到这一刻再放开，否则遮罩淡出的同时底页会跟着回弹。
+      // 200ms 而不是贴着动画的 160ms：动画是加类后下一帧才开始跑的，
+      // 卡 170ms 会在透明度还剩 0.1 时就把元素 display:none，最后一下变成「跳掉」而不是淡完
+      closeTimer = setTimeout(function() {
+        modal.classList.remove('is-closing');
+        document.body.style.overflow = '';
+        closeTimer = null;
+      }, 200);
     },
 
     submit: function() {
