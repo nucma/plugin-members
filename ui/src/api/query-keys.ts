@@ -12,6 +12,8 @@ export const QK_GROUPED_MEMBERS = "plugin:members:grouped-members";
 export const QK_MEMBER_GROUPS = "plugin:members:member-groups";
 export const QK_MEMBER_SUBMITS = "member-submits";
 export const QK_WITHDRAW_REQUESTS = "plugin:members:withdraw-requests";
+/** 「认证标识」页的成员列表（只含已通过成员，与成员管理页的取数分开）。 */
+export const QK_MEMBER_VERIFIED = "plugin:members:verified-badges";
 
 /**
  * 成员数据变更后统一失效成员相关的视图。
@@ -26,6 +28,7 @@ export function invalidateMemberViews(queryClient: QueryClient) {
     queryClient.invalidateQueries({ queryKey: [QK_MEMBER_GROUPS] }),
     queryClient.invalidateQueries({ queryKey: [QK_MEMBER_SUBMITS] }),
     queryClient.invalidateQueries({ queryKey: [QK_WITHDRAW_REQUESTS] }),
+    queryClient.invalidateQueries({ queryKey: [QK_MEMBER_VERIFIED] }),
   ]);
 }
 

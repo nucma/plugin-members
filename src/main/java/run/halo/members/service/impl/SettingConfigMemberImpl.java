@@ -104,11 +104,15 @@ public class SettingConfigMemberImpl implements SettingConfigMember {
         config.setAffinityMaxLinks(affinityConfig == null
             ? 12 : affinityConfig.getAffinityMaxLinks());
 
-        // 前台展示：学校显示方式 + 卡片列数，独立设置组，缺省用 effective 方法回退默认值
+        // 前台展示：学校显示方式 + 卡片列数 + 已认证徽标，独立设置组，缺省用 effective 方法回退默认值
         var displayConfig = display.orElse(null);
         config.setSchoolDisplayMode(displayConfig == null
             ? null : displayConfig.getSchoolDisplayMode());
         config.setCardColumns(displayConfig == null ? null : displayConfig.getCardColumns());
+        config.setShowVerifiedBadge(displayConfig == null
+            ? null : displayConfig.getShowVerifiedBadge());
+        config.setVerifiedStyle(displayConfig == null
+            ? null : displayConfig.getVerifiedStyle());
 
         return config;
     }

@@ -267,3 +267,22 @@ spec:
           max: 6
           step: 1
           validation: required|number|min:1|max:6
+        - $formkit: checkbox
+          id: showVerifiedBadge
+          name: showVerifiedBadge
+          key: showVerifiedBadge
+          label: 默认显示「已认证」标识
+          help: 这是全局默认：关掉后没单独设置过的成员都不再显示「已认证」徽标。想按成员开/关，到「成员 → 认证标识」那一页统一勾选，那里设过就覆盖这里的默认。只影响这一枚徽标，不影响「待补全」标识与卡片其它内容。
+          value: true
+        - $formkit: select
+          id: verifiedStyle
+          name: verifiedStyle
+          key: verifiedStyle
+          label: 「已认证」标识模板
+          help: 这是全局默认模板：黑金款沿用成员工作证黑金版的配色（炭黑底 + 金箔字 + 金边），适合用来单独突出少数重点成员。想按成员换模板，到「成员 → 认证标识」那一页的「模板」列逐行选，那里选过就覆盖这里的默认。
+          options:
+            - label: 默认款（绿色）
+              value: classic
+            - label: 黑金款
+              value: gold
+          value: classic

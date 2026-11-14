@@ -183,8 +183,26 @@ public class MemberQueryService {
             case "name-asc" -> Comparator.comparing(this::displayName);
             case "name-desc" -> Comparator.comparing(this::displayName).reversed();
             case "createdTime-desc" -> Comparator.comparing(this::createdAt).reversed();
+            case "sortOrder-asc" -> manualOrder();
             default -> Comparator.comparing(this::createdAt).reversed();
         };
+    }
+
+    /**
+     * 「手动顺序」＝后台成员管理页长按卡片拖出来的那套序号，与前台成员卡用的是同一个比较规则：
+     * 排过序的按序号在前，没排过的按「加入时间 → 名称 → 资源名」依次排在后面。
+     * 两边规则必须一致，否则后台看到的顺序和前台不是一回事。
+     */
+    private Comparator<MemberVo> manualOrder() {
+        Comparator<MemberVo> bySortOrder = Comparator.comparing(
+            (MemberVo member) -> member.getSpec() == null ? null : member.getSpec().getSortOrder(),
+            Comparator.nullsLast(Comparator.naturalOrder()));
+        return bySortOrder
+            .thenComparing((MemberVo member) -> member.getJoinedAtTs(),
+                Comparator.nullsLast(Comparator.naturalOrder()))
+            .thenComparing(this::displayName, String.CASE_INSENSITIVE_ORDER)
+            .thenComparing((MemberVo member) -> member.getMetadata().getName(),
+                String.CASE_INSENSITIVE_ORDER);
     }
 
     private Instant createdAt(MemberVo member) {

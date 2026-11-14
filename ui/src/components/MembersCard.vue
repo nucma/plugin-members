@@ -18,7 +18,8 @@ import {
   VSpace,
 } from "@halo-dev/components";
 import { useQueryClient } from "@tanstack/vue-query";
-import { computed, defineAsyncComponent, ref } from "vue";
+import { computed, defineAsyncComponent, ref, watch } from "vue";
+import { VueDraggable } from "vue-draggable-plus";
 import MemberBadge from "./MemberBadge.vue";
 
 const GroupEditingModal = defineAsyncComponent(() => import("./GroupEditingModal.vue"));
@@ -27,10 +28,29 @@ const MemberEditingModal = defineAsyncComponent(() => import("./MemberEditingMod
 
 const props = defineProps<{
   groupWithMembers: GroupWithMembers;
+  /** 是否允许长按拖动排序（仅「手动顺序」模式下开启） */
+  sortable?: boolean;
 }>();
 
 const group = computed(() => props.groupWithMembers.group);
 const members = computed(() => props.groupWithMembers.members);
+
+// VueDraggable 要往数组里写，而 props 不可变：维护一份本地副本，
+// 服务端数据刷新（props 换了数组引用）时重新对齐；正在写序号时不覆盖，
+// 否则保存过程中回来的旧顺序会把用户刚拖好的位置抹掉。
+const savingOrder = ref(false);
+const draggableMembers = ref<Member[]>([]);
+watch(
+  members,
+  (next) => {
+    if (!savingOrder.value) draggableMembers.value = [...next];
+  },
+  { immediate: true },
+);
+
+// 拖完松手时 Sortable 仍可能把这一次按压当成 click 传给卡片，
+// 不拦住就会在排完序后莫名弹开一个编辑框。
+let orderJustChangedAt = 0;
 
 const queryClient = useQueryClient();
 const { groups } = useMemberGroupFetch();
@@ -44,8 +64,49 @@ const selectedMember = ref<Member | undefined>();
 const memberEditingModalVisible = ref(false);
 
 function handleOpenEdit(member: Member) {
+  if (Date.now() - orderJustChangedAt < 300) return;
   selectedMember.value = member;
   memberEditingModalVisible.value = true;
+}
+
+// 只绑 @end，不绑 @start：vue-draggable-plus 把 onXxx 声明成了 props，
+// 传进去会顶掉库内部的同名回调（onStart 负责记录 DOM 快照与克隆数据，
+// onUpdate 靠它把新顺序写回 v-model），顶掉之后顺序就存不下来了。
+async function handleDragEnd() {
+  orderJustChangedAt = Date.now();
+  if (savingOrder.value) return;
+
+  // 序号只在分组内比较，跨组拖动会顺手改掉 groupName，所以只在本组内重排。
+  // 落库写的是「在本组里的下标」，且只补写位置真的变了的成员：历史上排过序、
+  // 中途又新增的成员（序号为空）会一起被补上，不会出现两个同号。
+  const snapshot = [...draggableMembers.value];
+  if (snapshot.every((member, index) => member.spec?.sortOrder === index)) return;
+
+  savingOrder.value = true;
+  const failedNames: string[] = [];
+  try {
+    // 逐条串行 PATCH：并发写同一批扩展会互相覆盖，顺序保存失败一半比慢一点更糟。
+    for (const [index, member] of snapshot.entries()) {
+      if (member.spec?.sortOrder === index) continue;
+      try {
+        await membersCoreApiClient.member.patch(member.metadata.name, [
+          { op: "add", path: "/spec/sortOrder", value: index },
+        ]);
+        if (member.spec) member.spec.sortOrder = index;
+      } catch {
+        failedNames.push(member.spec?.displayName || member.metadata.name);
+      }
+    }
+  } finally {
+    savingOrder.value = false;
+  }
+
+  void invalidateMemberViews(queryClient);
+  if (failedNames.length) {
+    Toast.error(`顺序未保存：${failedNames.join("、")}`);
+    return;
+  }
+  Toast.success("顺序已保存，前台同步显示");
 }
 
 function handleSelectPrevious() {
@@ -205,12 +266,21 @@ function handleDeleteGroup({ deleteMembers }: { deleteMembers: boolean }) {
       </div>
     </template>
     <div v-if="!members.length" class=":uno: px-4 py-3 text-center text-sm text-gray-500">此分组下暂无成员</div>
-    <div
-      class=":uno: grid grid-cols-1 gap-2.5 2xl:grid-cols-5 3xl:grid-cols-6 4xl:grid-cols-7 5xl:grid-cols-8 lg:grid-cols-3 sm:grid-cols-2 xl:grid-cols-4"
+    <VueDraggable
       v-else
+      v-model="draggableMembers"
+      :delay="260"
+      :touch-start-threshold="6"
+      :animation="160"
+      :disabled="!sortable || enabledSelect || savingOrder"
+      ghost-class="member-drag-ghost"
+      chosen-class="member-drag-chosen"
+      drag-class="member-drag-flying"
+      class=":uno: grid grid-cols-1 gap-2.5 2xl:grid-cols-5 3xl:grid-cols-6 4xl:grid-cols-7 5xl:grid-cols-8 lg:grid-cols-3 sm:grid-cols-2 xl:grid-cols-4"
+      @end="handleDragEnd"
     >
       <MemberBadge
-        v-for="member in members"
+        v-for="member in draggableMembers"
         :key="member.metadata.name"
         :member="member"
         :select-mode="enabledSelect"
@@ -220,7 +290,7 @@ function handleDeleteGroup({ deleteMembers }: { deleteMembers: boolean }) {
           <input type="checkbox" v-model="selectedMemberNames" :value="member.metadata.name" />
         </template>
       </MemberBadge>
-    </div>
+    </VueDraggable>
   </VCard>
 
   <MemberCreationModal v-if="creationModalVisible" :group="group" @close="creationModalVisible = false" />
@@ -249,3 +319,26 @@ function handleDeleteGroup({ deleteMembers }: { deleteMembers: boolean }) {
     </template>
   </MemberEditingModal>
 </template>
+
+<style scoped>
+/* 拖动状态：MemberBadge 自带 .member-badge:hover 与本条同特异性，
+   两个组件的 CSS 分块先后不保证，靠顺序压不住，这里用 !important 固定。 */
+.member-drag-ghost {
+  opacity: 0.3 !important;
+  background: rgb(226 232 240) !important;
+  border-style: dashed !important;
+  border-color: rgb(148 163 184) !important;
+}
+
+.member-drag-chosen {
+  border-color: rgb(59 130 246) !important;
+  box-shadow: 0 6px 16px rgb(15 23 42 / 0.18) !important;
+  cursor: grabbing;
+}
+
+.member-drag-flying {
+  opacity: 0.9 !important;
+  transform: rotate(1.5deg);
+  box-shadow: 0 10px 24px rgb(15 23 42 / 0.22) !important;
+}
+</style>

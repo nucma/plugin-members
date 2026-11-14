@@ -32,7 +32,8 @@ const handleRouteToFront = () => {
 const groupCreationModalVisible = ref(false);
 const memberImportModalVisible = ref(false);
 const selectedStatusFilter = shallowRef<string>("all");
-const selectedSortFilter = shallowRef<string>("createdTime-desc");
+// 默认「手动顺序」：前台展示的就是这个顺序，管理员一进页面就能看到并拖动。
+const selectedSortFilter = shallowRef<string>("sortOrder-asc");
 
 const statusFilterOptions = [
   { label: "全部", value: "all" },
@@ -42,6 +43,7 @@ const statusFilterOptions = [
 ];
 
 const sortFilterOptions = [
+  { label: "手动顺序", value: "sortOrder-asc" },
   { label: "创建时间 ↓", value: "createdTime-desc" },
   { label: "创建时间 ↑", value: "createdTime-asc" },
   { label: "名称 A-Z", value: "name-asc" },
@@ -72,6 +74,10 @@ const { data, isLoading, isFetching, isError, refetch } = useQuery<GroupWithMemb
 });
 
 const filteredGroups = computed(() => data.value || []);
+
+// 只有「手动顺序」才允许拖动：其它排序是服务端算出来的，拖完界面立刻会被下一次
+// refetch 按时间/名称排回去，看起来就像「没拖动成功」。
+const manualOrder = computed(() => selectedSortFilter.value === "sortOrder-asc");
 </script>
 <template>
   <VPageHeader title="成员管理">
@@ -87,6 +93,12 @@ const filteredGroups = computed(() => data.value || []);
         type="secondary"
         @click="$router.push('/members/claims')"
       >认领链接</VButton>
+      <VButton
+        v-permission="['plugin:members:manage']"
+        size="sm"
+        type="secondary"
+        @click="$router.push('/members/verified')"
+      >认证标识</VButton>
       <VButton @click="handleRouteToFront" size="sm" ghost>
         <template #icon>
           <IconExternalLinkLine />
@@ -105,6 +117,10 @@ const filteredGroups = computed(() => data.value || []);
       </VSpace>
 
       <div class=":uno: flex items-center gap-2">
+        <span
+          v-if="manualOrder"
+          class=":uno: mr-1 hidden text-xs text-gray-500 lg:inline"
+        >长按卡片可拖动排序，前台同步</span>
         <ListFilterSelect v-model="selectedStatusFilter" label="状态" :items="statusFilterOptions" />
         <ListFilterSelect v-model="selectedSortFilter" label="排序" :items="sortFilterOptions" />
 
@@ -141,6 +157,7 @@ const filteredGroups = computed(() => data.value || []);
       <MembersCard
         v-for="groupWithMembers in filteredGroups"
         :group-with-members="groupWithMembers"
+        :sortable="manualOrder"
         :key="groupWithMembers.group?.metadata.name || 'ungrouped'"
       />
     </div>

@@ -11,6 +11,11 @@ import reactor.core.publisher.Mono;
  */
 public interface SettingConfigMember {
 
+    /** 「已认证」徽标的默认模板：绿色胶囊（沿用改版前的长相）。 */
+    String VERIFIED_STYLE_CLASSIC = "classic";
+    /** 「已认证」徽标的黑金模板：与工作证黑金版同一套配色（炭黑底 + 金箔字）。 */
+    String VERIFIED_STYLE_GOLD = "gold";
+
     Mono<BasicConfig> getBasicConfig();
 
     @Data
@@ -55,6 +60,10 @@ public interface SettingConfigMember {
         private String schoolDisplayMode;
         /** 卡片每行列数（1-6）。 */
         private Integer cardColumns;
+        /** 是否在成员卡上显示「已认证」徽标；null（未配置）按显示处理。 */
+        private Boolean showVerifiedBadge;
+        /** 「已认证」徽标的默认模板：classic(绿) / gold(黑金)；null（未配置）按 classic 处理。 */
+        private String verifiedStyle;
 
         /** 支持的关联维度：合作、地域/机构关联、共同小组织。 */
         public static final List<String> AFFINITY_ASPECT_KEYS =
@@ -142,6 +151,27 @@ public interface SettingConfigMember {
                 return 4;
             }
             return Math.min(cardColumns, 6);
+        }
+
+        /**
+         * 是否显示「已认证」徽标。
+         *
+         * <p>只有显式配成 {@code false} 才关。未配置（老站点升级上来）按<b>显示</b>处理，
+         * 保持升级前后的成员卡长相不变。
+         */
+        public boolean effectiveShowVerifiedBadge() {
+            return showVerifiedBadge == null || showVerifiedBadge;
+        }
+
+        /**
+         * 「已认证」徽标的默认模板，只会返回 {@code classic} 或 {@code gold}。
+         *
+         * <p>未配置、空串、或者后台表单里被写进了别的东西，一律回落到 {@code classic} ——
+         * 主题侧拿这个值直接拼 class，返回野值会让 class 对不上、徽标变成没样式的一段字。
+         */
+        public String effectiveVerifiedStyle() {
+            return VERIFIED_STYLE_GOLD.equalsIgnoreCase(verifiedStyle)
+                ? VERIFIED_STYLE_GOLD : VERIFIED_STYLE_CLASSIC;
         }
     }
 
@@ -233,5 +263,11 @@ public interface SettingConfigMember {
         private String schoolDisplayMode;
         /** 卡片每行列数（1-6）。 */
         private Integer cardColumns;
+
+        /** 是否在成员卡上显示「已认证」徽标。null = 跟随默认（显示）。 */
+        private Boolean showVerifiedBadge;
+
+        /** 「已认证」徽标的默认模板：classic(绿) / gold(黑金)。null = 跟随默认（classic）。 */
+        private String verifiedStyle;
     }
 }
