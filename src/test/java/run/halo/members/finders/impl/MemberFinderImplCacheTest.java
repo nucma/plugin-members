@@ -188,6 +188,42 @@ class MemberFinderImplCacheTest {
         assertThat(finder.evictIfVisibleStateChanged(pending)).isFalse();
     }
 
+    @Test
+    @DisplayName("补全 QQ 链接后缓存必须失效（否则前台还挂着「补全链接」）")
+    void linkChangeEvictsCache() {
+        stubListAll(approved("a", "2024-01-01T00:00:00Z", "A"));
+        finder.listApprovedMemberList(1, 10).block();
+
+        // 状态、分组都没变，只有链接从无到有 —— 卡片 DOM 会从「未补全」变成整张可点，必须重算
+        var linked = approved("a", "2024-01-01T00:00:00Z", "A");
+        linked.getSpec().setQqFriendLink("https://qm.qq.com/q/abcdefg");
+        assertThat(finder.evictIfVisibleStateChanged(linked)).isTrue();
+    }
+
+    @Test
+    @DisplayName("改「已认证」徽标后缓存必须失效（后台认证标识页逐个开关）")
+    void verifiedBadgeChangeEvictsCache() {
+        stubListAll(approved("a", "2024-01-01T00:00:00Z", "A"));
+        finder.listApprovedMemberList(1, 10).block();
+
+        // 只改 spec.verified：状态、分组、链接全都不动，但卡片上那枚徽标要跟着变
+        var hidden = approved("a", "2024-01-01T00:00:00Z", "A");
+        hidden.getSpec().setVerified(false);
+        assertThat(finder.evictIfVisibleStateChanged(hidden)).isTrue();
+    }
+
+    @Test
+    @DisplayName("改「已认证」徽标模板后缓存必须失效（后台模板列换黑金）")
+    void verifiedStyleChangeEvictsCache() {
+        stubListAll(approved("a", "2024-01-01T00:00:00Z", "A"));
+        finder.listApprovedMemberList(1, 10).block();
+
+        // 只改 spec.verifiedStyle：显示与否、状态、分组、链接都不动，但徽标要立刻换色
+        var gold = approved("a", "2024-01-01T00:00:00Z", "A");
+        gold.getSpec().setVerifiedStyle("gold");
+        assertThat(finder.evictIfVisibleStateChanged(gold)).isTrue();
+    }
+
     private void stubListAll(Member... members) {
         when(client.listAll(eq(Member.class), any(ListOptions.class), any(Sort.class)))
             .thenReturn(Flux.fromArray(members));

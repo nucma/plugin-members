@@ -64,6 +64,21 @@ public enum MemberConstant {
     public static final String WITHDRAW_REVIEWED_AT =
         "member.plugin.halo.run/withdraw-reviewed-at";
 
+    /**
+     * 下架审核一次性 token 的 SHA-256 摘要。
+     *
+     * <p>库里不存明文：注解对后台与其它插件都是可读的，存明文等于把免登录的审核权限
+     * 摊在注解里。审核链接里的明文只存在于那封邮件。
+     */
+    public static final String WITHDRAW_TOKEN = "member.plugin.halo.run/withdraw-token";
+
+    /** token 生成时间（ISO-8601），用于判断 14 天有效期。 */
+    public static final String WITHDRAW_TOKEN_AT = "member.plugin.halo.run/withdraw-token-at";
+
+    /** 驳回理由：只出现在结果邮件与后台详情里，申请人一定会看到。 */
+    public static final String WITHDRAW_REJECT_REASON =
+        "member.plugin.halo.run/withdraw-reject-reason";
+
     // === 撤回申请相关常量 ===
 
     /**
@@ -77,6 +92,11 @@ public enum MemberConstant {
     public static final String USER_MEMBER_WITHDRAW_REVIEW = "user-member-withdraw-review";
 
     public static final String USER_MEMBER_WITHDRAW_CODE = "user-member-withdraw-code";
+
+    /**
+     * 通知中心订阅：下架申请提交成功后的受理回执（发给该成员的 QQ 邮箱）
+     */
+    public static final String USER_MEMBER_WITHDRAW_RECEIPT = "user-member-withdraw-receipt";
 
     /**
      * 通知：向成员发送认领链接

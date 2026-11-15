@@ -31,6 +31,7 @@ import run.halo.members.Member;
 import run.halo.members.NotificationReasonPublisher;
 import run.halo.members.cache.VerificationCodeService;
 import run.halo.members.exception.ProblemResponses;
+import run.halo.members.finders.impl.MemberFinderImpl;
 import run.halo.members.security.RateLimitService;
 import run.halo.members.security.SecurityService;
 import run.halo.members.security.captcha.MemberCaptchaService;
@@ -80,6 +81,15 @@ public class MemberClaimEndpoint implements CustomEndpoint {
     private final MemberCaptchaService captchaService;
     private final SettingConfigMember settingConfigMember;
     private final SecurityService securityService;
+    /**
+     * 认领成功要清成员列表缓存。
+     *
+     * <p>前台成员卡是否显示「补全链接」只看 {@code spec.qqFriendLink} 有没有值，而列表缓存的
+     * 失效指纹原本只比 status|groupName —— 补全链接这个动作两个都不改，于是缓存里的旧对象
+     * （链接为空）会继续被拿去渲染，最长 5 分钟都显示成「未补全」，而后台读的是资源本体、
+     * 立刻就有链接，两边对不上。这里写完就清，认领后刷新即生效。
+     */
+    private final MemberFinderImpl memberFinder;
 
     @Override
     public RouterFunction<ServerResponse> endpoint() {
@@ -312,6 +322,7 @@ public class MemberClaimEndpoint implements CustomEndpoint {
                                 if (!config.isAutoApproveClaim()) {
                                     spec.setStatus("PENDING");
                                     return client.update(member)
+                                        .doOnNext(updated -> memberFinder.evictCache())
                                         // 资料已落库：通知发不出去不能再报 500，否则用户以为失败并重复提交
                                         .flatMap(updated -> notificationReasonPublisher
                                             .publishClaimLinkNotice(member, buildClaimUrl(""))
@@ -327,6 +338,7 @@ public class MemberClaimEndpoint implements CustomEndpoint {
                                 }
 
                                 return client.update(member)
+                                    .doOnNext(updated -> memberFinder.evictCache())
                                     .flatMap(updated -> ServerResponse.ok().bodyValue(Map.of(
                                         "success", true,
                                         "message", "QQ 链接已更新"
@@ -400,6 +412,8 @@ public class MemberClaimEndpoint implements CustomEndpoint {
                         }
                         spec.setQqFriendLink(friendLink);
                         return client.update(member)
+                            // 同上：链接一落库就让列表缓存失效，否则前台最长 5 分钟还显示「补全链接」
+                            .doOnNext(updated -> memberFinder.evictCache())
                             .flatMap(updated ->
                                 claimTokenService.invalidateToken(member.getMetadata().getName())
                                     .then(ServerResponse.ok().bodyValue(Map.of(

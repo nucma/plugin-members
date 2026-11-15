@@ -25,6 +25,11 @@ export interface Member {
     joinedAt?: string;
     /** @deprecated Legacy data only; no longer used for sorting or editing. */
     priority?: number;
+    /**
+     * 手动排序序号（分组内）。后台长按卡片拖动写入，前台与后台「手动顺序」都以此为准；
+     * 为空表示没排过序，按加入时间与名称排。
+     */
+    sortOrder?: number;
     // 保留旧字段以兼容现有数据
     website?: string;
     description?: string;
@@ -32,6 +37,17 @@ export interface Member {
     remark?: string;
     /** 工作证版式：red(品牌红，默认) / gold(黑金)。历史数据为空，按 red 处理 */
     badgeStyle?: string;
+    /**
+     * 前台成员卡是否显示「已认证」标识。
+     * 三态：未设置（跟随全局默认）/ true 强制显示 / false 强制隐藏。
+     */
+    verified?: boolean;
+
+    /**
+     * 「已认证」标识的模板。
+     * 三态：未设置（跟随全局默认）/ classic 绿色款 / gold 黑金款。
+     */
+    verifiedStyle?: string;
   };
 }
 

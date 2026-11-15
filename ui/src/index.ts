@@ -53,6 +53,17 @@ export default definePlugin({
         meta: { permissions: ["plugin:members:manage"], title: "认领链接" },
       },
     },
+    {
+      // 「已认证」徽标的统一开关页：逐个成员勾选，不用挨个进编辑弹窗。
+      // 要写库，所以走 manage 权限而不是 view。
+      parentName: "Root",
+      route: {
+        path: "/members/verified",
+        name: "MemberVerifiedBadge",
+        component: () => import("@/views/MemberVerifiedBadge.vue"),
+        meta: { permissions: ["plugin:members:manage"], title: "认证标识" },
+      },
+    },
   ],
   // 控制台导航入口
   extensionPoints: {},

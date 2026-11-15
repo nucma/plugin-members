@@ -53,4 +53,33 @@ public class MemberPublicQueryService {
             .map(SettingConfigMember.BasicConfig::effectiveCardColumns)
             .block();
     }
+
+    /**
+     * 成员卡是否显示「已认证」徽标（默认 true）。成员多时逐个挂徽标会显得杂乱，后台可关。
+     * 在模板中使用: ${memberFinder.showVerifiedBadge()}
+     *
+     * <p>注意：这是 0.0.33 新增的 finder 方法，主题侧必须先
+     * {@code pluginFinder.available('PluginMembers', '>=0.0.33')} 再调，否则老插件会渲染失败。
+     */
+    public Boolean showVerifiedBadge() {
+        return settingConfigMember.getBasicConfig()
+            .map(SettingConfigMember.BasicConfig::effectiveShowVerifiedBadge)
+            .block();
+    }
+
+    /**
+     * 「已认证」徽标的默认模板：{@code classic}（绿，默认）或 {@code gold}（黑金）。
+     * 在模板中使用: ${memberFinder.verifiedStyle()}
+     *
+     * <p>成员自己设过 {@code spec.verifiedStyle} 就听成员的，没设过才落到这里。
+     * 返回值已收敛为两个合法值之一，主题可以直接拿去拼 class。
+     *
+     * <p>注意：这是 0.0.34 新增的 finder 方法，主题侧必须先
+     * {@code pluginFinder.available('PluginMembers', '>=0.0.34')} 再调，否则老插件会渲染失败。
+     */
+    public String verifiedStyle() {
+        return settingConfigMember.getBasicConfig()
+            .map(SettingConfigMember.BasicConfig::effectiveVerifiedStyle)
+            .block();
+    }
 }

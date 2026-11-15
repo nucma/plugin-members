@@ -50,6 +50,18 @@ public class Member extends AbstractExtension {
         @Deprecated
         private Integer priority;
 
+        /**
+         * 手动排序序号（同一分组内）。
+         *
+         * <p>后台成员管理页长按卡片拖动出来的就是这个值，前台成员卡与它同源，
+         * 所以只需要改一处排序比较器，两边就一起跟着走。
+         * 与 {@link #priority} 分开是因为那是历史字段、语义不明、老数据里留着各种残值，
+         * 复用会让升级瞬间所有人的顺序乱跳；这里宁可新开一个可空字段：
+         * 老数据读出来是 {@code null}，排序自动回落到「加入时间 → 名称」，升级前后长相不变。
+         */
+        @Schema(description = "手动排序序号（分组内），为空时按加入时间与名称排序")
+        private Integer sortOrder;
+
         @Schema(description = "所属分组")
         private String groupName;
 
@@ -81,5 +93,25 @@ public class Member extends AbstractExtension {
          */
         @Schema(description = "工作证版式: red(品牌红，默认) / gold(黑金)")
         private String badgeStyle;
+
+        /**
+         * 成员卡是否显示「已认证」徽标。
+         *
+         * <p>三态：<b>null</b>（历史数据 / 没单独设置过）跟随插件设置里的全局默认；
+         * {@code true} 强制显示、{@code false} 强制隐藏。放在成员自己身上而不是靠后台名单，
+         * 是因为名单要另外维护、成员改名就失效（与 {@link #badgeStyle} 同一个理由）。
+         */
+        @Schema(description = "前台成员卡是否显示「已认证」标识；为空时跟随全局默认")
+        private Boolean verified;
+
+        /**
+         * 「已认证」徽标的样式模板。
+         *
+         * <p>同样是三态：<b>null</b>（历史数据 / 没单独设置过）跟随插件设置里的全局默认模板；
+         * {@code classic} 绿色款、{@code gold} 黑金款（与工作证的黑金版同一套配色，
+         * 炭黑底 + 金箔字）。只在 {@link #verified} 决定要显示时才有意义。
+         */
+        @Schema(description = "「已认证」徽标模板: classic(默认绿) / gold(黑金)；为空时跟随全局默认")
+        private String verifiedStyle;
     }
 }

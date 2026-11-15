@@ -113,7 +113,7 @@ public class MemberFinderImpl implements MemberFinder {
                         membersByGroup.getOrDefault(group.getMetadata().getName(), List.of())
                     );
 
-                    // 使用稳定的创建时间与名称排序，不再依赖旧的 priority 字段。
+                    // 分组内顺序：手动序号优先，没排过序的按加入时间与名称排（见 compareMemberOrder）
                     groupMembers.sort(this::compareMemberOrder);
 
                     return group.toBuilder().members(groupMembers).build();
@@ -279,8 +279,10 @@ public class MemberFinderImpl implements MemberFinder {
      * 所以 reconcile 需要兜底，但也不能像原来那样「每次 reconcile 都全清」，那会让缓存
      * 命中率归零（reconcile 自己 update 一次又会再触发一轮）。
      *
-     * <p>折中：只比对决定「是否出现在列表里 / 出现在哪个分组」的两个字段。其余字段
-     * （姓名、链接等）改了最多让缓存显示旧值到 TTL 到期，不值得为它每次 reconcile 都查一次。
+     * <p>折中：只比对「决定卡片长什么样」的几项 —— 状态、分组、有没有 QQ 加好友链接、
+     * 「已认证」徽标的三态。后两项原来没算进来，导致后台明明改了、前台还挂着旧样子，故补上。
+     * 其余字段（姓名、学校、头像等）改了最多让缓存显示旧值到 TTL 到期，不值得为它每次
+     * reconcile 都查一次。
      *
      * @return true 表示这次确实清了缓存
      */
@@ -333,21 +335,60 @@ public class MemberFinderImpl implements MemberFinder {
         visibleFingerprints.putAll(snapshot);
     }
 
-    /** 决定「是否出现在前台列表 / 出现在哪个分组」的字段。 */
+    /**
+     * 决定「前台渲染出来的卡片长什么样」的字段。
+     *
+     * <p>除了「是否出现在列表里 / 在哪个分组」，还要算上两处只影响卡片长相、不影响可见性的字段：
+     * <ul>
+     *   <li><b>有没有 QQ 加好友链接</b>：没有链接时卡片走「未补全」分支（灰底 + 「补全链接」胶囊），
+     *       有链接时是整张卡可点进 QQ 的空心 {@code <a>}，两者 DOM 完全不同；</li>
+     *   <li><b>「已认证」徽标的三态</b>（null 跟随全局 / true 显示 / false 隐藏）。</li>
+     * </ul>
+     * 只比 status|groupName 的话，补链接、后台手填链接、批量导入带链接、以及后台「认证标识」
+     * 页面上的逐个开关，全都不会让缓存失效，前台就会在最长一个 TTL 里坚持旧样子，而后台
+     * （直读资源本体）立刻是新的 —— 2026-11 那两次反馈都是这个坑。
+     */
     private static String visibleFingerprint(Member.MemberSpec spec) {
         if (spec == null) {
             return "";
         }
-        return spec.getStatus() + "|" + spec.getGroupName();
+        var link = spec.getQqFriendLink();
+        var hasLink = link != null && !link.isBlank();
+        var verified = spec.getVerified();
+        var verifiedStyle = spec.getVerifiedStyle();
+        return spec.getStatus() + "|" + spec.getGroupName() + "|" + (hasLink ? "1" : "0")
+            + "|" + (verified == null ? "d" : verified ? "1" : "0")
+            // 模板同样算「可见状态」：改了模板前台要立刻换色，不能等 5 分钟 TTL
+            + "|" + (verifiedStyle == null || verifiedStyle.isBlank() ? "d" : verifiedStyle)
+            // 拖动改的是顺序，顺序就是前台的可见状态：不并进指纹的话，后台排完序前台照旧
+            + "|" + spec.getSortOrder();
     }
 
     /**
-     * 成员排序：加入时间 → 名称 → 资源名。
+     * 成员排序：手动序号 → 加入时间 → 名称 → 资源名。
      *
-     * <p>加入时间在 {@link MemberVo#from} 里已解析好，这里只读字段。比较器路径上不允许再出现
-     * 解析、日志或任何可能抛异常的操作——它会被调用 O(n log n) 次。
+     * <p>手动序号来自后台成员管理页长按卡片拖动，只在分组内比较；没排过的成员（{@code null}）
+     * 一律排在排过的后面，并继续按原来的「加入时间 → 名称 → 资源名」稳定排序，
+     * 所以只要没人拖过，顺序和升级前完全一致。
+     *
+     * <p>比较器路径上不允许再出现解析、日志或任何可能抛异常的操作——它会被调用 O(n log n) 次。
      */
     private int compareMemberOrder(MemberVo m1, MemberVo m2) {
+        Integer firstOrder = sortOrderOf(m1);
+        Integer secondOrder = sortOrderOf(m2);
+        if (firstOrder != null || secondOrder != null) {
+            if (firstOrder == null) {
+                return 1;
+            }
+            if (secondOrder == null) {
+                return -1;
+            }
+            int byOrder = firstOrder.compareTo(secondOrder);
+            if (byOrder != 0) {
+                return byOrder;
+            }
+            // 序号撞车（并发拖动、手工导入）时继续往下走，保证比较结果仍是全序
+        }
         var first = m1.getJoinedAtTs();
         var second = m2.getJoinedAtTs();
         if (first == null && second != null) return 1;
@@ -365,6 +406,10 @@ public class MemberFinderImpl implements MemberFinder {
         if (byName != 0) return byName;
         return String.CASE_INSENSITIVE_ORDER.compare(
             m1.getMetadata().getName(), m2.getMetadata().getName());
+    }
+
+    private static Integer sortOrderOf(MemberVo member) {
+        return member.getSpec() == null ? null : member.getSpec().getSortOrder();
     }
 
     private MemberGroupVo createVirtualGroup(String name, String displayName, List<MemberVo> members) {

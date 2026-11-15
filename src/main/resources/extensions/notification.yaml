@@ -182,8 +182,8 @@ kind: ReasonType
 metadata:
   name: user-member-withdraw-code
 spec:
-  displayName: "成员撤回验证码"
-  description: "发送成员撤回申请验证码"
+  displayName: "成员下架验证码"
+  description: "发送成员下架申请验证码"
   properties:
     - name: email
       type: string
@@ -205,8 +205,8 @@ metadata:
     rbac.authorization.halo.run/ui-permissions: |
       [ "plugin:members:manage" ]
 spec:
-  displayName: "成员撤回申请通知管理员"
-  description: "成员提交撤回申请时通知管理员"
+  displayName: "成员下架申请通知管理员"
+  description: "成员提交下架申请时通知管理员与客服邮箱"
   properties:
     - name: adminUsername
       type: string
@@ -214,24 +214,38 @@ spec:
     - name: adminEmail
       type: string
       description: "管理员邮箱"
+    - name: supportEmail
+      type: string
+      optional: true
+      description: "客服邮箱（与管理员各收一封）"
     - name: displayName
       type: string
       description: "成员姓名"
+    - name: school
+      type: string
+      optional: true
+      description: "学校"
     - name: withdrawEmail
       type: string
-      description: "撤回邮箱"
+      description: "申请通知邮箱"
     - name: qq
       type: string
       description: "QQ号"
     - name: withdrawReason
       type: string
-      description: "撤回原因"
+      description: "下架理由"
     - name: statusBefore
       type: string
-      description: "撤回前状态"
+      description: "申请前状态"
     - name: reviewUrl
       type: string
-      description: "审核链接"
+      description: "后台处理入口"
+    - name: approveUrl
+      type: string
+      description: "通过并下架的一次性链接"
+    - name: rejectUrl
+      type: string
+      description: "驳回申请的一次性链接"
 
 ---
 
@@ -240,8 +254,8 @@ kind: ReasonType
 metadata:
   name: user-member-withdraw-review
 spec:
-  displayName: "成员撤回审核结果通知"
-  description: "管理员处理成员撤回申请后通知用户"
+  displayName: "成员下架审核结果通知"
+  description: "管理员处理成员下架申请后通知用户"
   properties:
     - name: email
       type: string
@@ -260,10 +274,48 @@ spec:
       description: "成员状态"
     - name: withdrawReason
       type: string
-      description: "撤回原因"
+      description: "下架理由"
+    - name: rejectReason
+      type: string
+      optional: true
+      description: "驳回理由（通过时为空）"
     - name: reviewUrl
       type: string
       description: "审核链接"
+
+---
+
+apiVersion: notification.halo.run/v1alpha1
+kind: ReasonType
+metadata:
+  name: user-member-withdraw-receipt
+spec:
+  displayName: "成员下架申请受理回执"
+  description: "下架申请提交成功后，向申请人回执"
+  properties:
+    - name: email
+      type: string
+      description: "邮箱"
+    - name: displayName
+      type: string
+      description: "成员姓名"
+    - name: school
+      type: string
+      optional: true
+      description: "学校"
+    - name: qq
+      type: string
+      description: "QQ号"
+    - name: withdrawReason
+      type: string
+      description: "下架理由"
+    - name: submittedAt
+      type: string
+      optional: true
+      description: "提交时间"
+    - name: reviewUrl
+      type: string
+      description: "成员列表链接"
 
 ---
 

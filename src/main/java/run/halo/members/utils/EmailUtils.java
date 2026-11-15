@@ -47,13 +47,11 @@ public final class EmailUtils {
         }
         String local = normalized.substring(0, at);
         String domain = normalized.substring(at + 1);
+        // 域名原样保留：这段文字直接展示给用户，用来指认「该去哪个信箱查验证码」，
+        // 打成 20***@qq***.com 等于什么都没说
         String maskedLocal = local.length() <= 2
             ? local.charAt(0) + "***"
             : local.substring(0, 2) + "***";
-        int dot = domain.indexOf('.');
-        String maskedDomain = dot > 0
-            ? domain.substring(0, dot) + "***" + domain.substring(dot)
-            : domain;
-        return maskedLocal + "@" + maskedDomain;
+        return maskedLocal + "@" + domain;
     }
 }

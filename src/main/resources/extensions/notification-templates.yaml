@@ -51,14 +51,14 @@ spec:
     reasonType: user-member-withdraw-code
     language: default
   template:
-    title: "您的成员撤回验证码"
+    title: "您的成员下架验证码"
     rawBody: |
-      您的成员撤回验证码为：[(${code})]
+      您的成员下架验证码为：[(${code})]
       验证码有效期为 5 分钟，请勿向他人透露。
     htmlBody: |
       <div style="max-width:640px;margin:0 auto;color:#172033;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','Microsoft YaHei',sans-serif;line-height:1.7;">
         <div style="border:1px solid #e5e7eb;border-radius:8px;overflow:hidden;background:#fff;">
-          <div style="padding:22px 24px;background:#f8fafc;border-bottom:1px solid #e5e7eb;"><div style="font-size:13px;color:#64748b;">成员自助申请</div><h2 style="margin:4px 0 0;font-size:20px;color:#111827;">撤回验证码</h2></div>
+          <div style="padding:22px 24px;background:#f8fafc;border-bottom:1px solid #e5e7eb;"><div style="font-size:13px;color:#64748b;">成员自助申请</div><h2 style="margin:4px 0 0;font-size:20px;color:#111827;">下架验证码</h2></div>
           <div style="padding:22px 24px;text-align:center;">
             <p style="margin:0 0 12px;" th:text="|${subscriber.displayName}，您的验证码是：|"></p>
             <div style="display:inline-block;padding:10px 18px;border-radius:6px;background:#f1f5f9;color:#111827;font-size:26px;font-weight:700;letter-spacing:6px;" th:text="${code}"></div>
@@ -215,27 +215,35 @@ spec:
     reasonType: admin-member-withdraw
     language: default
   template:
-    title: "新的成员撤回申请待处理"
+    title: "新的成员下架申请待处理"
     rawBody: |
       账号名称：[(${displayName})]
+      学校：[(${school})]
       QQ号：[(${qq})]
-      撤回邮箱：[(${withdrawEmail})]
-      撤回原因：[(${withdrawReason})]
-      撤回前状态：[(${statusBefore})]
-      处理入口：[(${reviewUrl})]
+      通知邮箱：[(${withdrawEmail})]
+      下架理由：[(${withdrawReason})]
+      申请前状态：[(${statusBefore})]
+      通过并下架：[(${approveUrl})]
+      驳回申请：[(${rejectUrl})]
+      注：两个链接均免登录、只能使用一次；点开是审核页，页面上再确认才会生效。
     htmlBody: |
       <div style="max-width:640px;margin:0 auto;color:#172033;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','Microsoft YaHei',sans-serif;line-height:1.7;">
         <div style="border:1px solid #e5e7eb;border-radius:8px;overflow:hidden;background:#fff;">
-          <div style="padding:22px 24px;background:#f8fafc;border-bottom:1px solid #e5e7eb;"><div style="font-size:13px;color:#64748b;">成员自助申请</div><h2 style="margin:4px 0 0;font-size:20px;color:#111827;">新的撤回申请</h2><span style="display:inline-block;margin-top:10px;padding:3px 10px;border-radius:999px;background:#fff7ed;color:#c2410c;font-size:12px;font-weight:600;">待处理</span></div>
+          <div style="padding:22px 24px;background:#f8fafc;border-bottom:1px solid #e5e7eb;"><div style="font-size:13px;color:#64748b;">成员自助申请</div><h2 style="margin:4px 0 0;font-size:20px;color:#111827;">新的下架申请</h2><span style="display:inline-block;margin-top:10px;padding:3px 10px;border-radius:999px;background:#fff7ed;color:#c2410c;font-size:12px;font-weight:600;">待处理</span></div>
           <div style="padding:22px 24px;">
             <table role="presentation" style="width:100%;border-collapse:collapse;font-size:14px;">
               <tr><td style="width:96px;padding:8px 0;color:#64748b;">账号名称</td><td style="padding:8px 0;font-weight:600;" th:text="${displayName}"></td></tr>
+              <tr><td style="padding:8px 0;color:#64748b;">学校</td><td style="padding:8px 0;" th:text="${school}"></td></tr>
               <tr><td style="padding:8px 0;color:#64748b;">QQ号</td><td style="padding:8px 0;" th:text="${qq}"></td></tr>
-              <tr><td style="padding:8px 0;color:#64748b;">撤回邮箱</td><td style="padding:8px 0;word-break:break-all;" th:text="${withdrawEmail}"></td></tr>
-              <tr><td style="padding:8px 0;color:#64748b;">撤回前状态</td><td style="padding:8px 0;" th:text="${statusBefore}"></td></tr>
+              <tr><td style="padding:8px 0;color:#64748b;">通知邮箱</td><td style="padding:8px 0;word-break:break-all;" th:text="${withdrawEmail}"></td></tr>
+              <tr><td style="padding:8px 0;color:#64748b;">申请前状态</td><td style="padding:8px 0;" th:text="${statusBefore}"></td></tr>
             </table>
-            <div style="margin-top:18px;padding:12px 14px;border-radius:6px;background:#f8fafc;border-left:4px solid #94a3b8;"><div style="font-size:12px;color:#64748b;">撤回原因</div><div style="margin-top:4px;" th:text="${withdrawReason != null and withdrawReason != '' ? withdrawReason : '未填写'}"></div></div>
-            <p style="margin:20px 0 0;"><a th:href="${reviewUrl}" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:9px 16px;border-radius:6px;background:#2563eb;color:#fff;text-decoration:none;font-weight:600;">处理撤回申请</a></p>
+            <div style="margin-top:18px;padding:12px 14px;border-radius:6px;background:#f8fafc;border-left:4px solid #94a3b8;"><div style="font-size:12px;color:#64748b;">下架理由</div><div style="margin-top:4px;white-space:pre-wrap;" th:text="${withdrawReason != null and withdrawReason != '' ? withdrawReason : '未填写'}"></div></div>
+            <div style="margin-top:24px;">
+              <a th:href="${approveUrl}" target="_blank" rel="noopener noreferrer" style="display:inline-block;margin:0 8px 8px 0;padding:11px 22px;border-radius:8px;background:#c8323a;color:#ffffff;text-decoration:none;font-weight:600;font-size:14px;">通过并下架</a>
+              <a th:href="${rejectUrl}" target="_blank" rel="noopener noreferrer" style="display:inline-block;margin:0 0 8px 0;padding:11px 22px;border-radius:8px;background:#ffffff;color:#3f4756;border:1px solid #d7dce4;text-decoration:none;font-weight:600;font-size:14px;">驳回申请</a>
+            </div>
+            <p style="margin:14px 0 0;font-size:12px;color:#94a3b8;line-height:1.6;">两个链接都免登录、且只能使用一次。点开是审核页，页面上再确认才会生效（避免邮件客户端自动预取链接直接执行）。驳回时需要在页面上填写理由，这段理由会发给申请人。</p>
           </div>
         </div>
       </div>
@@ -250,21 +258,59 @@ spec:
     reasonType: user-member-withdraw-review
     language: default
   template:
-    title: "您的成员撤回申请已处理"
+    title: "您的成员下架申请已处理"
     rawBody: |
-      处理结果：[(${reviewResult == 'APPROVED' ? '已通过' : '未通过'})]
+      处理结果：[(${reviewResult == 'APPROVED' ? '已通过，成员已下架' : '未通过'})]
       当前状态：[(${status})]
-      撤回原因：[(${withdrawReason})]
+      申请理由：[(${withdrawReason})]
+      [(${reviewResult == 'APPROVED' ? '' : '驳回理由：' + rejectReason})]
       成员页面：[(${reviewUrl})]
     htmlBody: |
       <div style="max-width:640px;margin:0 auto;color:#172033;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','Microsoft YaHei',sans-serif;line-height:1.7;">
         <div style="border:1px solid #e5e7eb;border-radius:8px;overflow:hidden;background:#fff;">
-          <div style="padding:22px 24px;background:#f8fafc;border-bottom:1px solid #e5e7eb;"><div style="font-size:13px;color:#64748b;">成员自助申请</div><h2 style="margin:4px 0 0;font-size:20px;color:#111827;">撤回申请已处理</h2><span style="display:inline-block;margin-top:10px;padding:3px 10px;border-radius:999px;font-size:12px;font-weight:600;" th:style="${reviewResult == 'APPROVED' ? 'background:#ecfdf5;color:#047857;' : 'background:#fef2f2;color:#b91c1c;'}" th:text="${reviewResult == 'APPROVED' ? '已通过' : '未通过'}"></span></div>
+          <div style="padding:22px 24px;background:#f8fafc;border-bottom:1px solid #e5e7eb;"><div style="font-size:13px;color:#64748b;">成员自助申请</div><h2 style="margin:4px 0 0;font-size:20px;color:#111827;">下架申请已处理</h2><span style="display:inline-block;margin-top:10px;padding:3px 10px;border-radius:999px;font-size:12px;font-weight:600;" th:style="${reviewResult == 'APPROVED' ? 'background:#ecfdf5;color:#047857;' : 'background:#fef2f2;color:#b91c1c;'}" th:text="${reviewResult == 'APPROVED' ? '已通过' : '未通过'}"></span></div>
           <div style="padding:22px 24px;">
-            <p style="margin:0;" th:text="${reviewResult == 'APPROVED' ? '您的撤回申请已通过，成员信息已从公示页面下架。' : '您的撤回申请未通过，成员状态已恢复。'}"></p>
-            <div th:if="${withdrawReason != null and withdrawReason != ''}" style="margin-top:18px;padding:12px 14px;border-radius:6px;background:#f8fafc;border-left:4px solid #94a3b8;"><div style="font-size:12px;color:#64748b;">撤回原因</div><div style="margin-top:4px;" th:text="${withdrawReason}"></div></div>
+            <p style="margin:0;" th:text="${reviewResult == 'APPROVED' ? '您的下架申请已通过，该成员信息已从公示页面下架，其他成员不会再看到它。' : '您的下架申请未通过，成员状态保持不变。'}"></p>
+            <div th:if="${reviewResult != 'APPROVED' and rejectReason != null and rejectReason != ''}" style="margin-top:18px;padding:12px 14px;border-radius:6px;background:#fef2f2;border-left:4px solid #f0a3a3;"><div style="font-size:12px;color:#b91c1c;">驳回理由</div><div style="margin-top:4px;white-space:pre-wrap;" th:text="${rejectReason}"></div></div>
+            <div th:if="${withdrawReason != null and withdrawReason != ''}" style="margin-top:18px;padding:12px 14px;border-radius:6px;background:#f8fafc;border-left:4px solid #94a3b8;"><div style="font-size:12px;color:#64748b;">你提交的申请理由</div><div style="margin-top:4px;white-space:pre-wrap;" th:text="${withdrawReason}"></div></div>
             <p th:if="${status != null and status != ''}" style="margin:16px 0 0;color:#64748b;" th:text="|当前状态：${status}|"></p>
             <p style="margin:20px 0 0;"><a th:href="${reviewUrl}" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:9px 16px;border-radius:6px;background:#2563eb;color:#fff;text-decoration:none;font-weight:600;">查看成员页面</a></p>
+          </div>
+        </div>
+      </div>
+
+---
+apiVersion: notification.halo.run/v1alpha1
+kind: NotificationTemplate
+metadata:
+  name: template-user-member-withdraw-receipt
+spec:
+  reasonSelector:
+    reasonType: user-member-withdraw-receipt
+    language: default
+  template:
+    title: "下架申请已收到，我们将在 7 个工作日内处理"
+    rawBody: |
+      [(${displayName})]，你好：
+      我们已收到你对「[(${displayName})]」这条成员信息的下架申请，正在排队处理。
+      学校：[(${school})]
+      QQ号：[(${qq})]
+      申请理由：[(${withdrawReason})]
+      处理时限：7 个工作日。处理结果（通过或驳回，含驳回理由）会再发一封邮件到这个邮箱。
+      在此期间该成员仍正常公示，无需重复提交。
+    htmlBody: |
+      <div style="max-width:640px;margin:0 auto;color:#172033;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','Microsoft YaHei',sans-serif;line-height:1.7;">
+        <div style="border:1px solid #e5e7eb;border-radius:8px;overflow:hidden;background:#fff;">
+          <div style="padding:22px 24px;background:#f8fafc;border-bottom:1px solid #e5e7eb;"><div style="font-size:13px;color:#64748b;">NUCMA 成员管理</div><h2 style="margin:4px 0 0;font-size:20px;color:#111827;">下架申请已收到</h2><span style="display:inline-block;margin-top:10px;padding:3px 10px;border-radius:999px;background:#eff6ff;color:#1d4ed8;font-size:12px;font-weight:600;">7 个工作日内处理</span></div>
+          <div style="padding:22px 24px;">
+            <p style="margin:0;" th:text="|我们已收到你对「${displayName}」提交的下架申请，该成员当前仍正常公示，无需重复提交。|"></p>
+            <div style="margin-top:18px;padding:12px 14px;border-radius:6px;background:#f8fafc;border-left:4px solid #94a3b8;"><div style="font-size:12px;color:#64748b;">你填写的理由</div><div style="margin-top:4px;white-space:pre-wrap;" th:text="${withdrawReason != null and withdrawReason != '' ? withdrawReason : '未填写'}"></div></div>
+            <table role="presentation" style="width:100%;border-collapse:collapse;font-size:14px;margin-top:16px;">
+              <tr><td style="width:96px;padding:6px 0;color:#64748b;">学校</td><td style="padding:6px 0;" th:text="${school}"></td></tr>
+              <tr><td style="padding:6px 0;color:#64748b;">QQ号</td><td style="padding:6px 0;" th:text="${qq}"></td></tr>
+            </table>
+            <div style="margin-top:20px;padding:14px 16px;border-radius:8px;background:#f1f5f9;"><div style="font-size:13px;font-weight:600;color:#334155;">接下来会怎样</div><p style="margin:6px 0 0;font-size:13.5px;color:#475569;">管理员会在 7 个工作日内审核。无论通过还是驳回，我们都会再发一封邮件告诉你结果；驳回时会在邮件里说明理由。</p></div>
+            <p style="margin:20px 0 0;"><a th:href="${reviewUrl}" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:9px 16px;border-radius:6px;background:#2563eb;color:#fff;text-decoration:none;font-weight:600;">查看成员列表</a></p>
           </div>
         </div>
       </div>
