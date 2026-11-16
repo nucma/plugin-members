@@ -76,7 +76,7 @@
             <div class="member-apply-widget-form-row">
               <label class="member-apply-widget-form-label" for="ma-qq">QQ 号 <span class="member-apply-widget-form-req">*</span></label>
               <input class="member-apply-widget-form-input" id="ma-qq" name="qq" type="text" required pattern="\\d{5,12}" placeholder="5-12 位数字" />
-              <div class="member-apply-widget-form-hint">审核结果将发送到你的 QQ 邮箱（QQ号@qq.com），QQ 号与邮箱仅管理员可见。</div>
+              <div class="member-apply-widget-form-hint" id="ma-qqHint">审核结果将发送到你的 QQ 邮箱（QQ号@qq.com），QQ 号与邮箱仅管理员可见。</div>
             </div>
             <div class="member-apply-widget-form-row">
               <label class="member-apply-widget-form-label" for="ma-displayName">账号名称 <span class="member-apply-widget-form-req">*</span></label>
@@ -770,7 +770,7 @@
       return;
     }
 
-    // 邮箱不再单独填写：QQ 号必填且为 5-12 位数字，邮箱统一推导为 QQ 邮箱。
+    // 邮箱与头像都不由申请人填写：邮箱一律由 QQ 号推导，头像由服务端取 QQ 官方头像
     var qq = form.qq.value.trim();
     if (!/^\d{5,12}$/.test(qq)) {
       showTip('QQ 号格式不正确，请填写 5-12 位数字。', 'error');

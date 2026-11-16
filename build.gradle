@@ -6,7 +6,7 @@ plugins {
 }
 
 group 'run.halo.members'
-version '0.0.34'
+version '0.0.36'
 
 repositories {
     maven { url 'https://maven.aliyun.com/repository/public' }
@@ -23,6 +23,8 @@ dependencies {
     // AI Foundation SDK 同样只做编译期依赖：运行时由 ai-foundation 插件提供。
     // 站点未安装 AI Foundation 时，引用它的 Bean 由 @ConditionalOnClass 跳过注册。
     compileOnly 'run.halo.aifoundation:api:1.0.0'
+
+    // 成员头像只有 QQ 官方头像一个来源，不再需要 WebP 解码器随包分发。
 
     testImplementation 'run.halo.app:api'
     testImplementation 'org.springframework.boot:spring-boot-starter-test'

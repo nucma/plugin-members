@@ -44,10 +44,13 @@ public interface SettingConfigMember {
         private String blockedUserAgentKeywords;
         private boolean rejectMissingUserAgent;
         private boolean autoApproveClaim = false;
-        private String claimVerifyMode;
-        // 旧字段仅用于配置迁移，新配置请使用 claimVerifyMode
-        private boolean enableClaimCaptcha = true;
-        private boolean enableClaimEmail = true;
+        /**
+         * 发送认领验证码前是否先校验图形验证码。
+         *
+         * <p>图形验证码不是「另一种验证方式」，认领本身始终要求邮箱验证码；
+         * 它只挡在「发码」这一步前面，用来限制发码频率、防止被当作免费邮件发送器。
+         */
+        private boolean claimSendCaptcha = true;
 
         /** 学校关联分析：总开关。关闭时不调用任何大模型。 */
         private boolean affinityEnabled = false;
@@ -96,18 +99,29 @@ public interface SettingConfigMember {
         }
 
         /**
-         * 认领验证方式：captcha / email / none。
-         * 优先使用新配置；旧配置按此前认领前端仅实现邮箱验证码的实际情况迁移，
-         * 避免升级后既有站点突然要求无法完成的图形验证码。
+         * 认领验证方式固定为「邮箱验证码」。
+         *
+         * <p>此前提供过 captcha / none 两个选项：图形验证码被当成「不用收邮件也能认领」的
+         * 替代方案，等于把「证明你是这个 QQ 的主人」降级成「能做题」。现在图形验证码
+         * 只负责限流（见 {@link #isClaimSendCaptcha()}），认领本身一律要求邮箱验证码。
          */
         public String effectiveClaimVerifyMode() {
-            if (claimVerifyMode != null && !claimVerifyMode.isBlank()) {
-                return claimVerifyMode;
-            }
-            if (!enableClaimCaptcha && !enableClaimEmail) {
-                return "none";
-            }
             return "email";
+        }
+
+        /** 邮箱一律由 QQ 号推导（QQ号@qq.com），不接受成员自定义填写。 */
+        public String effectiveClaimEmailMode() {
+            return "qq";
+        }
+
+        /** 成员不能自定义邮箱：公开表单不出现邮箱输入框。 */
+        public boolean allowsCustomEmail() {
+            return false;
+        }
+
+        /** 成员不能上传头像：一律使用 QQ 官方头像。 */
+        public boolean allowsCustomAvatar() {
+            return false;
         }
 
         public int normalizedMaxRequestsPerMinute() {
@@ -196,9 +210,7 @@ public interface SettingConfigMember {
         private String blockedUserAgentKeywords;
         private boolean rejectMissingUserAgent;
         private boolean autoApproveClaim = false;
-        private String claimVerifyMode;
-        private boolean enableClaimCaptcha = true;
-        private boolean enableClaimEmail = true;
+        private boolean claimSendCaptcha = true;
     }
 
     @Data
@@ -238,7 +250,8 @@ public interface SettingConfigMember {
     class ClaimGroupConfig {
         public static final String GROUP = "claim";
         private boolean autoApproveClaim = false;
-        private String claimVerifyMode;
+        /** 是否在发码前校验图形验证码；与 {@code BasicConfig.claimSendCaptcha} 同源。 */
+        private boolean claimSendCaptcha = true;
     }
 
     @Data

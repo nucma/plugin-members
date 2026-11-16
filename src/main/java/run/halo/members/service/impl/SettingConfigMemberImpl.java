@@ -88,14 +88,9 @@ public class SettingConfigMemberImpl implements SettingConfigMember {
         var claimConfig = claim.orElse(null);
         config.setAutoApproveClaim(claimConfig != null
             ? claimConfig.isAutoApproveClaim() : basic.isAutoApproveClaim());
-        var claimMode = claimConfig == null ? null : claimConfig.getClaimVerifyMode();
-        if (claimMode == null || claimMode.isBlank()) {
-            claimMode = basic.getClaimVerifyMode();
-        }
-        // 验证方式必须显式透传，否则 effectiveClaimVerifyMode() 只能走旧字段迁移分支
-        config.setClaimVerifyMode(claimMode);
-        config.setEnableClaimCaptcha(basic.isEnableClaimCaptcha());
-        config.setEnableClaimEmail(basic.isEnableClaimEmail());
+        // 发码图形验证码：claim 组缺失时回退旧位置（basic），保证升级站点不会突然取消人机校验
+        config.setClaimSendCaptcha(claimConfig != null
+            ? claimConfig.isClaimSendCaptcha() : basic.isClaimSendCaptcha());
 
         // 学校关联分析：独立设置组，缺省为关闭
         var affinityConfig = affinity.orElse(null);

@@ -77,20 +77,13 @@ spec:
           label: 认领自动通过
           help: 开启后成员自助补全 QQ 加好友链接立即生效；关闭时需管理员在此插件后台审核通过后才显示
           value: false
-        - $formkit: select
-          id: claimVerifyMode
-          name: claimVerifyMode
-          key: claimVerifyMode
-          label: 认领验证方式
-          help: 成员自助认领时使用的验证方式，三者选其一。邮箱验证码只发往该成员的 QQ 邮箱（QQ号@qq.com），不接受自定义邮箱；选「关闭验证」会显著降低防滥用能力。
-          options:
-            - label: 图形验证码
-              value: captcha
-            - label: 邮箱验证码（QQ 邮箱）
-              value: email
-            - label: 关闭验证
-              value: none
-          value: email
+        - $formkit: switch
+          id: claimSendCaptcha
+          name: claimSendCaptcha
+          key: claimSendCaptcha
+          label: 发码前校验图形验证码
+          help: 认领一律要求邮箱验证码（发到 QQ号@qq.com），图形验证码不是另一种验证方式，只挡在「发送验证码」这一步前面，用来限制发码频率、防止接口被当成免费邮件发送器。关闭后只剩 IP 限流兜底，不建议关。
+          value: true
 
     # ===== 3. 安全防护：限流、验证码、黑名单 =====
     - group: security
