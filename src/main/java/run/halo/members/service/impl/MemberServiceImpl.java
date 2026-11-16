@@ -14,6 +14,9 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
+import run.halo.members.service.SettingConfigMember;
+import run.halo.members.utils.AvatarUtils;
+import run.halo.members.utils.EmailUtils;
 import run.halo.app.extension.ExtensionUtil;
 import run.halo.app.extension.ListOptions;
 import run.halo.app.extension.ReactiveExtensionClient;
@@ -204,7 +207,9 @@ public class MemberServiceImpl implements MemberService {
 
         Member.MemberSpec spec = new Member.MemberSpec();
         spec.setDisplayName(request.displayName());
-        spec.setEmail(StringUtils.lowerCase(StringUtils.trim(request.email())));
+        // 邮箱一律按 QQ 号推导（QQ号@qq.com），不采信表单传来的地址：
+        // 否则任何人都能把别人的邮箱填进申请单，后续通知就发到第三方。
+        spec.setEmail(StringUtils.trimToNull(EmailUtils.resolveEmail(null, request.qq())));
         spec.setSchool(request.school());
         spec.setQq(request.qq());
         spec.setQqFriendLink(request.qqFriendLink());
@@ -212,7 +217,8 @@ public class MemberServiceImpl implements MemberService {
         spec.setStatus(status);
         spec.setOrigin("FORM");
         spec.setPriority(0);
-        spec.setAvatar("https://q1.qlogo.cn/g?b=qq&nk=" + request.qq() + "&s=640");
+        // 头像固定为 QQ 官方头像：自定义上传已下线，客户端传什么都不采用
+        spec.setAvatar(AvatarUtils.defaultQqAvatar(request.qq()));
 
         member.setSpec(spec);
         return member;
