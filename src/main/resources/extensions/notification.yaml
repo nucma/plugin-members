@@ -109,6 +109,9 @@ spec:
     - name: memberUrl
       type: string
       description: "成员页面链接"
+    - name: badgeUrl
+      type: string
+      description: "打开本人工作证并直接出分享图的链接"
 
 ---
 

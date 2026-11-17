@@ -3,6 +3,46 @@ import type { CronMemberSubmit, JsonPatchOperation, Member, MemberGroup } from "
 
 const baseURL = "/apis/member.plugin.halo.run/v1alpha1";
 const batchBaseURL = "/apis/api.member.plugin.halo.run/v1alpha1";
+const publicBaseURL = "/apis/api.plugin.halo.run/v1alpha1/plugins/PluginMembers";
+
+/** 手动关联：后台「成员 → 关联配置」页读写，字段与后端 ManualLinkStore.Link 对应。 */
+export interface ManualLink {
+  a: string;
+  b: string;
+  strength: number;
+  note?: string;
+}
+
+interface ManualLinksApi {
+  list: () => ApiResponse<{ links: ManualLink[] }>;
+  save: (links: ManualLink[]) => ApiResponse<{ links: ManualLink[] }>;
+}
+
+export const manualLinksApiClient: ManualLinksApi = {
+  list: () => axiosInstance.get(`${publicBaseURL}/manual-links`),
+  save: (links: ManualLink[]) => axiosInstance.post(`${publicBaseURL}/manual-links`, { links }),
+};
+
+/**
+ * 学校关联分析：AI 平时只在成员审批通过约 10 分钟后跑一轮，
+ * 「重新分析」按钮走 POST refresh 立刻算一次（仅登录用户可用）。
+ */
+export interface AffinityRefreshResult {
+  enabled: boolean;
+  /** disabled-by-admin / ai-unavailable / ai-failed / pending / auth-required */
+  reason?: string;
+  links: unknown[];
+  generatedAt?: string;
+  meta?: { maxLinks?: number; schoolCount?: number } & Record<string, unknown>;
+}
+
+interface SchoolAffinityApi {
+  refresh: () => ApiResponse<AffinityRefreshResult>;
+}
+
+export const schoolAffinityApiClient: SchoolAffinityApi = {
+  refresh: () => axiosInstance.post(`${publicBaseURL}/school-affinity/refresh`),
+};
 
 export interface ListResult<T> {
   page: number;

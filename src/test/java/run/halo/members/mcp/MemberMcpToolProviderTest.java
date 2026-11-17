@@ -22,6 +22,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
@@ -40,12 +41,16 @@ import run.halo.members.Member;
 import run.halo.members.MemberConstant;
 import run.halo.members.MemberGroup;
 import run.halo.members.finders.MemberFinder;
+import run.halo.members.service.AffinityCacheStore;
+import run.halo.members.service.AffinityRefresher;
 import run.halo.members.service.ClaimTokenService;
 import run.halo.members.service.MemberBatchService;
 import run.halo.members.service.MemberQueryService;
 import run.halo.members.service.MemberStatisticsService;
 import run.halo.members.service.MemberWithdrawReviewService;
 import run.halo.members.service.SchoolAffinityService;
+import run.halo.members.service.SchoolDictRefresher;
+import run.halo.members.service.SchoolDictService;
 import run.halo.members.service.SettingConfigMember;
 import run.halo.members.security.SecurityService;
 import run.halo.members.utils.AvatarUtils;
@@ -96,6 +101,8 @@ class MemberMcpToolProviderTest {
     @SuppressWarnings("unchecked")
     private final ObjectProvider<SchoolAffinityService> affinityServiceProvider =
         mock(ObjectProvider.class);
+    private final AffinityRefresher affinityRefresher = mock(AffinityRefresher.class);
+    private final SchoolDictRefresher schoolDict = mock(SchoolDictRefresher.class);
 
     // 工具按域拆成 5 个 provider，测试对「合并后的工具清单」做断言，与运行期一致
     private final MemberMcpQueryProvider queryProvider = new MemberMcpQueryProvider(roleService,
@@ -109,7 +116,7 @@ class MemberMcpToolProviderTest {
         client, memberFinder, memberQueryService, claimTokenService, externalLinkProcessor);
     private final MemberMcpStatisticsProvider statisticsProvider =
         new MemberMcpStatisticsProvider(roleService, client, memberFinder, statisticsService,
-            settingConfigMember, affinityServiceProvider);
+            settingConfigMember, affinityServiceProvider, affinityRefresher, schoolDict);
 
     private Flux<McpToolDefinition> definitions() {
         return Flux.merge(queryProvider.tools(), groupProvider.tools(), reviewProvider.tools(),
@@ -665,21 +672,51 @@ class MemberMcpToolProviderTest {
         when(settingConfigMember.getBasicConfig()).thenReturn(Mono.just(config));
         SchoolAffinityService service = mock(SchoolAffinityService.class);
         when(affinityServiceProvider.getIfAvailable()).thenReturn(service);
-        when(service.analyze(any(), any())).thenReturn(Mono.just(List.of(
-            new SchoolAffinityService.AffinityLink("清华大学", "北京大学", 0.82, "region",
-                "同城"))));
+        var link = new SchoolAffinityService.AffinityLink("清华大学", "北京大学", 0.82, "geo",
+            "same-district", null, "同在海淀区", List.of("同区县"), List.of(), 0.8, false);
+        var links = new com.fasterxml.jackson.databind.ObjectMapper()
+            .valueToTree(List.of(link.toMap()));
+        when(affinityRefresher.snapshotOrSchedule(any(), anyInt()))
+            .thenReturn(Mono.just(new AffinityCacheStore.Snapshot(
+                List.of("清华大学", "北京大学"), "sig", "2026-11-17T00:00:00Z", links)));
+        when(schoolDict.peek(any())).thenReturn(Mono.just(Map.of(
+            "清华大学", new SchoolDictService.Entry("清华大学", List.of("清华"), "北京市", "北京市",
+                "海淀区", "高中", "公办", "市教委直属", List.of(), "官网", "", null, null,
+                "manual", true))));
 
         var result = execute("analyze_school_affinity",
             Map.of("schools", List.of("清华大学", "北京大学"), "maxLinks", 5), true);
 
         assertThat(result.error()).isFalse();
         assertThat(result.structuredContent()).containsEntry("enabled", true);
-        var links = (List<Map<String, Object>>) result.structuredContent().get("links");
-        assertThat(links).hasSize(1);
-        assertThat(links.get(0))
+        var items = (List<Map<String, Object>>) result.structuredContent().get("links");
+        assertThat(items).hasSize(1);
+        assertThat(items.get(0))
             .containsEntry("a", "清华大学")
             .containsEntry("strength", 0.82)
-            .containsEntry("reason", "同城");
+            .containsEntry("reason", "同在海淀区");
+        // 工具只读快照：调它一次不该产生模型请求（前台访客同理，见 AffinityRefresher）
+        verify(service, never()).analyze(any(), any());
+    }
+
+    @Test
+    @DisplayName("快照还没算出来时返回 pending，不阻塞在模型上")
+    void affinityReportsPending() {
+        grantRoles("super-role");
+        var config = new SettingConfigMember.BasicConfig();
+        config.setAffinityEnabled(true);
+        when(settingConfigMember.getBasicConfig()).thenReturn(Mono.just(config));
+        when(affinityServiceProvider.getIfAvailable()).thenReturn(mock(SchoolAffinityService.class));
+        when(affinityRefresher.snapshotOrSchedule(any(), anyInt()))
+            .thenReturn(Mono.just(new AffinityCacheStore.Snapshot(
+                List.of("清华大学", "北京大学"), "sig", "", null)));
+        when(schoolDict.peek(any())).thenReturn(Mono.just(Map.of()));
+
+        var result = execute("analyze_school_affinity", Map.of(), true);
+
+        assertThat(result.error()).isFalse();
+        assertThat(result.structuredContent()).containsEntry("reason", "pending");
+        assertThat((List<?>) result.structuredContent().get("links")).isEmpty();
     }
 
     @Test
