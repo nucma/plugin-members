@@ -99,6 +99,13 @@ const manualOrder = computed(() => selectedSortFilter.value === "sortOrder-asc")
         type="secondary"
         @click="$router.push('/members/verified')"
       >认证标识</VButton>
+      <!-- 手动关联白名单的入口：跟认证标识同款跳转，只有 manage 权限能看到 -->
+      <VButton
+        v-permission="['plugin:members:manage']"
+        size="sm"
+        type="secondary"
+        @click="$router.push('/members/links')"
+      >关联配置</VButton>
       <VButton @click="handleRouteToFront" size="sm" ghost>
         <template #icon>
           <IconExternalLinkLine />

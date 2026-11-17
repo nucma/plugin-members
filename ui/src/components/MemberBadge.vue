@@ -1,12 +1,17 @@
 <script lang="ts" setup>
 import type { Member } from "@/types";
-import { computed } from "vue";
+import { computed, toRef } from "vue";
 import { resolveMemberAvatar } from "@/utils/member-contact";
+import { useVerifiedDisplay } from "@/composables/use-verified-display";
 
 const props = defineProps<{
   selectMode?: boolean;
   member: Member;
 }>();
+
+/* 认证呼吸灯：只做视觉提示，方便管理员一眼看出谁在前台带「已认证」、是哪一款，
+   自己决定手动顺序。不参与任何排序逻辑，也不改变徽标本身的渲染。 */
+const { display: verifiedDisplay } = useVerifiedDisplay(toRef(props, "member"));
 
 const emit = defineEmits<{
   (event: "open-detail"): void;
@@ -76,6 +81,15 @@ const statusTone = computed(() => {
       aria-hidden="true"
       class=":uno: member-badge__background"
     />
+    <!-- 认证呼吸灯：右上角，每张卡都有；黑金款金色、默认款绿色、明确关闭认证的低调灰点。
+         纯提示，不拦截点击（pointer-events:none），也不参与排序。 -->
+    <span
+      v-if="!selectMode"
+      class=":uno: member-badge__verify"
+      :class="`:uno: member-badge__verify--${verifiedDisplay.tone || 'muted'}`"
+      :title="verifiedDisplay.tone === 'gold' ? '已认证 · 黑金款' : verifiedDisplay.tone === 'green' ? '已认证 · 默认款' : '未显示认证标识'"
+      aria-hidden="true"
+    ></span>
     <div class=":uno: member-badge__main">
       <span v-if="selectMode" class=":uno: member-badge__media">
         <slot name="checkbox"></slot>
@@ -141,7 +155,7 @@ const statusTone = computed(() => {
   pointer-events: none;
 }
 
-.member-badge > :not(.member-badge__background) {
+.member-badge > :not(.member-badge__background):not(.member-badge__verify) {
   position: relative;
   z-index: 1;
 }
@@ -263,4 +277,57 @@ const statusTone = computed(() => {
 .member-badge__status-pill--warning .member-badge__status-dot { background: rgb(202 138 4); }
 .member-badge__status-pill--danger .member-badge__status-dot { background: rgb(220 38 38); }
 .member-badge__status-pill--muted .member-badge__status-dot { background: rgb(148 163 184); }
+
+/* 认证呼吸灯：钉在卡片右上角，不挡点击。金色=黑金款，绿色=默认绿款。
+   7px 小点 + 半透明外圈起伏，克制但有「呼吸」感；
+   必须写成 `.member-badge > .member-badge__verify` 压过上面那条通用子选择器。 */
+.member-badge > .member-badge__verify {
+  position: absolute;
+  top: 0.5rem;
+  right: 0.5rem;
+  z-index: 2;
+  width: 0.4375rem;
+  height: 0.4375rem;
+  border: 1px solid rgb(255 255 255 / 0.85);
+  border-radius: 9999px;
+  pointer-events: none;
+  animation: member-badge-breathe 2.2s ease-in-out infinite;
+}
+
+.member-badge__verify--gold {
+  --verify-color: rgb(212 175 96);
+  --verify-glow: rgb(212 175 96 / 0.55);
+  background: rgb(212 175 96);
+}
+
+.member-badge__verify--green {
+  --verify-color: rgb(34 197 94);
+  --verify-glow: rgb(34 197 94 / 0.55);
+  background: rgb(34 197 94);
+}
+
+.member-badge__verify--muted {
+  --verify-color: rgb(148 163 184);
+  --verify-glow: rgb(148 163 184 / 0.22);
+  background: rgb(203 213 225);
+  animation-duration: 3.2s;
+}
+
+@keyframes member-badge-breathe {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 var(--verify-glow);
+    opacity: 0.8;
+  }
+  50% {
+    box-shadow: 0 0 0 4px transparent;
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .member-badge__verify {
+    animation: none;
+  }
+}
 </style>

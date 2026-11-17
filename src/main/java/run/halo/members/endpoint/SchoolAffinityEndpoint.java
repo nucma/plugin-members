@@ -3,11 +3,11 @@ package run.halo.members.endpoint;
 import static org.springdoc.webflux.core.fn.SpringdocRouteBuilder.route;
 
 import java.time.Duration;
-import java.time.Instant;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
@@ -19,24 +19,28 @@ import org.springframework.web.reactive.function.server.ServerResponse;
 import reactor.core.publisher.Mono;
 import run.halo.app.core.extension.endpoint.CustomEndpoint;
 import run.halo.app.extension.GroupVersion;
-import run.halo.app.extension.ReactiveExtensionClient;
-import run.halo.members.Member;
-import run.halo.members.security.RateLimitService;
+import run.halo.members.service.AffinityCacheStore;
+import run.halo.members.service.AffinityRefresher;
+import run.halo.members.service.ManualLinkStore;
 import run.halo.members.service.SchoolAffinityService;
-import run.halo.members.service.SchoolAffinityService.AffinityOptions;
+import run.halo.members.service.SchoolDictRefresher;
 import run.halo.members.service.SettingConfigMember;
-import run.halo.members.utils.RequestUtils;
 
 /**
- * 成员星球视图的数据接口：分析成员所属学校之间的关联，供前端连线与依据面板使用。
+ * 成员星球视图的数据接口：**只读**已经算好的学校关联，不做实时分析。
+ *
+ * <p>分析时机（0.0.35 起）：成员审批通过 / 学校集合变化时由 {@link AffinityRefresher}
+ * 跑一次，结果落进 ConfigMap（{@link AffinityCacheStore}）。前台每次打开关系网读的都是
+ * 这份缓存，读一次不产生任何大模型调用 —— 旧的 30 分钟 TTL 写法会让「缓存过期的第一个
+ * 访客」触发一次全量分析，访问量越大调用越频繁。</p>
  *
  * <p>响应结构：</p>
  * <ul>
- *   <li>{@code enabled}：后台是否开启该能力（关闭时不产生任何大模型调用）</li>
- *   <li>{@code reason}：没有连线时的原因（disabled-by-admin / ai-unavailable /
+ *   <li>{@code enabled}：后台是否开启该能力</li>
+ *   <li>{@code reason}：没有连线时的原因（disabled-by-admin / ai-unavailable / pending /
  *       not-enough-schools）</li>
- *   <li>{@code links}：关联边，含 a、b、strength、category、reason</li>
- *   <li>{@code meta}：分析维度、学校数、连线上限等，便于前端如实展示「分析口径」</li>
+ *   <li>{@code links}：关联边，含 a、b、strength、category、reason 等前台渲染字段</li>
+ *   <li>{@code meta}：分析维度、学校数、连线上限、生成时间，便于前台如实展示「分析口径」</li>
  * </ul>
  *
  * @since 1.15.0
@@ -46,23 +50,11 @@ import run.halo.members.utils.RequestUtils;
 @Slf4j
 public class SchoolAffinityEndpoint implements CustomEndpoint {
 
-    private static final Duration CACHE_TTL = Duration.ofMinutes(30);
-    private static final int MAX_SCHOOLS = 40;
-
-    private final ReactiveExtensionClient client;
     private final ObjectProvider<SchoolAffinityService> affinityService;
     private final SettingConfigMember settingConfigMember;
-    private final RateLimitService rateLimitService;
-
-    private volatile CachedResult cache;
-
-    /**
-     * 单飞锁：缓存未命中时，并发请求共享同一个「正在计算」的 Mono，只有第一个订阅者
-     * 真正触发大模型调用，其余复用同一结果。否则缓存过期瞬间的并发请求会同时发起
-     * N 次 LLM 调用（缓存击穿），把匿名接口变成烧钱 + 打满 LLM 并发的放大器。
-     */
-    private final java.util.concurrent.atomic.AtomicReference<Mono<Map<String, Object>>> inFlight =
-        new java.util.concurrent.atomic.AtomicReference<>();
+    private final AffinityRefresher refresher;
+    private final SchoolDictRefresher schoolDict;
+    private final ManualLinkStore manualLinks;
 
     @Override
     public RouterFunction<ServerResponse> endpoint() {
@@ -70,7 +62,11 @@ public class SchoolAffinityEndpoint implements CustomEndpoint {
         return route()
             .GET("/plugins/PluginMembers/school-affinity", this::getAffinity,
                 builder -> builder.operationId("GetSchoolAffinity")
-                    .description("分析成员所属学校之间的关联，供成员星球视图连线使用")
+                    .description("读取成员所属学校之间的关联（分析结果由后台在成员变化时预先算好）")
+                    .tag(tag))
+            .POST("/plugins/PluginMembers/school-affinity/refresh", this::refresh,
+                builder -> builder.operationId("RefreshSchoolAffinity")
+                    .description("管理员手动触发一次分析（成员变化时会自动触发，一般不需要调用）")
                     .tag(tag))
             .build();
     }
@@ -84,118 +80,114 @@ public class SchoolAffinityEndpoint implements CustomEndpoint {
         return settingConfigMember.getBasicConfig()
             .flatMap(config -> {
                 if (!config.isAffinityEnabled()) {
-                    return Mono.just(body(false, "disabled-by-admin", List.of(), null));
+                    return Mono.just(body(false, "disabled-by-admin", List.of(), null, List.of()));
                 }
-                var service = affinityService.getIfAvailable();
-                if (service == null) {
-                    return Mono.just(body(false, "ai-unavailable", List.of(), null));
+                if (affinityService.getIfAvailable() == null) {
+                    return Mono.just(body(false, "ai-unavailable", List.of(), null, List.of()));
                 }
                 var aspects = config.effectiveAffinityAspects();
                 var maxLinks = config.effectiveAffinityMaxLinks();
-                var signature = String.join(",", aspects) + "|" + maxLinks;
 
-                var cached = cache;
-                if (cached != null && signature.equals(cached.signature())
-                    && Instant.now().isBefore(cached.expiresAt())) {
-                    return Mono.just(cached.body());
-                }
-
-                // 匿名接口也会触发一次真实大模型调用，套一层 IP 限流，防止被人当免费 LLM 刷。
-                String clientIp = RequestUtils.getClientIP(request);
-                if (!rateLimitService.isRequestAllowed(
-                        clientIp + ":school-affinity", 10, Duration.ofMinutes(10))) {
-                    return Mono.just(body(false, "rate-limited", List.of(), null));
-                }
-
-                return computeWithSingleflight(signature, aspects, maxLinks);
+                // 读缓存的路上顺手比对一次指纹：学校集合变了就在后台补算，
+                // 但这次请求照旧返回手上这份（陈旧一点也比让访客干等 30 秒 AI 强）。
+                return refresher.snapshotOrSchedule(aspects, maxLinks)
+                    .flatMap(snapshot -> schoolsOf(snapshot.schools()).map(entries -> {
+                        var meta = AffinityCacheStore.metaOf(snapshot,
+                            snapshot.schools().size(), aspects, maxLinks);
+                        if (snapshot.links() == null) {
+                            return body(true, reasonOf(), List.of(), meta, entries);
+                        }
+                        return body(true, null, snapshot.links(), meta, entries);
+                    }));
             })
+            .onErrorResume(e -> {
+                log.warn("[affinity] 读取关联缓存失败: {}", e.toString());
+                return Mono.just(body(false, "ai-unavailable", List.of(), null, List.of()));
+            })
+            .flatMap(this::withManualLinks)
             .flatMap(this::json);
     }
 
-    /**
-     * 单飞计算：同一 signature 的并发请求共享一个在途 Mono；成功后写进 30 分钟缓存。
-     * 失败（AI 不可用 / 异常）不缓存，下一次请求会重新尝试，而不是把错误钉在缓存里。
-     */
-    private Mono<Map<String, Object>> computeWithSingleflight(String signature,
-        List<String> aspects, int maxLinks) {
-        var options = new AffinityOptions(Set.copyOf(aspects), maxLinks);
-        Mono<Map<String, Object>> computation = listSchools()
-            .flatMap(schools -> {
-                var meta = meta(schools, aspects, maxLinks);
-                if (schools.size() < 2) {
-                    return Mono.just(body(true, "not-enough-schools", List.of(), meta));
+    /** 把后台手动关联并进响应：前台一次请求就能同时拿到 AI 结果和人工名单。 */
+    private Mono<Map<String, Object>> withManualLinks(Map<String, Object> body) {
+        return manualLinks.load()
+            .map(links -> {
+                body.put("manualLinks", links);
+                return body;
+            });
+    }
+
+    /** 手动刷新：仅登录用户可用（后台按钮 / MCP）。匿名请求一律 403。 */
+    private Mono<ServerResponse> refresh(ServerRequest request) {
+        return request.principal()
+            .flatMap(principal -> settingConfigMember.getBasicConfig())
+            .flatMap(config -> {
+                if (!config.isAffinityEnabled()) {
+                    return json(body(false, "disabled-by-admin", List.of(), null, List.of()));
                 }
-                return service().analyze(schools, options)
-                    .map(links -> body(true, null, links, meta));
+                if (affinityService.getIfAvailable() == null) {
+                    return json(body(false, "ai-unavailable", List.of(), null, List.of()));
+                }
+                var aspects = config.effectiveAffinityAspects();
+                var maxLinks = config.effectiveAffinityMaxLinks();
+                return refresher.refresh(true, aspects, maxLinks)
+                    .timeout(Duration.ofSeconds(90))
+                    .flatMap(snapshot -> schoolsOf(snapshot.schools()).map(entries -> body(true,
+                        // 手动刷新必须如实报错：模型没配 / 调用失败时 refresher 会保留上一份缓存，
+                        // 若这里仍返回 reason=null，后台按钮就会把「没跑通」显示成「已完成」。
+                        snapshot.links() == null ? reasonOf()
+                            : (refresher.coolingDown() ? "ai-failed" : null),
+                        snapshot.links() == null ? List.of() : snapshot.links(),
+                        AffinityCacheStore.metaOf(snapshot, snapshot.schools().size(),
+                            aspects, maxLinks), entries)))
+                    .flatMap(this::json);
             })
-            .map(result -> {
-                cache = new CachedResult(result, signature, Instant.now().plus(CACHE_TTL));
-                return result;
-            })
-            .doFinally(signalType -> inFlight.compareAndSet(
-                inFlight.get(), null));
+            .switchIfEmpty(json(body(false, "auth-required", List.of(), null, List.of())));
+    }
 
-        Mono<Map<String, Object>> shared = computation.cache();
-
-        // 用原子引用保证「只有第一个请求放进在途，其余复用」，并把缓存过的 Mono 广播给
-        // 所有并发的订阅者——任何一个先触发，其余都拿到同一份结果。
-        Mono<Map<String, Object>> existing = inFlight.get();
-        if (existing == null) {
-            if (inFlight.compareAndSet(null, shared)) {
-                return shared;
-            }
-            existing = inFlight.get();
+    /** 规范 §四 的 {@code schools[]}：本次参与分析的学校档案（后台字典，读不到就是空数组）。 */
+    private Mono<List<Map<String, Object>>> schoolsOf(List<String> schools) {
+        if (schools == null || schools.isEmpty()) {
+            return Mono.just(List.of());
         }
-        return existing == null ? shared : existing;
+        return schoolDict.peek(schools).map(dict -> {
+            var seen = new LinkedHashSet<String>();
+            var out = new ArrayList<Map<String, Object>>();
+            for (var entry : dict.values()) {
+                if (seen.add(entry.name())) {
+                    out.add(entry.toMap());
+                }
+            }
+            return out;
+        });
     }
 
-    private SchoolAffinityService service() {
-        return affinityService.getIfAvailable();
+    /** 没有连线时给前台一个可展示的原因：正在算 / 上轮分析失败 */
+    private String reasonOf() {
+        return refresher.coolingDown() ? "ai-unavailable" : "pending";
     }
 
-    private Mono<List<String>> listSchools() {
-        return client.list(Member.class, member -> true, null)
-            .map(member -> {
-                var spec = member.getSpec();
-                String school = spec == null ? null : spec.getSchool();
-                return school == null ? "" : school.trim();
-            })
-            .filter(school -> !school.isEmpty())
-            .distinct()
-            .collectList()
-            .map(list -> list.size() > MAX_SCHOOLS ? list.subList(0, MAX_SCHOOLS) : list);
-    }
-
-    private Map<String, Object> body(boolean enabled, String reason, List<?> links,
-                                     Map<String, Object> meta) {
+    private Map<String, Object> body(boolean enabled, String reason, Object links,
+                                     Map<String, Object> meta, List<Map<String, Object>> schools) {
         var body = new LinkedHashMap<String, Object>();
+        // version：字段口径版本。前台按它决定「能不能相信新字段」，规范改动时只需 +1。
+        body.put("version", 1);
         body.put("enabled", enabled);
-        body.put("generatedAt", Instant.now().toString());
+        body.put("generatedAt", java.time.Instant.now().toString());
         if (reason != null) {
             body.put("reason", reason);
         }
         body.put("links", links == null ? List.of() : links);
+        body.put("schools", schools == null ? List.of() : schools);
         if (meta != null) {
             body.put("meta", meta);
         }
         return body;
     }
 
-    private Map<String, Object> meta(List<String> schools, List<String> aspects, int maxLinks) {
-        var meta = new LinkedHashMap<String, Object>();
-        meta.put("schoolCount", schools.size());
-        meta.put("aspects", aspects);
-        meta.put("maxLinks", maxLinks);
-        return meta;
-    }
-
     private Mono<ServerResponse> json(Map<String, Object> body) {
         return ServerResponse.ok()
             .contentType(MediaType.APPLICATION_JSON)
             .bodyValue(body);
-    }
-
-    private record CachedResult(Map<String, Object> body, String signature,
-                                Instant expiresAt) {
     }
 }

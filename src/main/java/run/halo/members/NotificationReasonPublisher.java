@@ -1,6 +1,9 @@
 package run.halo.members;
 
 import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 import java.util.Map;
 import java.util.Optional;
 
@@ -317,6 +320,12 @@ public class NotificationReasonPublisher {
                         .reviewDescription(reviewDescription)
                         .approved("APPROVED".equals(spec.getStatus()))
                         .memberUrl(url)
+                        /* 入驻成功邮件里的「点击获取工作证分享图」：
+                           主题的成员页支持 ?badge=<成员ID>&share=1 —— 落地即打开本人工作证，
+                           并自动替用户按一次「保存工作证」，直接出分享图。
+                           成员 ID 用 metadata.name，前端卡片上的 data-member-id 就是它。 */
+                        .badgeUrl(url + "?badge=" + member.getMetadata().getName() + "&share=1")
+                        .joinedAt(joinedDate(member))
                         .build();
                     builder.attributes(ReasonDataConverter.toAttributeMap(attributes))
                         .author(UserIdentity.anonymousWithEmail(email))
@@ -324,9 +333,24 @@ public class NotificationReasonPublisher {
                 }).timeout(NOTIFY_TIMEOUT).block();
         }
 
+        /** 加入时间：优先成员自己的 joinedAt，没有就退回创建时间，统一按北京时日收起 */
+        private static final DateTimeFormatter JOINED_DATE =
+            DateTimeFormatter.ofPattern("yyyy-MM-dd").withZone(ZoneId.of("Asia/Shanghai"));
+
+        private static String joinedDate(Member member) {
+            var spec = member.getSpec();
+            String raw = spec == null ? null : spec.getJoinedAt();
+            if (StringUtils.isNotBlank(raw)) {
+                return raw.length() >= 10 ? raw.substring(0, 10) : raw;
+            }
+            Instant created = member.getMetadata().getCreationTimestamp();
+            return created == null ? "" : JOINED_DATE.format(created);
+        }
+
         @Builder
         record ReviewSubmitReasonData(String email, String displayName, String school, String qq, String groupName,
-                          String reviewDescription, Boolean approved, String memberUrl) {
+                          String reviewDescription, Boolean approved, String memberUrl, String badgeUrl,
+                          String joinedAt) {
         }
     }
 

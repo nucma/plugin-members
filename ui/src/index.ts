@@ -64,6 +64,16 @@ export default definePlugin({
         meta: { permissions: ["plugin:members:manage"], title: "认证标识" },
       },
     },
+    {
+      // 手动关联配置：维护成员之间的关系，校墙联相关关系以这里为准。
+      parentName: "Root",
+      route: {
+        path: "/members/links",
+        name: "ManualLinks",
+        component: () => import("@/views/ManualLinks.vue"),
+        meta: { permissions: ["plugin:members:manage"], title: "关联配置" },
+      },
+    },
   ],
   // 控制台导航入口
   extensionPoints: {},
