@@ -115,6 +115,14 @@ rules:
     resources: [ "membersubmits/submit", "membersubmits/captcha" ]
     resourceNames: [ "-" ]
     verbs: [ "create" ]
+  # 申请表的「传二维码 / 贴链接自动识别 QQ 号」：
+  # 路径 /apis/api.member.plugin.halo.run/v1alpha1/membersubmits/-/resolve-qq
+  # 同上解析成 resource=membersubmits/subresource=resolve-qq，POST→create，
+  # 单独列一条而不是并入上面那行，build.gradle 的 verifySecurityContracts 会逐字核对旧契约。
+  - apiGroups: [ "api.member.plugin.halo.run" ]
+    resources: [ "membersubmits/resolve-qq" ]
+    resourceNames: [ "-" ]
+    verbs: [ "create" ]
   - apiGroups: [ "api.plugin.halo.run" ]
     resources: [ "plugins/members" ]
     resourceNames: [ "PluginMembers" ]

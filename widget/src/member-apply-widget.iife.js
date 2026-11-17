@@ -74,26 +74,28 @@
           </div>
           <form id="memberApplyForm" class="member-apply-widget-modal-form" onsubmit="return false">
             <div class="member-apply-widget-form-row">
-              <label class="member-apply-widget-form-label" for="ma-qq">QQ 号 <span class="member-apply-widget-form-req">*</span></label>
-              <input class="member-apply-widget-form-input" id="ma-qq" name="qq" type="text" required pattern="\\d{5,12}" placeholder="5-12 位数字" />
-              <div class="member-apply-widget-form-hint">审核结果将发送到你的 QQ 邮箱（QQ号@qq.com），QQ 号与邮箱仅管理员可见。</div>
+              <label class="member-apply-widget-form-label" for="ma-qqFriendLink">二维码 / 链接</label>
+              <div class="member-apply-widget-qq-field">
+                <div class="member-apply-widget-qq-row">
+                  <input class="member-apply-widget-form-input" id="ma-qqFriendLink" name="qqFriendLink" type="text" placeholder="https://qm.qq.com/..." />
+                  <button type="button" class="member-apply-widget-btn-mini" onclick="document.getElementById('ma-qrFile').click()">上传二维码</button>
+                </div>
+                <div class="member-apply-widget-form-hint member-apply-widget-qq-hint" id="ma-qrHint" hidden></div>
+                <input type="file" id="ma-qrFile" accept="image/*" style="display:none" onchange="MemberApplyWidget.parseQrCode(this)" />
+              </div>
+            </div>
+            <div class="member-apply-widget-form-row">
+              <label class="member-apply-widget-form-label" for="ma-school">学校全称 <span class="member-apply-widget-form-req">*</span></label>
+              <input class="member-apply-widget-form-input" id="ma-school" name="school" type="text" required placeholder="请填写学校全称，不要填简称" />
             </div>
             <div class="member-apply-widget-form-row">
               <label class="member-apply-widget-form-label" for="ma-displayName">账号名称 <span class="member-apply-widget-form-req">*</span></label>
               <input class="member-apply-widget-form-input" id="ma-displayName" name="displayName" type="text" required maxlength="50" placeholder="2-50 字符" />
             </div>
             <div class="member-apply-widget-form-row">
-              <label class="member-apply-widget-form-label" for="ma-school">学校 <span class="member-apply-widget-form-req">*</span></label>
-              <input class="member-apply-widget-form-input" id="ma-school" name="school" type="text" required placeholder="所在学校全称" />
-            </div>
-            <div class="member-apply-widget-form-row">
-              <label class="member-apply-widget-form-label">QQ 好友链接</label>
-              <div class="member-apply-widget-qq-row">
-                <input class="member-apply-widget-form-input" id="ma-qqFriendLink" name="qqFriendLink" type="url" placeholder="https://qm.qq.com/...（可选）" />
-                <button type="button" class="member-apply-widget-btn-mini" onclick="document.getElementById('ma-qrFile').click()">上传二维码</button>
-              </div>
-              <input type="file" id="ma-qrFile" accept="image/*" style="display:none" onchange="MemberApplyWidget.parseQrCode(this)" />
-              <div class="member-apply-widget-form-hint" id="ma-qrHint">选填，可上传 QQ 二维码自动解析。</div>
+              <label class="member-apply-widget-form-label" for="ma-qq">QQ号 <span class="member-apply-widget-form-req">*</span></label>
+              <input class="member-apply-widget-form-input" id="ma-qq" name="qq" type="text" inputmode="numeric" maxlength="12" placeholder="5-12 位数字" />
+              <div class="member-apply-widget-form-hint">审核结果发往 QQ 邮箱（QQ号@qq.com），仅管理员可见。</div>
             </div>
             <div class="member-apply-widget-form-row">
               <label class="member-apply-widget-form-label" for="ma-groupName">申请分组 <span class="member-apply-widget-form-req">*</span></label>
@@ -405,6 +407,31 @@
           min-width: 0;
         }
 
+        /* 「QQ 号 + 上传二维码 + 好友链接」合成一步：
+           三个入口写在同一个字段组里，用户不必先猜「要不要先填号码」——
+           传码或贴链接会把号码填进上面那个框，头像同时带出来。 */
+        .member-apply-widget-qq-field {
+          /* basis 0 而不是 auto：auto 会拿最长那一行（说明文字）当基准宽度，
+             整组被挤到标签下面单独成行 */
+          flex: 1 1 0;
+          min-width: 0;
+          display: flex;
+          flex-direction: column;
+          gap: 8px;
+        }
+
+        .member-apply-widget-qq-field .member-apply-widget-qq-row {
+          flex: none;
+        }
+
+        /* 说明文字在字段组内部，不再需要为了对齐标签留 100px 缩进。
+           选择器写两段是为了压过后面的 .member-apply-widget-form-hint（同权重、位置在后） */
+        .member-apply-widget-form-hint.member-apply-widget-qq-hint {
+          flex-basis: auto;
+          margin-left: 0;
+        }
+
+
         .member-apply-widget-qq-row .member-apply-widget-form-input {
           flex: 1 1 auto;
           min-width: 0;
@@ -412,7 +439,14 @@
 
         .member-apply-widget-btn-mini {
           flex: 0 0 auto;
-          padding: 8px 14px;
+          /* 竖直方向不留内距：靠 flex 居中，让按钮和左边输入框同高
+             （原来 8px 上下内距 + 行高，比输入框高出 3px，并排看着错位）。
+             窄屏折成上下两排时再由 min-height 兜住，不会塌成一条 */
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          min-height: 36px;
+          padding: 0 14px;
           border-radius: var(--member-apply-widget-radius-sm);
           background: var(--member-apply-widget-primary);
           color: #fff;
@@ -558,6 +592,22 @@
     var captchaRefresh = document.getElementById('ma-captchaRefresh');
     if (captchaRefresh) {
       captchaRefresh.addEventListener('click', function() { loadCaptcha(true); });
+    }
+    // 手贴链接时也自动识别：change 管粘贴/回车，blur 管慢慢敲完点走
+    var linkInput = document.getElementById('ma-qqFriendLink');
+    if (linkInput) {
+      // 粘贴「点击链接加我为QQ好友：https://qm.qq.com/q/xxx」这类整段文字时，
+      // 等浏览器填完再清洗成纯链接，然后立刻去识别 QQ 号
+      linkInput.addEventListener('paste', function() {
+        setTimeout(function() {
+          var cleaned = extractQqLink(linkInput.value);
+          if (cleaned) linkInput.value = cleaned;
+          if (cleaned) resolveQqFromLink(cleaned);
+        }, 0);
+      });
+      var tryResolve = function() { resolveQqFromLink(linkInput.value); };
+      linkInput.addEventListener('change', tryResolve);
+      linkInput.addEventListener('blur', tryResolve);
     }
     if (groupTrigger) {
       groupTrigger.addEventListener('click', function(e) {
@@ -772,8 +822,18 @@
 
     // 邮箱不再单独填写：QQ 号必填且为 5-12 位数字，邮箱统一推导为 QQ 邮箱。
     var qq = form.qq.value.trim();
+
+    // 贴了链接但没等识别完就点了提交：先自动识别一次，取到号码再继续原来的流程
+    var linkValue = form.qqFriendLink.value.trim();
+    if (!/^\d{5,12}$/.test(qq) && linkValue && !submitResolved) {
+      submitResolved = true;
+      setQrHint('', '');
+      resolveQqFromLink(linkValue).then(function() { submitForm(); });
+      return;
+    }
+
     if (!/^\d{5,12}$/.test(qq)) {
-      showTip('QQ 号格式不正确，请填写 5-12 位数字。', 'error');
+      showTip('请上传二维码或粘贴好友链接自动识别，也可以直接填写 5-12 位 QQ 号。', 'error');
       form.qq.focus();
       return;
     }
@@ -783,7 +843,7 @@
       email: qq + '@qq.com',
       school: form.school.value.trim(),
       qq: qq,
-      qqFriendLink: form.qqFriendLink.value.trim() || null,
+      qqFriendLink: extractQqLink(form.qqFriendLink.value) || null,
       groupName: form.groupName.value
     };
 
@@ -1125,8 +1185,32 @@
     }
   }
 
-  function qrWithData(canvas, data) {
-    var out = document.createElement('canvas');
+  /* 非白二值化：QQ 分享名片那种艺术二维码把模块画成浅紫/浅蓝圆点，
+     灰度在 176~205 之间，比 138 的亮度阈值亮得多，会被整片判成白底。
+     这里只在「接近纯白」时留白，其余一律当模块；对普通黑白码等价于亮度阈值。 */
+  function qrNonWhite(data) {
+    var a = data.data;
+    for (var i = 0; i < a.length; i += 4) {
+      var value = a[i] > 230 && a[i + 1] > 230 && a[i + 2] > 230 ? 255 : 0;
+      a[i] = a[i + 1] = a[i + 2] = value;
+    }
+    return data;
+  }
+
+  /* 色度二值化：按饱和度而不是亮度判模块，专治同一张码里模块是渐变色的情况
+     （紫→蓝亮度差 30，单靠亮度会切丢一半）。只认彩色，放最后当兜底。 */
+  function qrChroma(data) {
+    var a = data.data;
+    for (var i = 0; i < a.length; i += 4) {
+      var max = Math.max(a[i], a[i + 1], a[i + 2]);
+      var min = Math.min(a[i], a[i + 1], a[i + 2]);
+      var value = max - min > 20 ? 0 : 255;
+      a[i] = a[i + 1] = a[i + 2] = value;
+    }
+    return data;
+  }
+
+  function qrWithData(canvas, data) {    var out = document.createElement('canvas');
     out.width = canvas.width;
     out.height = canvas.height;
     out.getContext('2d').putImageData(data, 0, 0);
@@ -1165,6 +1249,14 @@
       code = qrTry(jsQR, qrWithData(view, qrGrayStretch(new ImageData(new Uint8ClampedArray(pixels), raw.width, raw.height))));
       if (code) return code;
 
+      /* 浅色艺术码（QQ 分享名片的浅紫/浅蓝圆点）：亮度阈值救不回来，
+         改用「只把接近纯白当底」和「按饱和度判模块」两档 —— 与主题侧补全链接同一套写法 */
+      code = qrTry(jsQR, qrWithData(view, qrNonWhite(new ImageData(new Uint8ClampedArray(pixels), raw.width, raw.height))));
+      if (code) return code;
+
+      code = qrTry(jsQR, qrWithData(view, qrChroma(new ImageData(new Uint8ClampedArray(pixels), raw.width, raw.height))));
+      if (code) return code;
+
       /* Otsu 只用最小的那一档跑一次就够了：它对分辨率不敏感，但很贵 */
       if (s === scales.length - 1) {
         code = qrTry(jsQR, qrWithData(view, qrOtsu(new ImageData(new Uint8ClampedArray(pixels), raw.width, raw.height))));
@@ -1189,56 +1281,129 @@
     return null;
   }
 
+  /* ===== QQ 好友链接 / 二维码 → 自动填 QQ 号 =====
+     二维码里只有加密 token，号码由服务端跟一次 qm.qq.com 跳转取回。
+     识别成功就静默填进 QQ 号输入框：不弹提示、不预览头像。 */
+  var qqAutoFilled = '';        // 上次自动填进去的号：用户改过就不覆盖
+  var resolvedLink = '';        // 已识别过的链接，避免 blur/change 重复打接口
+  var pendingResolve = null;    // 识别中的请求，重复触发时共用同一个
+  var submitResolved = false;   // 提交时只自动识别一次，防来回递归
+
+  /* 说明行平时是空的（不写引导文案），只在「识别不出来」时才出现，告诉用户还得手填 */
+  function setQrHint(message, state) {
+    var hint = document.getElementById('ma-qrHint');
+    if (!hint) return;
+    if (!message) {
+      hint.hidden = true;
+      hint.textContent = '';
+      return;
+    }
+    hint.className = 'member-apply-widget-form-hint member-apply-widget-qq-hint'
+      + (state ? ' ' + state : '');
+    hint.textContent = message;
+    hint.hidden = false;
+  }
+
+  function applyResolvedQq(qq) {
+    var qqInput = document.getElementById('ma-qq');
+    if (!qqInput) return;
+    var current = qqInput.value.replace(/\s/g, '');
+    // 只在空着、或上次也是自动填的时候写入，别把用户手敲的号码改掉
+    if (!current || current === qqAutoFilled) {
+      qqInput.value = qq;
+      qqAutoFilled = qq;
+    }
+  }
+
+  /* 加好友时常整段复制「点击链接加我为QQ好友：\nhttps://qm.qq.com/q/xxxx」，
+     这里只留链接本身：中文说明、换行、行尾标点全部丢掉；
+     没写协议的自动补 https://，因为服务端只跟 qm.qq.com。 */
+  function extractQqLink(text) {
+    var raw = (text || '').replace(/[\u3000\s]+/g, ' ');
+    var m = raw.match(/(?:https?:\/\/)?(?:qm|wpa)\.qq\.com\/[^\s"'<>，。、；：！？（）【】「」『』《》]+/i);
+    if (!m) return '';
+    var url = m[0].replace(/[.,;:!?)\]}>'"、，。；：！？）】」』》]+$/, '');
+    if (!/^https?:\/\//i.test(url)) url = 'https://' + url;
+    return url.replace(/^http:\/\//i, 'https://');
+  }
+
+  function resolveQqFromLink(link) {
+    var value = extractQqLink(link) || (link || '').trim();
+    if (!value || !/^https:\/\/(?:qm|wpa)\.qq\.com\//i.test(value)) return Promise.resolve(null);
+    // 贴进来的是整段中文时，把输入框也换成干净的链接，否则用户会以为自己填错了
+    var linkInput = document.getElementById('ma-qqFriendLink');
+    if (linkInput && linkInput.value.trim() !== value) linkInput.value = value;
+    if (pendingResolve) return pendingResolve;
+    if (value === resolvedLink) {
+      var filled = document.getElementById('ma-qq');
+      return Promise.resolve(filled && filled.value.trim() ? filled.value.trim() : null);
+    }
+
+    pendingResolve = fetch(API_BASE + '/membersubmits/-/resolve-qq', {
+      method: 'POST',
+      credentials: 'omit',
+      headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+      body: JSON.stringify({ link: value })
+    })
+      .then(parseJsonResponse)
+      .then(function(data) {
+        if (data && data.qq) {
+          resolvedLink = value;
+          applyResolvedQq(data.qq);
+          setQrHint('', '');
+          return data.qq;
+        }
+        setQrHint('没能从这条链接识别出 QQ 号，请手动填写。', 'is-error');
+        return null;
+      })
+      .catch(function() {
+        setQrHint('链接识别失败，请手动填写 QQ 号。', 'is-error');
+        return null;
+      })
+      .then(function(result) {
+        pendingResolve = null;
+        return result;
+      });
+    return pendingResolve;
+  }
+
   function parseQrCode(input) {
     var file = input.files && input.files[0];
     if (!file) return;
-    var hint = document.getElementById('ma-qrHint');
     var linkInput = document.getElementById('ma-qqFriendLink');
-    if (hint) {
-      hint.className = 'member-apply-widget-form-hint';
-      hint.textContent = '正在解析二维码...';
-    }
+    setQrHint('', '');
 
     loadJsQR(function(jsQR) {
       if (!jsQR) {
-        if (hint) {
-          hint.className = 'member-apply-widget-form-hint is-error';
-          hint.textContent = '二维码解析库加载失败，请手动填写好友链接。';
-        }
+        setQrHint('二维码解析库加载失败，请手动填写 QQ 号。', 'is-error');
         input.value = '';
         return;
       }
 
       var reader = new FileReader();
       reader.onerror = function() {
-        if (hint) {
-          hint.className = 'member-apply-widget-form-hint is-error';
-          hint.textContent = '图片读取失败，请换一张图片或手动填写好友链接。';
-        }
+        setQrHint('图片读取失败，请换一张图片或手动填写 QQ 号。', 'is-error');
         input.value = '';
       };
       reader.onload = function(e) {
         var img = new Image();
         img.onerror = function() {
-          if (hint) {
-            hint.className = 'member-apply-widget-form-hint is-error';
-            hint.textContent = '这张图片打不开（可能是 HEIC 等浏览器不支持的格式），请手动填写好友链接。';
-          }
+          setQrHint('这张图片打不开（可能是 HEIC 等浏览器不支持的格式），请手动填写 QQ 号。', 'is-error');
           input.value = '';
         };
         img.onload = function() {
           var code = decodeQr(jsQR, img);
           if (code) {
             if (linkInput) linkInput.value = code.data;
-            if (hint) {
-              hint.className = 'member-apply-widget-form-hint is-success';
-              hint.textContent = '已解析二维码并填入好友链接。';
-            }
+            // 解析成功不写提示，直接把号码填进 QQ 号框
+            setQrHint('', '');
+            resolveQqFromLink(code.data).then(function(qq) {
+              if (!qq && !/^https:\/\/qm\.qq\.com\//i.test(code.data)) {
+                setQrHint('这张码不是 QQ 加好友码，请手动填写 QQ 号。', 'is-error');
+              }
+            });
           } else {
-            if (hint) {
-              hint.className = 'member-apply-widget-form-hint is-error';
-              hint.textContent = '未识别到二维码内容，请换一张更清晰的截图，或手动填写好友链接。';
-            }
+            setQrHint('未识别到二维码内容，请换一张更清晰的截图，或手动填写 QQ 号。', 'is-error');
           }
           input.value = '';
         };
@@ -1257,11 +1422,12 @@
         tip.textContent = '';
       }
       setGroupHint('', '');
-      var qrHint = document.getElementById('ma-qrHint');
-      if (qrHint) {
-        qrHint.className = 'member-apply-widget-form-hint';
-        qrHint.textContent = '选填，可上传 QQ 二维码自动解析。';
-      }
+      // 上一次的识别状态不能带进新表单：号码、链接一起清
+      qqAutoFilled = '';
+      resolvedLink = '';
+      pendingResolve = null;
+      submitResolved = false;
+      setQrHint('', '');
       captchaChallengeId = '';
       captchaRequired = false;
       showCaptchaRow(false);

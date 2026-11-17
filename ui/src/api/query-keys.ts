@@ -14,6 +14,8 @@ export const QK_MEMBER_SUBMITS = "member-submits";
 export const QK_WITHDRAW_REQUESTS = "plugin:members:withdraw-requests";
 /** 「认证标识」页的成员列表（只含已通过成员，与成员管理页的取数分开）。 */
 export const QK_MEMBER_VERIFIED = "plugin:members:verified-badges";
+/** 「关联配置」页的手动关联列表。 */
+export const QK_MANUAL_LINKS = "plugin:members:manual-links";
 
 /**
  * 成员数据变更后统一失效成员相关的视图。

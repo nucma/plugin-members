@@ -4,6 +4,74 @@
 
 ---
 
+## [0.0.45] - 2026-11-17
+
+*影响面：本轮是 `0.0.35`～`0.0.45` 在 `cqxql` 上的连续迭代，改动高度互相依赖（分析触发口径 → 落盘缓存 → 学校字典 → 手动名单 → 前台关系网），合并成一条记录。新增三个 ConfigMap（`plugin-members-affinity-cache` / `plugin-members-school-dict` / `plugin-members-manual-links`）与两个匿名只读接口（`manual-links` GET、`resolve-qq` POST）；既有成员的字段、接口契约、请求体一律不动，**不需要配置迁移**。主题需 `theme-nucma` **0.2.0** 才读得到新字段（旧主题忽略多余字段即可，不会报错）。*
+
+### 新增（大）· 关系网改成「审批后算一次 + 落盘」
+
+- **不再有 30 分钟内存 TTL**。旧写法等于「谁来看就谁触发一次大模型」：缓存一过期的第一个访客就把模型叫起来，人越多调得越勤，算力和账单跟着访问量走。现在口径是**每增加一个成员分析一次，不做实时分析**：成员审批通过（`ReviewMemberEvent`）后防抖 10 分钟跑一轮，批量导入 / 连批通过合并成一轮；结果落进 ConfigMap `plugin-members-affinity-cache`，访客打开关系网只读这份快照，读一次不产生任何模型调用。
+- **同一签名算过就不再算**：签名 = 学校集合 + 分析维度 + 条数上限。点开页面一百次也只算一次；前台发现学校集合变了，只在后台延迟 3 秒补算，本次请求仍返回旧快照，不阻塞访客。
+- **失败不写缓存、带 10 分钟冷却**：模型没配（`DefaultModelNotConfiguredException`）或调用超时（30s）时不覆盖上一份结果，冷却期内不再自动重算，避免刷页面把模型打成节流。
+- **唯一触发点**收在 `AffinityRefresher`；`SchoolAffinityService` 只保留「问模型 + 解析」的纯函数职责。
+- **关联边按《成员关系网-关系规范》§四 出字段**：新增 `layer`（结构 / 地缘 / 合作 / 组织）、`category`、`verified`（是否人工核实）、`evidence`（依据）、`points`（共同点标签）。旧主题只读 `a / b / strength / category / reason`，多出来的字段忽略即可，不会渲染失败。
+- **地缘判断只认字典，不认模型临场猜**：给模型的学校摘要来自学校字典（`省 市 区县`），区县为空则该校不参与地缘层（规范 §三）；模型回中文关系名或旧键时按白名单收敛成规范英文键，认不出就丢弃，不兜底成别的类型。
+- **组织型成员不吃 AI**：「校墙联 / 联盟 / 总会 / 联合会」这类隶属关系一律只认后台手动名单，避免模型把「旗下成员 / 加盟」判成合作或地缘。
+
+### 新增（大）· 申请加入成员：二维码/链接一步识别 QQ
+
+- **表单按「① 二维码 / 链接 → ② 学校全称 → ③ 账号名称 → ④ QQ号 → ⑤ 分组 → ⑥ 验证码」重排**，前两步就能把号填好，不必先猜「要不要先填号码」。
+- **传二维码或贴链接即自动识别 QQ 号并静默填入**，不弹成功提示、不显示头像预览；只有识别不出来时才在链接框下出一行红字，否则用户不知道没识别成功。
+- **整段粘贴自动收敛成链接**：用户常常整段复制「点击链接加我为QQ好友：\nhttps://qm.qq.com/q/xxxx」，`extractQqLink()` 只留链接本身，中文、换行、行尾标点全部丢弃；没写协议的补 `https://`、`http://` 统一升到 `https://`（后端 `QqLinkUtils` 只认 https）。三层兜底：`paste` 事件后清洗、`change`/`blur` 再清洗一次（中键 / 长按粘贴也覆盖）、提交前用同一函数提取一次——**入库的 `qqFriendLink` 任何情况下都不带中文**，提不出链接就当空值提交（该字段本就选填）。
+- 新增匿名接口 `POST /apis/api.member.plugin.halo.run/v1alpha1/membersubmits/-/resolve-qq`：跟一次 `qm.qq.com` 跳转，从落地页取 `var rawuin`，返回 `{qq, avatar}`。白名单只放 `qm.qq.com`、最多跟两跳且每跳重校验主机、5 秒超时、512KB 上限；token 失效或上游超时统一按「没认出、请手填」返回，不报 500 让用户以为申请坏了。
+- `roleTemplate.yaml` 补 `membersubmits/resolve-qq` 的匿名 `create` 权限——不加这条，前端调用会被 302 弹回登录页（实测踩过）。
+- **二维码解码补两档**：新增「非白二值化 + 色度二值化」，你给的浅紫/浅蓝圆点码原来解不出（报「未识别到二维码内容」），现在能解出 `https://qm.qq.com/q/uncxusv03Y` 并一路填出号码。
+
+### 新增（中）· 学校字典：后台补全再落盘
+
+- 新增 `SchoolDictService`（依赖 AI Foundation，缺失时不注册实现、调用方经 `ObjectProvider` 回落主题内置字典）、`AiSchoolDictService`、`SchoolDictStore`（ConfigMap `plugin-members-school-dict`）、`SchoolDictRefresher`（与关联分析共用同一轮 10 分钟防抖，先补字典再算关联）。
+- 成员手填的校名千奇百怪（「重庆南开」/「重庆市南开中学校」/「南开中学」），查找走规范化：去空白与间隔号、去「重庆市 / 重庆」头、去「学校」尾，再命中别名表；**规范化只用于索引，写回与展示一律用规范名**。
+- **不做模糊匹配**：「育才」这类字头会把龙水湖育才和育才中学并成一所，错一次就是一条假关系。
+- 为什么要挪到后台：字典硬编码在主题里时，每加一所学校就得改一次主题、重新发包；现在新成员审批通过 → 防抖 → 只查字典里缺的那几所 → 落盘，主题只读结果。
+
+### 新增（中）· 后台「成员 → 关联配置」页
+
+- 成员管理页头新增「关联配置」入口（与「认证标识」同款跳转，只对有 manage 权限的人显示），新页面 `views/ManualLinks.vue`：点「添加关联」加一行，每行两个成员下拉（谁 · 和谁，可输入校名）+ 强度（弱 / 中 / 强三档色点）+ 说明，保存即全量覆盖写 ConfigMap `plugin-members-manual-links`（`{a,b,strength,note}`）。
+- 和 AI 缓存**分开存**：AI 那份会被成员变化触发重算，手动配置只由管理员显式读写，永远不会被覆盖。手动关系**不占**「最多连线数」额度、不受主题阈值过滤，前台始终显示，说明文案（`note`）会出现在关系卡上。
+- 接口 `GET/POST /plugins/PluginMembers/manual-links`：GET 匿名可读（前台要用），POST 必须登录，与 `school-affinity/refresh` 同一套拦截口径。
+
+### 新增（中）· 成员卡右上角认证呼吸灯
+
+- 后台成员管理每张卡右上角一枚 7px 小灯：认证过 = 金 / 绿呼吸，未认证 = 低调灰点，**不占行、不参与排序**，只作「这个人认证了没有」的视觉提示。
+- 颜色由新 composable `use-verified-display.ts` 统一给出（`gold` / `green` / `null` 三态），跟着「认证标识」开关与逐成员 `spec.verified` / `spec.verifiedStyle` 走，与前台徽标同一口径。
+- 顺手删掉 `MemberBadge.vue` 里那条通用子选择器 `> :not(...) { position: relative }`——它把绝对定位的灯挤到左侧还占了一整行。
+
+### 新增（中）· 成员下拉与关联强度下拉重写
+
+- `MemberCombo.vue` 重写：选项同时保留 `name / school / schoolAlias / keywords`，搜索匹配成员名 + 学校全称 + 别名（修「搜第八中学搜不到」）；弹层 Teleport 到 `body` 并改 `fixed` 定位，不再被表格 `overflow` 裁掉；支持 ↑↓ / Enter / Esc。
+- 新增 `StrengthSelect.vue`：彩色圆点 + 当前项勾选的自定义强度下拉，替掉原生 select。
+
+### 新增（小）· 入驻成功邮件附「工作证分享图」入口
+
+- 审核通过邮件新增 `badgeUrl`（`?badge=<成员ID>&share=1`，落地即打开本人工作证并自动出分享图）与 `joinedAt`（优先 `spec.joinedAt`，没有就用创建时间，按北京时区取日期）；正文加一张红底工作证卡 + 「点击获取工作证分享图 / 查看成员页面」两个按钮。
+- 同时去掉正文里那行「审核说明」——通过邮件里它恒为空，占位反而显得像漏填。`notification.yaml` 的 `ReasonData` 补 `badgeUrl` 字段声明。
+
+### 修复（中）· 「重新分析」不再把「没跑通」显示成「已完成」
+
+- 「关联配置」页顶部新增 ⟳ 重新分析（`POST /plugins/PluginMembers/school-affinity/refresh`，仅登录可用）。原来 AI 未配默认模型时 `onErrorResume` 保留旧缓存且 `reason=null`，按钮会把「这轮没跑通」显示成「已完成」；现在 `refresh` 按 `links == null ? reasonOf() : (coolingDown ? "ai-failed" : null)` 返回，前端按 `ai-failed` / `pending` / `ai-unavailable` 分别提示。
+
+### 改动（中）· MCP 的 `analyze_school_affinity` 改为只读快照
+
+- 工具语义从「现场分析」改成「读后台已算好的快照」，描述、显示名、`schools` 参数说明一起改（传 `schools` 只做过滤，不再触发分析）。顺手补上 `refresh` / 字典刷新的依据，三枚统计与关联工具的返回结构在 `MemberMcpToolProviderTest` 里同步更新。
+
+### 说明
+
+- 版本线：`cqxql` 上 `0.0.35` → `0.0.45` 连续迭代后合并成本条；`main` 线仍在 `0.0.18`，合 `main` 时按发版口径重定号，本仓 `build.gradle` / `plugin.yaml` / `ui/package.json` 三处已同步 **`0.0.45`**。
+- 设置文案与默认值一并按这一版关系网口径改写：「启用学校关联分析」help 讲清两个来源（AI + 手动名单）与「审批后约十分钟跑一次」，分析维度改名（地缘 / 组织关联）并补「校墙联只认手动」，「最多连线数」默认 12 → **20**（只卡 AI 边，手动不占额度），「已认证」开关 help 补呼吸灯读法。
+- 与 `theme-nucma` **0.2.0** 同批。插件先升、主题后升没问题：旧主题忽略 `layer / verified / evidence / points` 与 `schools[]`。
+
+---
+
 ## [0.0.34] - 2026-11-14
 
 *影响面：新增一个可选设置项「『已认证』标识模板」与一个可空字段 `spec.verifiedStyle`，只决定徽标渲染成绿款还是黑金款；接口契约、请求体、既有数据一律不动。主题需 0.1.25+ 才会读这个值，旧主题无感（照旧绿款）。*

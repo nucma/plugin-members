@@ -4,6 +4,7 @@ import java.time.Duration;
 import java.util.Arrays;
 import java.util.Base64;
 import java.util.List;
+import java.util.Optional;
 
 import static org.springdoc.webflux.core.fn.SpringdocRouteBuilder.route;
 import org.springframework.http.HttpHeaders;
@@ -21,6 +22,7 @@ import jakarta.validation.constraints.Size;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Schedulers;
 import run.halo.app.core.extension.endpoint.CustomEndpoint;
 import run.halo.app.extension.GroupVersion;
 import run.halo.members.exception.CaptchaRejectedException;
@@ -34,6 +36,9 @@ import run.halo.members.security.SecurityService;
 import run.halo.members.security.captcha.MemberCaptchaService;
 import run.halo.members.service.MemberService;
 import run.halo.members.service.SettingConfigMember;
+import run.halo.members.utils.AvatarUtils;
+import run.halo.members.utils.QqLinkUtils;
+import run.halo.members.utils.QqUinResolver;
 import run.halo.members.utils.RequestUtils;
 import run.halo.members.validation.ValidSchool;
 
@@ -71,6 +76,13 @@ public class MemberEndpoint implements CustomEndpoint {
             .POST("membersubmits/-/submit", this::submitMember,
                 builder -> builder.operationId("SubmitMember")
                     .description("Submit member application")
+                    .tag(tag))
+            .POST("membersubmits/-/resolve-qq", this::resolveQq,
+                builder -> builder.operationId("ResolveMemberQq")
+                    .description("""
+                        从 QQ 加好友链接取回 QQ 号，供申请表「传二维码 / 贴链接自动识别」使用。
+                        只接受 qm.qq.com 的官方链接。
+                        """)
                     .tag(tag))
             .build();
     }
@@ -171,6 +183,56 @@ public class MemberEndpoint implements CustomEndpoint {
             .doOnError(error -> log.error("成员申请提交失败", error));
     }
 
+    /**
+     * 从好友链接解析 QQ 号。
+     *
+     * <p>二维码/短链里只有加密 token，号码在 QQ 跳转页的 {@code var rawuin = ...} 里，
+     * 只能服务端跟一次跳转取回来（{@code qm.qq.com} 没有 CORS 头，浏览器做不到）。
+     * 解析不出来不是错误：申请表允许手填，所以统一 200 + {@code qq: null}，
+     * 前端据此把提示换成「请手动填写 QQ 号」即可。</p>
+     */
+    private Mono<ServerResponse> resolveQq(ServerRequest request) {
+        return settingConfigMember.getBasicConfig()
+            .flatMap(config -> performSecurityCheck(request, config)
+                .then(performRateLimitCheck(request, config, "resolveqq"))
+                .then(request.bodyToMono(QqResolveRequest.class)
+                    .switchIfEmpty(Mono.error(new IllegalArgumentException("请求内容不能为空")))))
+            .flatMap(body -> {
+                String link = body.link() == null ? "" : body.link().trim();
+                String invalid = QqLinkUtils.validate(link);
+                if (invalid != null) {
+                    return problem(HttpStatus.BAD_REQUEST,
+                        "https://halo.run/probs/invalid-member-application",
+                        "好友链接无效", invalid);
+                }
+                return Mono.fromCallable(() -> QqUinResolver.resolve(link))
+                    .subscribeOn(Schedulers.boundedElastic())
+                    // 链接过期、token 无效、上游超时……对用户来说都是同一件事：
+                    // 没认出号码，请手填。不能抛 500 让人以为整个申请坏了。
+                    .onErrorResume(error -> {
+                        log.warn("解析 QQ 好友链接失败：{} - {}", link, error.getMessage());
+                        return Mono.just(Optional.empty());
+                    })
+                    .flatMap(resolved -> ServerResponse.ok()
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .header(HttpHeaders.CACHE_CONTROL, "no-store")
+                        .bodyValue(QqResolveResponse.of(resolved)));
+            })
+            .onErrorResume(SecurityException.class, error ->
+                problem(HttpStatus.FORBIDDEN,
+                    "https://halo.run/probs/member-application-forbidden",
+                    "请求被拒绝", "请求被安全策略拒绝"))
+            .onErrorResume(RateLimitExceededException.class, error ->
+                problem(HttpStatus.TOO_MANY_REQUESTS,
+                    "https://halo.run/probs/request-not-permitted",
+                    "请求过于频繁", error.getMessage()))
+            .onErrorResume(IllegalArgumentException.class, error ->
+                problem(HttpStatus.BAD_REQUEST,
+                    "https://halo.run/probs/invalid-member-application",
+                    "成员申请内容无效", error.getMessage()))
+            .doOnError(error -> log.warn("解析 QQ 好友链接失败：{}", error.getMessage()));
+    }
+
     private Mono<ServerResponse> problem(HttpStatus status, String type, String title,
         String detail) {
         return ProblemResponses.write(ProblemResponses.typeOf(status, type, title, detail));
@@ -260,6 +322,24 @@ public class MemberEndpoint implements CustomEndpoint {
         
         String captchaCode
     ) {}
+
+    /**
+     * 解析好友链接的入参
+     */
+    public record QqResolveRequest(String link) {}
+
+    /**
+     * 解析结果：{@code qq} 为空表示这次没取到号码，前端提示手填即可。
+     * {@code avatar} 与成员卡同一个模板（QQ 号 -> qlogo），前端只用来做预览。
+     */
+    public record QqResolveResponse(String qq, String avatar, String message) {
+
+        static QqResolveResponse of(Optional<String> resolved) {
+            return resolved
+                .map(qq -> new QqResolveResponse(qq, AvatarUtils.defaultQqAvatar(qq), null))
+                .orElseGet(() -> new QqResolveResponse(null, null, "没从这条链接里识别出 QQ 号"));
+        }
+    }
 
     /**
      * 图形验证码响应，图片以 data URL 返回，客户端只需回传 challengeId
