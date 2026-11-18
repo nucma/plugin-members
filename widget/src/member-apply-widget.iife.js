@@ -453,21 +453,20 @@
           min-width: 0;
         }
 
+        /* 行内次要按钮（上传二维码 / 发送验证码）：描边浅底、只占内容宽，
+           不再和底部主提交按钮同为实心主色，避免抢主操作视觉。 */
         .member-apply-widget-btn-mini {
           flex: 0 0 auto;
-          /* 竖直方向不留内距：靠 flex 居中，让按钮和左边输入框同高
-             （原来 8px 上下内距 + 行高，比输入框高出 3px，并排看着错位）。
-             窄屏折成上下两排时再由 min-height 兜住，不会塌成一条 */
           display: flex;
           align-items: center;
           justify-content: center;
           min-height: 36px;
-          padding: 0 14px;
+          padding: 0 10px;
           border-radius: var(--member-apply-widget-radius-sm);
-          background: var(--member-apply-widget-primary);
-          color: #fff;
-          border: 1px solid var(--member-apply-widget-primary);
-          font-size: 0.8125rem;
+          background: var(--member-apply-widget-bg-primary);
+          color: var(--member-apply-widget-text-primary);
+          border: 1px solid var(--member-apply-widget-border-color);
+          font-size: 0.75rem;
           font-weight: 500;
           cursor: pointer;
           white-space: nowrap;
@@ -579,8 +578,10 @@
           .member-apply-widget-modal-box {
             max-width: 100%;
           }
+          /* 上传二维码按钮保持和输入框并排：折到下一行会被 stretch 拉成整行实心块，
+             视觉上盖过底部提交按钮。输入框 min-width:0 已能挤出空间。 */
           .member-apply-widget-qq-row {
-            flex-direction: column;
+            flex-direction: row;
           }
           .member-apply-widget-captcha-row {
             flex-direction: column;

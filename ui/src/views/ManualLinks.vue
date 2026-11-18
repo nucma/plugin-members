@@ -112,6 +112,16 @@ const handleSave = async () => {
       .filter(isValid)
       .map((r) => ({ a: r.a.trim(), b: r.b.trim(), strength: r.strength, note: r.note.trim() }));
     await manualLinksApiClient.save(payload);
+    // 会话过期时后端会把写请求重定向到登录页，HTTP 仍是 200 但响应是 HTML，
+    // axios 不会抛错——不回读就会把「没存上」误报成成功。回读确认条数一致再提示。
+    const verify = await manualLinksApiClient.list();
+    const saved = verify?.data?.links;
+    if (!Array.isArray(saved) || saved.length !== payload.length) {
+      Toast.error("保存未生效，登录状态可能已过期，请刷新页面后重新保存");
+      await queryClient.invalidateQueries({ queryKey: [QK_MANUAL_LINKS] });
+      await refetch();
+      return;
+    }
     Toast.success(`已保存 ${payload.length} 条关联`);
     await queryClient.invalidateQueries({ queryKey: [QK_MANUAL_LINKS] });
     await refetch();
