@@ -15,10 +15,9 @@ import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
-import run.halo.app.extension.ReactiveExtensionClient;
 import run.halo.members.Member;
 import run.halo.members.ReviewMemberEvent;
-import run.halo.members.service.SchoolDictService.Entry;
+import run.halo.members.MemberSchoolChangedEvent;
 
 /**
  * 学校关联分析的**唯一**触发点。
@@ -44,9 +43,8 @@ import run.halo.members.service.SchoolDictService.Entry;
 @Slf4j
 public class AffinityRefresher {
 
-    private static final int MAX_SCHOOLS = 40;
     /**
-     * 审批通过后等这么久再算：连批多个成员、批量导入合并成一轮。
+     * 关闭增量时，审批通过后等这么久再算：连批多个成员、批量导入合并成一轮。
      * 10 分钟是 2026-11-17 定的口径 —— 后台模型免费但没有配额提示，宁可让新成员等一等，
      * 也不要在一次导入里打出几十次模型调用。
      */
@@ -60,7 +58,8 @@ public class AffinityRefresher {
     private final SettingConfigMember settingConfigMember;
     private final AffinityCacheStore store;
     private final SchoolDictRefresher schoolDict;
-    private final ReactiveExtensionClient client;
+    private final AffinitySchoolResolver schoolResolver;
+    private final AffinityIncrementalService incremental;
 
     private final AtomicBoolean scheduled = new AtomicBoolean();
     private final AtomicReference<Mono<AffinityCacheStore.Snapshot>> inFlight =
@@ -69,10 +68,31 @@ public class AffinityRefresher {
     private final java.util.concurrent.atomic.AtomicLong lastFailureAt =
         new java.util.concurrent.atomic.AtomicLong();
 
-    /** 成员审批通过：可见集合变了，安排一轮分析 */
+    /** 成员审批通过：可见集合变了，安排这所学校与其他学校的增量分析 */
     @EventListener(ReviewMemberEvent.class)
     public void onReview(ReviewMemberEvent event) {
-        schedule(DEBOUNCE);
+        enqueue(event.getMember());
+    }
+
+    /** 已通过成员改了学校：只重算新学校，旧关系留在基线里 */
+    @EventListener(MemberSchoolChangedEvent.class)
+    public void onSchoolChanged(MemberSchoolChangedEvent event) {
+        enqueue(event.getMember());
+    }
+
+    private void enqueue(Member member) {
+        settingConfigMember.getBasicConfig()
+            .flatMap(config -> {
+                if (!config.isAffinityIncrementalEnabled()) {
+                    // 管理员显式关掉增量时退回原来的 10 分钟全量口径
+                    schedule(DEBOUNCE);
+                    return reactor.core.publisher.Mono.empty();
+                }
+                return incremental.enqueueFromMember(member,
+                    Duration.ofMinutes(config.effectiveIncrementalDelayMinutes()));
+            })
+            .subscribe(unused -> { },
+                error -> log.warn("[affinity] 增量任务入队失败: {}", error.toString()));
     }
 
     /** 最近一次分析是否失败，且仍在冷却期内 */
@@ -110,18 +130,20 @@ public class AffinityRefresher {
      */
     public Mono<AffinityCacheStore.Snapshot> snapshotOrSchedule(List<String> aspects,
                                                                 int maxLinks) {
-        return currentSchools().flatMap(schools -> {
-            var signature = AffinityCacheStore.signatureOf(schools, aspects, maxLinks);
-            return store.load().map(snapshot -> {
-                var stale = snapshot.links() == null || !signature.equals(snapshot.signature());
-                if (stale) {
-                    schedule(LAZY_DELAY);
-                }
-                // schools 用「当前」的集合：前台要如实显示参与分析了几所学校
-                return new AffinityCacheStore.Snapshot(schools, snapshot.signature(),
-                    snapshot.generatedAt(), snapshot.links());
-            });
-        });
+        return settingConfigMember.getBasicConfig().flatMap(config ->
+            schoolResolver.currentSchools().flatMap(schools -> {
+                var signature = AffinityCacheStore.signatureOf(schools, aspects, maxLinks);
+                return store.load().map(snapshot -> {
+                    var stale = snapshot.links() == null || !signature.equals(snapshot.signature());
+                    // 增量模式下学校变化由事件负责入队；访客刷页面不再触发全量重算。
+                    if (stale && !config.isAffinityIncrementalEnabled()) {
+                        schedule(LAZY_DELAY);
+                    }
+                    // schools 用「当前」的集合：前台要如实显示参与分析了几所学校
+                    return new AffinityCacheStore.Snapshot(schools, snapshot.signature(),
+                        snapshot.generatedAt(), snapshot.links());
+                });
+            }));
     }
 
     /**
@@ -134,7 +156,7 @@ public class AffinityRefresher {
             settingConfigMember.getBasicConfig().flatMap(config -> {
                 var aspects = aspectsIn != null ? aspectsIn : config.effectiveAffinityAspects();
                 var maxLinks = maxLinksIn > 0 ? maxLinksIn : config.effectiveAffinityMaxLinks();
-                return currentSchools().flatMap(schools -> {
+                return schoolResolver.currentSchools().flatMap(schools -> {
                     var signature = AffinityCacheStore.signatureOf(schools, aspects, maxLinks);
                     return store.load().flatMap(existing -> {
                         var fresh = existing.links() != null
@@ -147,7 +169,8 @@ public class AffinityRefresher {
                             return Mono.just(snapshotOf(schools, existing));
                         }
                         if (schools.size() < 2) {
-                            return store.save(schools, signature, List.of());
+                            return store.save(schools, signature, List.of())
+                                .flatMap(saved -> incremental.clear().thenReturn(saved));
                         }
                         // 先补字典再算关联：模型拿到的省 / 市 / 区县来自落盘字典，
                         // 不用它自己猜，也不会出现「字典新到一所学校、关联还按老字典算」。
@@ -157,7 +180,9 @@ public class AffinityRefresher {
                                     Set.copyOf(aspects), maxLinks, geoOf(dict))))
                             .flatMap(links -> {
                                 lastFailureAt.set(0);
-                                return store.save(schools, signature, links);
+                                // 全量结果已经覆盖增量层，清掉旧任务避免它反过来盖新基线
+                                return store.save(schools, signature, links)
+                                    .flatMap(saved -> incremental.clear().thenReturn(saved));
                             })
                             .onErrorResume(error -> {
                                 lastFailureAt.set(System.currentTimeMillis());
@@ -192,20 +217,5 @@ public class AffinityRefresher {
                                                    AffinityCacheStore.Snapshot snapshot) {
         return new AffinityCacheStore.Snapshot(schools, snapshot.signature(),
             snapshot.generatedAt(), snapshot.links());
-    }
-
-    /** 参与分析的学校：只取已通过审核的成员，同一学校只算一次 */
-    private Mono<List<String>> currentSchools() {
-        return client.list(Member.class,
-                member -> member.getSpec() != null
-                    && "APPROVED".equals(member.getSpec().getStatus()), null)
-            .map(member -> {
-                var school = member.getSpec() == null ? null : member.getSpec().getSchool();
-                return school == null ? "" : school.trim();
-            })
-            .filter(school -> !school.isEmpty())
-            .distinct()
-            .collectList()
-            .map(list -> list.size() > MAX_SCHOOLS ? list.subList(0, MAX_SCHOOLS) : list);
     }
 }

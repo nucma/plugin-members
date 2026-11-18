@@ -143,6 +143,9 @@ public class MemberClaimEndpoint implements CustomEndpoint {
 
                 return settingConfigMember.getBasicConfig()
                     .flatMap(config -> {
+                        if (!config.isClaimEmailRequired()) {
+                            return errorResponse(409, "当前站点不需要认领邮箱验证码");
+                        }
                         // 图形验证码只挡「发码」这一步：认领凭据始终是邮箱验证码，
                         // 这里拦的是把发码接口当免费邮件发送器刷的行为。校验即消费。
                         String captchaError = config.isClaimSendCaptcha()
@@ -278,6 +281,7 @@ public class MemberClaimEndpoint implements CustomEndpoint {
                     // 邮箱与头像都不开放自定义，固定值让老前端也能落到同一分支
                     "emailMode", config.effectiveClaimEmailMode(),
                     "avatarSource", config.allowsCustomAvatar() ? "custom" : "qq",
+                    "emailRequired", config.isClaimEmailRequired(),
                     "sendCaptcha", config.isClaimSendCaptcha()
                 )));
     }
@@ -310,22 +314,23 @@ public class MemberClaimEndpoint implements CustomEndpoint {
 
                 return settingConfigMember.getBasicConfig()
                     .flatMap(config ->
-                        // 认领一律要求邮箱验证码：图形验证码只用于发码前限流，
-                        // 不构成「证明你是这个 QQ 主人」的凭据，所以这里不再有分支。
                         findMemberByQq(qq)
                             .flatMap(member -> {
-                                String verificationEmail = claimVerificationEmail(member, qq);
-                                if (verificationEmail.isEmpty()) {
-                                    // 以前这里「邮箱为空 → 跳过校验」，等于对无邮箱成员完全放开认领
-                                    return errorResponse(400,
-                                        "该成员未登记验证邮箱，无法完成邮箱校验，请联系管理员");
-                                }
-                                String code = body.code() == null ? "" : body.code().trim();
-                                if (code.isEmpty()) {
-                                    return errorResponse(400, "请输入邮箱验证码");
-                                }
-                                if (!codeService.verifyCode(verificationKey(verificationEmail, qq), code)) {
-                                    return errorResponse(400, "验证码错误或已过期");
+                                // 邮箱验证码开启时它仍是唯一凭据；图形验证码只挡发码限流。
+                                // 管理员显式关闭后，直接按 QQ 号完成资料补全。
+                                if (config.isClaimEmailRequired()) {
+                                    String verificationEmail = claimVerificationEmail(member, qq);
+                                    if (verificationEmail.isEmpty()) {
+                                        return errorResponse(400,
+                                            "该成员未登记验证邮箱，无法完成邮箱校验，请联系管理员");
+                                    }
+                                    String code = body.code() == null ? "" : body.code().trim();
+                                    if (code.isEmpty()) {
+                                        return errorResponse(400, "请输入邮箱验证码");
+                                    }
+                                    if (!codeService.verifyCode(verificationKey(verificationEmail, qq), code)) {
+                                        return errorResponse(400, "验证码错误或已过期");
+                                    }
                                 }
 
                                 var spec = member.getSpec();

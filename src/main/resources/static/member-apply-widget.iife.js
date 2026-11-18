@@ -10,6 +10,7 @@
   'use strict';
 
   const API_BASE = '/apis/api.member.plugin.halo.run/v1alpha1';
+  const VERIFY_CONFIG_ENDPOINT = '/apis/api.plugin.halo.run/v1alpha1/plugins/PluginMembers/verification-config';
   const widgetScriptUrl = document.currentScript && document.currentScript.src;
   const WIDGET_ASSET_BASE = widgetScriptUrl
     ? new URL('.', widgetScriptUrl).href
@@ -56,9 +57,12 @@
   let captchaImage = null;
   let captchaInput = null;
   let captchaHint = null;
+  let emailCodeRow = null;
   let captchaChallengeId = '';
   let captchaRequired = false;
   let captchaLoading = false;
+  let emailCodeRequired = true;
+  let verificationLoaded = false;
   // 邮箱验证码（发往填的 QQ 邮箱）：图码是发码闸门，邮箱码才是申请凭据
   let emailCodeInput = null;
   let sendCodeBtn = null;
@@ -129,7 +133,7 @@
               </div>
               <div class="member-apply-widget-form-hint" id="ma-captchaHint">发邮件前需先填这项，用于限制发送频率、防止被恶意刷邮件</div>
             </div>
-            <div class="member-apply-widget-form-row">
+            <div class="member-apply-widget-form-row" id="ma-emailCodeRow">
               <label class="member-apply-widget-form-label" for="ma-emailCode">邮箱验证码 <span class="member-apply-widget-form-req">*</span></label>
               <div class="member-apply-widget-captcha-row">
                 <input class="member-apply-widget-form-input" id="ma-emailCode" name="code" type="text" inputmode="numeric" maxlength="6" autocomplete="off" spellcheck="false" placeholder="6 位数字" />
@@ -606,6 +610,7 @@
     captchaImage = document.getElementById('ma-captchaImage');
     captchaInput = document.getElementById('ma-captchaCode');
     captchaHint = document.getElementById('ma-captchaHint');
+    emailCodeRow = document.getElementById('ma-emailCodeRow');
     var captchaRefresh = document.getElementById('ma-captchaRefresh');
     if (captchaRefresh) {
       captchaRefresh.addEventListener('click', function() { loadCaptcha(true); });
@@ -781,6 +786,29 @@
     captchaHint.textContent = msg;
   }
 
+  function applyVerificationConfig(data) {
+    var apply = data && data.apply ? data.apply : {};
+    emailCodeRequired = apply.emailRequired !== false;
+    captchaRequired = emailCodeRequired && apply.captchaRequired !== false;
+    if (emailCodeRow) emailCodeRow.hidden = !emailCodeRequired;
+    if (!emailCodeRequired && emailCodeInput) emailCodeInput.value = '';
+    showCaptchaRow(captchaRequired);
+    if (captchaRequired) {
+      loadCaptcha(false);
+    } else {
+      captchaChallengeId = '';
+      if (captchaInput) captchaInput.value = '';
+    }
+    verificationLoaded = true;
+  }
+
+  function loadVerificationConfig() {
+    return fetch(VERIFY_CONFIG_ENDPOINT, { headers: { 'Accept': 'application/json' } })
+      .then(function(resp) { return resp.ok ? resp.json() : null; })
+      .then(function(data) { applyVerificationConfig(data); return true; })
+      .catch(function() { applyVerificationConfig(null); return true; });
+  }
+
   function showCaptchaRow(visible) {
     if (!captchaRow || !captchaInput) return;
     captchaRow.hidden = !visible;
@@ -863,7 +891,7 @@
    * 点发送时的顺序：QQ 格式 → 图码非空 → 发码 → 成功启动重发倒计时。
    */
   function sendApplyCode() {
-    if (codeSending) return;
+    if (codeSending || !emailCodeRequired) return;
     var qq = form && form.qq ? form.qq.value.trim() : '';
     if (!/^\d{5,12}$/.test(qq)) {
       setCodeHint('请先填写 5-12 位 QQ 号，验证码将发往该号的 QQ 邮箱。', 'error');
@@ -871,7 +899,7 @@
       return;
     }
     var captchaCode = captchaInput ? captchaInput.value.trim() : '';
-    if (!captchaChallengeId || !captchaCode) {
+    if (captchaRequired && (!captchaChallengeId || !captchaCode)) {
       setCodeHint('请先填写图形验证码（发邮件前的安全验证）。', 'error');
       if (captchaInput) captchaInput.focus();
       return;
@@ -879,15 +907,16 @@
     codeSending = true;
     if (sendCodeBtn) sendCodeBtn.disabled = true;
     setCodeHint('正在发送验证码…');
+    var codePayload = { qq: qq };
+    if (captchaRequired) {
+      codePayload.captchaChallengeId = captchaChallengeId;
+      codePayload.captchaCode = captchaCode;
+    }
     fetch(API_BASE + '/membersubmits/-/send-apply-code', {
       method: 'POST',
       credentials: 'omit',
       headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
-      body: JSON.stringify({
-        qq: qq,
-        captchaChallengeId: captchaChallengeId,
-        captchaCode: captchaCode
-      })
+      body: JSON.stringify(codePayload)
     })
       .then(parseJsonResponse)
       .then(function(data) {
@@ -896,14 +925,16 @@
         if (emailCodeInput) emailCodeInput.focus();
         startCodeCountdown();
         // 图码已随本次请求消费，刷新一张备用；用户下一次发送要用新的
-        captchaChallengeId = '';
-        if (captchaInput) captchaInput.value = '';
-        loadCaptcha(true);
+        if (captchaRequired) {
+          captchaChallengeId = '';
+          if (captchaInput) captchaInput.value = '';
+          loadCaptcha(true);
+        }
       })
       .catch(function(err) {
         setCodeHint('发送失败：' + err.message, 'error');
         // 图码可能已被消费（后端 verifyChallenge 即作废），失败后一律换一张
-        loadCaptcha(true);
+        if (captchaRequired) loadCaptcha(true);
       })
       .finally(function() {
         codeSending = false;
@@ -949,7 +980,7 @@
     }
 
     var emailCode = emailCodeInput ? emailCodeInput.value.trim() : '';
-    if (!/^\d{6}$/.test(emailCode)) {
+    if (emailCodeRequired && !/^\d{6}$/.test(emailCode)) {
       setCodeHint('请填写 6 位邮箱验证码（点「发送验证码」获取）。', 'error');
       if (emailCodeInput) emailCodeInput.focus();
       return;
@@ -1549,7 +1580,10 @@
       setQrHint('', '');
       captchaChallengeId = '';
       captchaRequired = false;
+      emailCodeRequired = true;
+      verificationLoaded = false;
       showCaptchaRow(false);
+      if (emailCodeRow) emailCodeRow.hidden = false;
       emailCodeSent = false;
       stopCodeCountdown();
       setCodeHint('验证码将发送至你填写的 QQ 邮箱（QQ号@qq.com）');
@@ -1562,7 +1596,7 @@
       modal.classList.add('is-open');
       document.body.style.overflow = 'hidden';
       loadGroups();
-      loadCaptcha(false);
+      loadVerificationConfig();
       setupSchoolListener(); // 设置学校输入监听
     },
 

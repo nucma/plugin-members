@@ -52,12 +52,44 @@ public interface SettingConfigMember {
          */
         private boolean claimSendCaptcha = true;
 
+        /** 自助申请是否必须邮箱验证码；关闭后表单不出现邮箱码与发码图码。 */
+        private boolean applyEmailRequired = true;
+        /** 自助申请发码前是否先过图形验证码；仅在邮箱验证码开启时生效。 */
+        private boolean applySendCaptcha = true;
+        /** 自助认领是否必须邮箱验证码；关闭后表单不出现邮箱码与发码图码。 */
+        private boolean claimEmailRequired = true;
+        /** 自助下架是否必须邮箱验证码；关闭后表单不出现邮箱码与发码图码。 */
+        private boolean withdrawEmailRequired = true;
+        /** 自助下架发码前是否先过图形验证码；仅在邮箱验证码开启时生效。 */
+        private boolean withdrawSendCaptcha = true;
+
         /** 学校关联分析：总开关。关闭时不调用任何大模型。 */
         private boolean affinityEnabled = false;
         /** 参与分析的关联维度，取值见 AFFINITY_ASPECT_KEYS。 */
         private String[] affinityAspects;
         /** 返回给前端的最大连线数。 */
         private Integer affinityMaxLinks = 12;
+        /** 新成员/学校变更是否走3分钟增量计算；关闭时退回全量防抖。 */
+        private boolean affinityIncrementalEnabled = true;
+        /** 增量计算的延迟分钟数。 */
+        private Integer affinityIncrementalDelayMinutes = 3;
+        /** 失败后每日重试时间（小时）。 */
+        private Integer affinityRetryHour = 3;
+        /** 失败后每日重试时间（分钟）。 */
+        private Integer affinityRetryMinute = 30;
+
+        /** 覆盖在校生统计：总开关。 */
+        private boolean studentCountEnabled = true;
+        /** 默认勾选：允许 AI 联网检索更新在校生数；关闭时只保留人工填报。 */
+        private boolean studentCountAiEnabled = true;
+        /** 新成员通过后多少分钟开始检索在校生数。 */
+        private Integer studentCountDelayMinutes = 5;
+        /** 失败后每日重试时间（小时）。 */
+        private Integer studentCountRetryHour = 4;
+        /** 失败后每日重试时间（分钟）。 */
+        private Integer studentCountRetryMinute = 0;
+        /** 每月哪一天排队重算 AI 模式的在校生数（1-28）。 */
+        private Integer studentCountMonthlyDay = 1;
 
         /** 成员卡学校显示方式：school=全名 / alias=简名 / name_school=名称+全称 / name_alias=名称+简称。 */
         private String schoolDisplayMode;
@@ -96,6 +128,55 @@ public interface SettingConfigMember {
                 return 12;
             }
             return Math.min(affinityMaxLinks, 40);
+        }
+
+        public int effectiveIncrementalDelayMinutes() {
+            if (affinityIncrementalDelayMinutes == null || affinityIncrementalDelayMinutes < 1) {
+                return 3;
+            }
+            return Math.min(affinityIncrementalDelayMinutes, 1440);
+        }
+
+        public int effectiveRetryHour() {
+            if (affinityRetryHour == null || affinityRetryHour < 0 || affinityRetryHour > 23) {
+                return 3;
+            }
+            return affinityRetryHour;
+        }
+
+        public int effectiveRetryMinute() {
+            if (affinityRetryMinute == null || affinityRetryMinute < 0 || affinityRetryMinute > 59) {
+                return 30;
+            }
+            return affinityRetryMinute;
+        }
+
+        public int effectiveStudentCountDelayMinutes() {
+            if (studentCountDelayMinutes == null || studentCountDelayMinutes < 1) {
+                return 5;
+            }
+            return Math.min(studentCountDelayMinutes, 1440);
+        }
+
+        public int effectiveStudentCountRetryHour() {
+            if (studentCountRetryHour == null || studentCountRetryHour < 0 || studentCountRetryHour > 23) {
+                return 4;
+            }
+            return studentCountRetryHour;
+        }
+
+        public int effectiveStudentCountRetryMinute() {
+            if (studentCountRetryMinute == null || studentCountRetryMinute < 0 || studentCountRetryMinute > 59) {
+                return 0;
+            }
+            return studentCountRetryMinute;
+        }
+
+        public int effectiveStudentCountMonthlyDay() {
+            if (studentCountMonthlyDay == null || studentCountMonthlyDay < 1 || studentCountMonthlyDay > 28) {
+                return 1;
+            }
+            return studentCountMonthlyDay;
         }
 
         /**
@@ -255,11 +336,38 @@ public interface SettingConfigMember {
     }
 
     @Data
+    class VerificationGroupConfig {
+        public static final String GROUP = "verification";
+        private boolean applyEmailRequired = true;
+        private boolean applySendCaptcha = true;
+        private boolean claimEmailRequired = true;
+        private boolean claimSendCaptcha = true;
+        private boolean withdrawEmailRequired = true;
+        private boolean withdrawSendCaptcha = true;
+    }
+
+    @Data
     class AffinityGroupConfig {
         public static final String GROUP = "affinity";
         private boolean affinityEnabled = false;
         private String[] affinityAspects;
         private Integer affinityMaxLinks = 12;
+        private boolean affinityIncrementalEnabled = true;
+        private Integer affinityIncrementalDelayMinutes = 3;
+        private Integer affinityRetryHour = 3;
+        private Integer affinityRetryMinute = 30;
+    }
+
+    /** 覆盖在校生统计（联网检索 + AI 提取 + 人工覆盖）的独立设置组。 */
+    @Data
+    class StudentCountGroupConfig {
+        public static final String GROUP = "studentCount";
+        private boolean studentCountEnabled = true;
+        private boolean studentCountAiEnabled = true;
+        private Integer studentCountDelayMinutes = 5;
+        private Integer studentCountRetryHour = 4;
+        private Integer studentCountRetryMinute = 0;
+        private Integer studentCountMonthlyDay = 1;
     }
 
     /**

@@ -6,6 +6,21 @@
 
 ---
 
+## [0.0.52] - 2026-11-18
+
+*影响面：三条自助流程验证开关、关系网三层缓存与增量重算、集团校双轨、覆盖在校生统计。0.0.48 ~ 0.0.51 为构建中间号，未单独发版，其内容并入本版。成员数据模型不变。*
+
+### 新增（中）
+
+- **集团校归属**：新增 ConfigMap `plugin-members-school-groups` 与 `SchoolGroupEndpoint`（`GET/POST /school-groups`），`school-affinity` 响应并入 `manualGroups`；后台「关联配置」新增集团归属面板。
+- **覆盖在校生统计**：按学校存快照 `plugin-members-school-students`（`{entries,total,previousTotal,computedAt}`），去重汇总。新增 `WebSearchClient`（搜狗优先、QQ / 百度兜底，SSRF 收口）与 `AiStudentCountExtractor`，只从检索原文提数字、`sourceUrl` 必须命中白名单，搜不到转人工、人工项永不覆盖。新成员 / 学校变更第 5 分钟入队，每月 1 日排队重算 AI 项，失败每日 04:00 重试。接口：`student-stats` 匿名可读，`student-tasks/student-refresh/student-update` 需登录。后台新增在校生面板（勾选=AI 计算，取消=人工填写）。
+- **三流程验证开关**：申请 / 认领 / 下架各自可独立配置邮箱验证码，默认全开；新增统一匿名接口 `GET /plugins/PluginMembers/verification-config`。新设置组 `verification` 六开关，`claimSendCaptcha` 按 `verification→claim→basic` 回退，配置零丢失。
+- **关系网三层缓存与增量**：基线缓存之上新增覆盖层 `plugin-members-affinity-overlay`（PENDING/RUNNING/DONE/FAILED + attempts + nextRunAt + links），`MemberSchoolChangedEvent` 只识别真实学校变更入队（老数据首次补记不入队）；失败任务每日定时重试，后台提供任务表与单人 / 单校重算。
+
+### 验证
+
+- 218 测试全绿 + 契约通过（含 4 例新旧配置回退零丢失）；jar 1,416,458 B。本地 18092 升级后主题 / 插件 9 组配置零丢失，`student-stats`/`school-groups` 匿名 200、管理端点登录可读匿名拒绝，手工学生数 5000→6000→加校 1000 总数 7000 / 上次 6000，集团归属读写回读一致，`/` 与 `/members` 200 且 `</html>` 完整。
+
 ## [0.0.47] - 2026-11-18
 
 *影响面：两处后台体验修复。申请表单的「上传二维码」按钮由主色实心大按钮改为次要描边小按钮，移动端不再折行占满整行；关联配置保存后增加回读校验，登录过期导致的「假成功」会明确报错。成员数据、申请流程、API 契约不变。*

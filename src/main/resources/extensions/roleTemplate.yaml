@@ -158,3 +158,13 @@ rules:
     resources: [ "plugins/claim" ]
     resourceNames: [ "PluginMembers" ]
     verbs: [ "get" ]
+  # 三条自助表单共用的验证策略开关，匿名可读，否则前台不知道要不要显示邮箱码。
+  - apiGroups: [ "api.plugin.halo.run" ]
+    resources: [ "plugins/verification-config" ]
+    resourceNames: [ "PluginMembers" ]
+    verbs: [ "get" ]
+  # 首屏「覆盖在校生」只读统计，匿名可读。
+  - apiGroups: [ "api.plugin.halo.run" ]
+    resources: [ "plugins/student-stats" ]
+    resourceNames: [ "PluginMembers" ]
+    verbs: [ "get" ]

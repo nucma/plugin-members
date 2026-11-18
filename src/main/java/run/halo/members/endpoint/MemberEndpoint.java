@@ -177,32 +177,41 @@ public class MemberEndpoint implements CustomEndpoint {
         return request.bodyToMono(SendApplyCodeRequest.class)
             .switchIfEmpty(Mono.error(new IllegalArgumentException("请求内容不能为空")))
             .flatMap(body -> settingConfigMember.getBasicConfig()
-                .flatMap(config -> performSecurityCheck(request, config)
-                    // 先限流再验图：图形码只能错几次，否则它本身会变成免费撞库凭证
-                    .then(performRateLimitCheck(request, config, "send-apply-code"))
-                    .then(Mono.<ServerResponse>fromRunnable(() -> {
-                        String qq = body.qq() == null ? "" : body.qq().trim();
-                        if (!qq.matches("\\d{5,12}")) {
-                            throw new IllegalArgumentException("QQ 号格式不正确");
-                        }
-                        String challengeId = body.captchaChallengeId() == null
-                            ? "" : body.captchaChallengeId().trim();
-                        String challengeCode = body.captchaCode() == null
-                            ? "" : body.captchaCode().trim();
-                        if (challengeId.isEmpty() || challengeCode.isEmpty()) {
-                            throw new CaptchaRejectedException("请先完成图形验证码");
-                        }
-                        if (!captchaService.verifyChallenge(challengeId, challengeCode)) {
-                            throw new CaptchaRejectedException("图形验证码错误或已过期，请点击图片换一张");
-                        }
-                    }))
-                    .then(checkQQRateLimit(body.qq().trim()))
-                    .then(mailDeliveryGuard.unavailabilityReason())
-                    .flatMap(reason -> reason.isPresent()
-                        ? problem(HttpStatus.CONFLICT,
-                            "https://halo.run/probs/member-apply-code-unavailable",
-                            "申请暂不可用", reason.get())
-                        : deliverApplyCode(body.qq().trim()))))
+                .flatMap(config -> {
+                    if (!config.isApplyEmailRequired()) {
+                        return problem(HttpStatus.CONFLICT,
+                            "https://halo.run/probs/member-apply-code-disabled",
+                            "邮箱验证码已关闭", "当前站点不需要申请邮箱验证码");
+                    }
+                    String qq = body.qq() == null ? "" : body.qq().trim();
+                    return performSecurityCheck(request, config)
+                        // 先限流再验图：图形码只能错几次，否则它本身会变成免费撞库凭证
+                        .then(performRateLimitCheck(request, config, "send-apply-code"))
+                        .then(Mono.<ServerResponse>fromRunnable(() -> {
+                            if (!qq.matches("\\d{5,12}")) {
+                                throw new IllegalArgumentException("QQ 号格式不正确");
+                            }
+                            if (config.isApplySendCaptcha()) {
+                                String challengeId = body.captchaChallengeId() == null
+                                    ? "" : body.captchaChallengeId().trim();
+                                String challengeCode = body.captchaCode() == null
+                                    ? "" : body.captchaCode().trim();
+                                if (challengeId.isEmpty() || challengeCode.isEmpty()) {
+                                    throw new CaptchaRejectedException("请先完成图形验证码");
+                                }
+                                if (!captchaService.verifyChallenge(challengeId, challengeCode)) {
+                                    throw new CaptchaRejectedException("图形验证码错误或已过期，请点击图片换一张");
+                                }
+                            }
+                        }))
+                        .then(checkQQRateLimit(qq))
+                        .then(mailDeliveryGuard.unavailabilityReason())
+                        .flatMap(reason -> reason.isPresent()
+                            ? problem(HttpStatus.CONFLICT,
+                                "https://halo.run/probs/member-apply-code-unavailable",
+                                "申请暂不可用", reason.get())
+                            : deliverApplyCode(qq));
+                }))
             .onErrorResume(CaptchaRejectedException.class, error ->
                 problem(HttpStatus.BAD_REQUEST,
                     "https://halo.run/probs/invalid-member-application-captcha",
@@ -306,7 +315,7 @@ public class MemberEndpoint implements CustomEndpoint {
                 .then(request.bodyToMono(MemberSubmitRequest.class)
                     .switchIfEmpty(Mono.error(new IllegalArgumentException("提交内容不能为空")))
                     .flatMap(body -> requireValidCaptcha(config, body)
-                        .then(requireValidApplyCode(body))
+                        .then(requireValidApplyCode(config, body))
                         .thenReturn(body))))
             .flatMap(memberService::submitMember)
             .flatMap(member -> {
@@ -417,8 +426,12 @@ public class MemberEndpoint implements CustomEndpoint {
      * <p>图形验证码只挡发码，真正证明「这个邮箱可用」的是发到 QQ 邮箱的 6 位码。
      * 校验会消费验证码：正确即作废，失败累计到上限同样作废，用户需重新获取。
      */
-    private Mono<Void> requireValidApplyCode(MemberSubmitRequest request) {
+    private Mono<Void> requireValidApplyCode(SettingConfigMember.BasicConfig config,
+                                             MemberSubmitRequest request) {
         return Mono.<Void>fromRunnable(() -> {
+            if (!config.isApplyEmailRequired()) {
+                return;
+            }
             String qq = request.qq() == null ? "" : request.qq().trim();
             String code = request.code() == null ? "" : request.code().trim();
             if (qq.isEmpty()) {
