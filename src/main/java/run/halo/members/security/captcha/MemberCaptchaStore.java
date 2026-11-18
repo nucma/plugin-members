@@ -76,7 +76,8 @@ public class MemberCaptchaStore {
             return false;
         }
         String normalized = submittedAnswer == null ? "" : submittedAnswer.trim();
-        if (normalized.length() != 5 || !normalized.chars().allMatch(character -> character < 128)) {
+        if (normalized.length() != MemberCaptchaGenerator.ANSWER_LENGTH
+            || !normalized.chars().allMatch(character -> character < 128)) {
             return false;
         }
         return challenge.normalizedAnswer().equalsIgnoreCase(normalized);

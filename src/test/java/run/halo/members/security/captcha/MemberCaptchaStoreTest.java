@@ -17,26 +17,26 @@ class MemberCaptchaStoreTest {
     void shouldTrimCompareCaseInsensitivelyAndConsumeEveryAttempt() {
         var store = store(10);
 
-        String correct = store.issue("AbC23", null);
-        assertThat(store.verifyAndConsume(correct, " abc23 ")).isTrue();
-        assertThat(store.verifyAndConsume(correct, "AbC23")).isFalse();
+        String correct = store.issue("AbC2", null);
+        assertThat(store.verifyAndConsume(correct, " abc2 ")).isTrue();
+        assertThat(store.verifyAndConsume(correct, "AbC2")).isFalse();
 
-        String incorrect = store.issue("AbC23", null);
-        assertThat(store.verifyAndConsume(incorrect, "xxxxx")).isFalse();
-        assertThat(store.verifyAndConsume(incorrect, "AbC23")).isFalse();
+        String incorrect = store.issue("AbC2", null);
+        assertThat(store.verifyAndConsume(incorrect, "xxxx")).isFalse();
+        assertThat(store.verifyAndConsume(incorrect, "AbC2")).isFalse();
 
-        String malformed = store.issue("AbC23", null);
-        assertThat(store.verifyAndConsume(malformed, "ＡＢＣ２３")).isFalse();
-        assertThat(store.verifyAndConsume(malformed, "AbC23")).isFalse();
+        String malformed = store.issue("AbC2", null);
+        assertThat(store.verifyAndConsume(malformed, "ＡＢＣ２")).isFalse();
+        assertThat(store.verifyAndConsume(malformed, "AbC2")).isFalse();
     }
 
     @Test
     void shouldRejectMissingIdentifierAndMalformedAnswer() {
         var store = store(10);
-        String id = store.issue("ABCDE", null);
+        String id = store.issue("ABCD", null);
 
-        assertThat(store.verifyAndConsume(null, "ABCDE")).isFalse();
-        assertThat(store.verifyAndConsume(id, "ABCD")).isFalse();
+        assertThat(store.verifyAndConsume(null, "ABCD")).isFalse();
+        assertThat(store.verifyAndConsume(id, "ABC")).isFalse();
         assertThat(store.verifyAndConsume(id, null)).isFalse();
     }
 
@@ -44,12 +44,12 @@ class MemberCaptchaStoreTest {
     void shouldExpireAtFiveMinuteBoundaryAndCleanExpiredEntriesLazily() {
         var clock = new MutableClock(Instant.parse("2026-10-28T00:00:00Z"));
         var store = store(clock, 1);
-        String expired = store.issue("ABCDE", null);
+        String expired = store.issue("ABCD", null);
 
         clock.advance(Duration.ofMinutes(5));
 
-        assertThat(store.verifyAndConsume(expired, "ABCDE")).isFalse();
-        assertThat(store.issue("FGHJK", null)).isNotBlank();
+        assertThat(store.verifyAndConsume(expired, "ABCD")).isFalse();
+        assertThat(store.issue("FGHJ", null)).isNotBlank();
         assertThat(store.size()).isEqualTo(1);
     }
 
@@ -57,46 +57,46 @@ class MemberCaptchaStoreTest {
     void shouldNotEvictLiveChallengeWhenCapacityIsFull() {
         assertThat(MemberCaptchaStore.MAX_CHALLENGES).isEqualTo(10_000);
         var store = store(1);
-        String first = store.issue("ABCDE", null);
+        String first = store.issue("ABCD", null);
 
-        assertThatThrownBy(() -> store.issue("FGHJK", null))
+        assertThatThrownBy(() -> store.issue("FGHJ", null))
             .isInstanceOf(MemberCaptchaStore.CapacityExceededException.class);
-        assertThat(store.verifyAndConsume(first, "ABCDE")).isTrue();
+        assertThat(store.verifyAndConsume(first, "ABCD")).isTrue();
     }
 
     @Test
     void shouldGenerateOpaqueCryptographicIdentifier() {
         var store = new MemberCaptchaStore();
 
-        String identifier = store.issue("ABCDE", null);
+        String identifier = store.issue("ABCD", null);
 
         assertThat(identifier)
             .hasSize(32)
             .matches("[A-Za-z0-9_-]+")
-            .isNotEqualTo("ABCDE");
+            .isNotEqualTo("ABCD");
     }
 
     @Test
     void shouldInvalidatePreviousChallengeOnRefresh() {
         var store = store(1);
-        String previous = store.issue("ABCDE", null);
+        String previous = store.issue("ABCD", null);
 
-        String current = store.issue("FGHJK", previous);
+        String current = store.issue("FGHJ", previous);
 
-        assertThat(store.verifyAndConsume(previous, "ABCDE")).isFalse();
-        assertThat(store.verifyAndConsume(current, "FGHJK")).isTrue();
+        assertThat(store.verifyAndConsume(previous, "ABCD")).isFalse();
+        assertThat(store.verifyAndConsume(current, "FGHJ")).isTrue();
         assertThat(store.size()).isZero();
     }
 
     @Test
     void shouldAllowOnlyOneConcurrentVerificationWinner() {
         var store = store(10);
-        String id = store.issue("ABCDE", null);
+        String id = store.issue("ABCD", null);
 
         Long successes = Flux.range(0, 64)
             .parallel(8)
             .runOn(Schedulers.parallel())
-            .map(ignored -> store.verifyAndConsume(id, "abcde"))
+            .map(ignored -> store.verifyAndConsume(id, "abcd"))
             .sequential()
             .filter(Boolean::booleanValue)
             .count()
@@ -108,7 +108,7 @@ class MemberCaptchaStoreTest {
     @Test
     void shouldClearAllChallengesOnShutdown() {
         var store = store(10);
-        store.issue("ABCDE", null);
+        store.issue("ABCD", null);
 
         store.clear();
 

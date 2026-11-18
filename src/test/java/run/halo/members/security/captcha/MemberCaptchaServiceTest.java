@@ -25,8 +25,8 @@ class MemberCaptchaServiceTest {
         assertThat(issued.png()).isNotEmpty();
         assertThat(issued.expiresInSeconds())
             .isEqualTo(MemberCaptchaStore.CHALLENGE_TTL.toSeconds());
-        assertThat(service.verifyChallenge(issued.identifier(), "AAAAA")).isTrue();
-        assertThat(service.verifyChallenge(issued.identifier(), "AAAAA")).isFalse();
+        assertThat(service.verifyChallenge(issued.identifier(), "AAAA")).isTrue();
+        assertThat(service.verifyChallenge(issued.identifier(), "AAAA")).isFalse();
     }
 
     @Test

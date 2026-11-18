@@ -56,7 +56,9 @@ public class MemberSubmitRequestValidator {
             groupName,
             // 验证码在端点校验并消费，业务层只保留原始回传值
             request.challengeId(),
-            request.captchaCode()
+            request.captchaCode(),
+            // 邮箱验证码同样由端点校验消费，这里原样透传
+            request.code()
         );
     }
 

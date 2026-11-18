@@ -6,7 +6,7 @@ plugins {
 }
 
 group 'run.halo.members'
-version '0.0.45'
+version '0.0.46'
 
 repositories {
     maven { url 'https://maven.aliyun.com/repository/public' }
@@ -151,7 +151,7 @@ tasks.register('verifySecurityContracts') {
         def roleTemplate = layout.projectDirectory
             .file('src/main/resources/extensions/roleTemplate.yaml').asFile.getText('UTF-8')
         ['console.api.member.plugin.halo.run', 'resources: [ "members" ]',
-         'resources: [ "membersubmits/submit", "membersubmits/captcha" ]',
+         'resources: [ "membersubmits/submit", "membersubmits/captcha", "membersubmits/send-apply-code" ]',
          'resources: [ "plugins/membersubmits" ]', 'resourceNames: [ "PluginMembers" ]',
          'resources: [ "members/statistics" ]',
          'resources: [ "members/withdraw-requests" ]',

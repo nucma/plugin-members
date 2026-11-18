@@ -18,8 +18,8 @@ class MemberCaptchaGeneratorTest {
         var captcha = generator.generate();
         var image = ImageIO.read(new ByteArrayInputStream(captcha.png()));
 
-        assertThat(captcha.answer()).isEqualTo("AAAAA");
-        assertThat(captcha.answer()).hasSize(5);
+        assertThat(captcha.answer()).isEqualTo("AAAA");
+        assertThat(captcha.answer()).hasSize(MemberCaptchaGenerator.ANSWER_LENGTH);
         assertThat(captcha.answer().chars())
             .allMatch(character -> MemberCaptchaGenerator.ALPHABET.indexOf(character) >= 0);
         assertThat(MemberCaptchaGenerator.ALPHABET)

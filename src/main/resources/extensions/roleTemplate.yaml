@@ -112,7 +112,7 @@ rules:
   # Halo 的 RBAC 把 /apis/{group}/{version}/{resource}/-/{sub} 解析成 resource/{sub} 子资源，
   # 并把 HTTP 方法映射为动词（POST→create），所以必须按子资源授权，nonResourceURLs 不会命中。
   - apiGroups: [ "api.member.plugin.halo.run" ]
-    resources: [ "membersubmits/submit", "membersubmits/captcha" ]
+    resources: [ "membersubmits/submit", "membersubmits/captcha", "membersubmits/send-apply-code" ]
     resourceNames: [ "-" ]
     verbs: [ "create" ]
   # 申请表的「传二维码 / 贴链接自动识别 QQ 号」：

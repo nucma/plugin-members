@@ -71,6 +71,32 @@ spec:
 apiVersion: notification.halo.run/v1alpha1
 kind: NotificationTemplate
 metadata:
+  name: template-user-member-apply-code
+spec:
+  reasonSelector:
+    reasonType: user-member-apply-code
+    language: default
+  template:
+    title: "您的成员加入申请验证码"
+    rawBody: |
+      您的成员加入申请验证码为：[(${code})]
+      验证码有效期为 5 分钟，请勿向他人透露。
+    htmlBody: |
+      <div style="max-width:640px;margin:0 auto;color:#172033;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','Microsoft YaHei',sans-serif;line-height:1.7;">
+        <div style="border:1px solid #e5e7eb;border-radius:8px;overflow:hidden;background:#fff;">
+          <div style="padding:22px 24px;background:#f8fafc;border-bottom:1px solid #e5e7eb;"><div style="font-size:13px;color:#64748b;">成员自助申请</div><h2 style="margin:4px 0 0;font-size:20px;color:#111827;">加入申请验证码</h2></div>
+          <div style="padding:22px 24px;text-align:center;">
+            <p style="margin:0 0 12px;" th:text="|${subscriber.displayName}，您的验证码是：|"></p>
+            <div style="display:inline-block;padding:10px 18px;border-radius:6px;background:#f1f5f9;color:#111827;font-size:26px;font-weight:700;letter-spacing:6px;" th:text="${code}"></div>
+            <p style="margin:14px 0 0;color:#64748b;font-size:13px;">验证码 5 分钟内有效，请勿向他人透露。</p>
+          </div>
+        </div>
+      </div>
+
+---
+apiVersion: notification.halo.run/v1alpha1
+kind: NotificationTemplate
+metadata:
   name: template-user-member-submit
 spec:
   reasonSelector:

@@ -59,6 +59,14 @@
   let captchaChallengeId = '';
   let captchaRequired = false;
   let captchaLoading = false;
+  // 邮箱验证码（发往填的 QQ 邮箱）：图码是发码闸门，邮箱码才是申请凭据
+  let emailCodeInput = null;
+  let sendCodeBtn = null;
+  let sendCodeText = null;
+  let codeHint = null;
+  let codeSending = false;
+  let countdownTimer = null;
+  let emailCodeSent = false;
 
   function createModal() {
     const html = `
@@ -114,12 +122,20 @@
             <div class="member-apply-widget-form-row" id="ma-captchaRow" hidden>
               <label class="member-apply-widget-form-label" for="ma-captchaCode">图形验证码 <span class="member-apply-widget-form-req">*</span></label>
               <div class="member-apply-widget-captcha-row">
-                <input class="member-apply-widget-form-input" id="ma-captchaCode" name="captchaCode" type="text" maxlength="5" autocomplete="off" spellcheck="false" placeholder="5 位字符" />
+                <input class="member-apply-widget-form-input" id="ma-captchaCode" name="captchaCode" type="text" maxlength="4" autocomplete="off" spellcheck="false" placeholder="4 位字符" />
                 <button type="button" class="member-apply-widget-captcha-btn" id="ma-captchaRefresh" title="换一张验证码" aria-label="换一张验证码">
                   <img id="ma-captchaImage" alt="图形验证码" width="132" height="40" />
                 </button>
               </div>
-              <div class="member-apply-widget-form-hint" id="ma-captchaHint">看不清？点图换一张。</div>
+              <div class="member-apply-widget-form-hint" id="ma-captchaHint">发邮件前需先填这项，用于限制发送频率、防止被恶意刷邮件</div>
+            </div>
+            <div class="member-apply-widget-form-row">
+              <label class="member-apply-widget-form-label" for="ma-emailCode">邮箱验证码 <span class="member-apply-widget-form-req">*</span></label>
+              <div class="member-apply-widget-captcha-row">
+                <input class="member-apply-widget-form-input" id="ma-emailCode" name="code" type="text" inputmode="numeric" maxlength="6" autocomplete="off" spellcheck="false" placeholder="6 位数字" />
+                <button type="button" class="member-apply-widget-btn-mini" id="ma-sendCodeBtn"><span id="ma-sendCodeText">发送验证码</span></button>
+              </div>
+              <div class="member-apply-widget-form-hint" id="ma-codeHint">验证码将发送至你填写的 QQ 邮箱（QQ号@qq.com）</div>
             </div>
             <div class="member-apply-widget-form-tip" id="ma-tip"></div>
             <div class="member-apply-widget-modal-footer">
@@ -593,6 +609,13 @@
     if (captchaRefresh) {
       captchaRefresh.addEventListener('click', function() { loadCaptcha(true); });
     }
+    emailCodeInput = document.getElementById('ma-emailCode');
+    sendCodeBtn = document.getElementById('ma-sendCodeBtn');
+    sendCodeText = document.getElementById('ma-sendCodeText');
+    codeHint = document.getElementById('ma-codeHint');
+    if (sendCodeBtn) {
+      sendCodeBtn.addEventListener('click', function() { sendApplyCode(); });
+    }
     // 手贴链接时也自动识别：change 管粘贴/回车，blur 管慢慢敲完点走
     var linkInput = document.getElementById('ma-qqFriendLink');
     if (linkInput) {
@@ -760,7 +783,9 @@
   function showCaptchaRow(visible) {
     if (!captchaRow || !captchaInput) return;
     captchaRow.hidden = !visible;
-    captchaInput.required = !!visible;
+    // 图码只在「发邮件」时用，不是提交表单的必填项——提交时它由 sendApplyCode 校验，
+    // 这里若设 required 会在发码后（图码已消费清空）拦住 form.checkValidity()，导致提交无响应。
+    captchaInput.required = false;
     if (!visible) captchaInput.value = '';
   }
 
@@ -802,6 +827,90 @@
       });
   }
 
+  function setCodeHint(msg, type) {
+    if (!codeHint) return;
+    codeHint.className = 'member-apply-widget-form-hint' + (type ? ' is-' + type : '');
+    codeHint.textContent = msg;
+  }
+
+  function startCodeCountdown() {
+    stopCodeCountdown();
+    var left = 60;
+    if (sendCodeText) sendCodeText.textContent = left + ' 秒后重发';
+    if (sendCodeBtn) sendCodeBtn.disabled = true;
+    countdownTimer = setInterval(function() {
+      left--;
+      if (left <= 0) {
+        stopCodeCountdown();
+        return;
+      }
+      if (sendCodeText) sendCodeText.textContent = left + ' 秒后重发';
+    }, 1000);
+  }
+
+  function stopCodeCountdown() {
+    if (countdownTimer) {
+      clearInterval(countdownTimer);
+      countdownTimer = null;
+    }
+    if (sendCodeText) sendCodeText.textContent = '发送验证码';
+    if (sendCodeBtn) sendCodeBtn.disabled = false;
+  }
+
+  /**
+   * 发邮件：图码是发码闸门（一次性、后端校验即消费），邮箱码才是申请凭据。
+   * 点发送时的顺序：QQ 格式 → 图码非空 → 发码 → 成功启动重发倒计时。
+   */
+  function sendApplyCode() {
+    if (codeSending) return;
+    var qq = form && form.qq ? form.qq.value.trim() : '';
+    if (!/^\d{5,12}$/.test(qq)) {
+      setCodeHint('请先填写 5-12 位 QQ 号，验证码将发往该号的 QQ 邮箱。', 'error');
+      if (form && form.qq) form.qq.focus();
+      return;
+    }
+    var captchaCode = captchaInput ? captchaInput.value.trim() : '';
+    if (!captchaChallengeId || !captchaCode) {
+      setCodeHint('请先填写图形验证码（发邮件前的安全验证）。', 'error');
+      if (captchaInput) captchaInput.focus();
+      return;
+    }
+    codeSending = true;
+    if (sendCodeBtn) sendCodeBtn.disabled = true;
+    setCodeHint('正在发送验证码…');
+    fetch(API_BASE + '/membersubmits/-/send-apply-code', {
+      method: 'POST',
+      credentials: 'omit',
+      headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+      body: JSON.stringify({
+        qq: qq,
+        captchaChallengeId: captchaChallengeId,
+        captchaCode: captchaCode
+      })
+    })
+      .then(parseJsonResponse)
+      .then(function(data) {
+        emailCodeSent = true;
+        setCodeHint((data && data.message) || '验证码已发送，请查收邮件。', 'success');
+        if (emailCodeInput) emailCodeInput.focus();
+        startCodeCountdown();
+        // 图码已随本次请求消费，刷新一张备用；用户下一次发送要用新的
+        captchaChallengeId = '';
+        if (captchaInput) captchaInput.value = '';
+        loadCaptcha(true);
+      })
+      .catch(function(err) {
+        setCodeHint('发送失败：' + err.message, 'error');
+        // 图码可能已被消费（后端 verifyChallenge 即作废），失败后一律换一张
+        loadCaptcha(true);
+      })
+      .finally(function() {
+        codeSending = false;
+        // 倒计时进行中由 startCodeCountdown 接管按钮禁用态
+        if (!countdownTimer && sendCodeBtn) sendCodeBtn.disabled = false;
+      });
+  }
+
   function showTip(msg, type) {
     if (!tip) return;
     tip.className = 'member-apply-widget-form-tip member-apply-widget-form-tip-' + type;
@@ -838,19 +947,22 @@
       return;
     }
 
+    var emailCode = emailCodeInput ? emailCodeInput.value.trim() : '';
+    if (!/^\d{6}$/.test(emailCode)) {
+      setCodeHint('请填写 6 位邮箱验证码（点「发送验证码」获取）。', 'error');
+      if (emailCodeInput) emailCodeInput.focus();
+      return;
+    }
+
     var payload = {
       displayName: form.displayName.value.trim(),
       email: qq + '@qq.com',
       school: form.school.value.trim(),
       qq: qq,
       qqFriendLink: extractQqLink(form.qqFriendLink.value) || null,
-      groupName: form.groupName.value
+      groupName: form.groupName.value,
+      code: emailCode
     };
-
-    if (captchaRequired) {
-      payload.challengeId = captchaChallengeId;
-      payload.captchaCode = captchaInput.value.trim();
-    }
 
     submitBtn.disabled = true;
     submitBtn.textContent = '提交中...';
@@ -870,8 +982,14 @@
       })
       .catch(function(err) {
         showTip('提交失败：' + err.message, 'error');
-        if (/invalid-member-application-captcha$/.test(err.problemType || '')) {
-          loadCaptcha(true);
+        // 邮箱验证码错误/过期：清空让它重新获取，图码不用动（那是发码环节的事）
+        if (/invalid-member-application$/.test(err.problemType || '')) {
+          if (emailCodeInput) {
+            emailCodeInput.value = '';
+            emailCodeInput.focus();
+          }
+          emailCodeSent = false;
+          setCodeHint('邮箱验证码未通过校验，请重新发送后填写。', 'error');
         }
       })
       .finally(function() {
@@ -897,7 +1015,7 @@
     '广东': ['广东', '广州', '深圳', '东莞', '佛山', '珠海', '汕头', 'Guangdong', 'Guangzhou', 'Shenzhen', 'Foshan', 'Zhuhai'],
     '江苏': ['江苏', '南京', '苏州', '无锡', '常州', 'Jiangsu', 'Nanjing', 'Suzhou', 'Wuxi', 'Changzhou'],
     '浙江': ['浙江', '杭州', '宁波', '温州', 'Zhejiang', 'Hangzhou', 'Ningbo', 'Wenzhou'],
-    '山东': ['山东', '济南', '青岛', '曲阜', 'Shandong', 'Jinan', 'Qingdao', 'Qufu'],
+    '山东': ['山东', '济南', '青岛', '曲阜', '潍坊', '烟台', '淄博', '济宁', '泰安', '威海', '日照', '临沂', '德州', '聊城', '滨州', '菏泽', '枣庄', '东营', 'Shandong', 'Jinan', 'Qingdao', 'Qufu', 'Weifang', 'Yantai'],
     '四川': ['四川', '成都', 'Sichuan', 'Chengdu'],
     '湖北': ['湖北', '武汉', 'Hubei', 'Wuhan'],
     '湖南': ['湖南', '长沙', 'Hunan', 'Changsha'],
@@ -1431,6 +1549,9 @@
       captchaChallengeId = '';
       captchaRequired = false;
       showCaptchaRow(false);
+      emailCodeSent = false;
+      stopCodeCountdown();
+      setCodeHint('验证码将发送至你填写的 QQ 邮箱（QQ号@qq.com）');
       // 上一轮退场还没播完就被重新打开：取消收尾，直接从当前状态重新入场
       if (closeTimer) {
         clearTimeout(closeTimer);
@@ -1459,6 +1580,7 @@
         modal.classList.remove('is-closing');
         document.body.style.overflow = '';
         closeTimer = null;
+        stopCodeCountdown();
       }, 200);
     },
 
