@@ -14,12 +14,14 @@ import {
 import { useQuery, useQueryClient } from "@tanstack/vue-query";
 import { computed, ref } from "vue";
 import { manualLinksApiClient, membersBatchApiClient, schoolAffinityApiClient } from "@/api";
-import type { ManualLink } from "@/api";
+import type { ManualLink, AffinityTask, AffinityTasksResult } from "@/api";
 import { QK_MANUAL_LINKS } from "@/api/query-keys";
 import { errorMessage } from "@/utils/error";
 import type { Member } from "@/types";
 import MemberCombo from "@/components/MemberCombo.vue";
 import StrengthSelect from "@/components/StrengthSelect.vue";
+import SchoolGroupsPanel from "@/components/SchoolGroupsPanel.vue";
+import StudentCountPanel from "@/components/StudentCountPanel.vue";
 
 /*
  * 「关联配置」页：手动维护成员之间的关系。
@@ -49,6 +51,9 @@ const saving = ref(false);
 const refreshing = ref(false);
 const rows = ref<Row[]>([]);
 const loaded = ref(false);
+const singleMember = ref("");
+const refreshingMember = ref("");
+const refreshingSchool = ref("");
 
 /** 强度下拉：值就是前台用的 0-1 强度，强≥0.7 / 中≥0.45 / 弱<0.45。 */
 const strengthOptions = [
@@ -88,6 +93,33 @@ const { isLoading: linksLoading, refetch } = useQuery<ManualLink[]>({
     }
   },
 });
+
+/** 增量任务：新成员 / 学校变更入队，失败每天定时重试；管理员可在这里单独重算。 */
+const {
+  data: affinityTasks,
+  isLoading: tasksLoading,
+  refetch: refetchTasks,
+} = useQuery<AffinityTasksResult>({
+  queryKey: ["plugin:members:affinity-tasks"],
+  queryFn: async () => {
+    const { data } = await schoolAffinityApiClient.tasks();
+    return data;
+  },
+  refetchInterval: 30000,
+});
+
+const taskStatusLabel: Record<string, string> = {
+  PENDING: "待计算",
+  RUNNING: "计算中",
+  DONE: "已完成",
+  FAILED: "失败待重试",
+};
+
+const formatTime = (value?: string) => {
+  if (!value) return "—";
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? value : date.toLocaleString("zh-CN", { hour12: false });
+};
 
 const addRow = () => {
   rows.value.push({ a: "", b: "", strength: 0.6, note: "" });
@@ -133,10 +165,10 @@ const handleSave = async () => {
 };
 
 /**
- * 立刻跑一轮 AI 关联分析（POST school-affinity/refresh）。
+ * 立刻全量重算（POST school-affinity/refresh）。
  *
- * 平时不需要点：成员审批通过约 10 分钟后会自动跑一轮，批量通过合并成一轮。
- * 这个按钮只是给「刚改完成员/学校、想马上看到前台连线」的场景省时间。
+ * 平时不需要点：默认增量模式下，新成员通过或学校变更后第 3 分钟只算那所学校，
+ * 其他成员之间沿用已保存结果。这个按钮会清空增量层并重建整张基线。
  */
 const handleRefreshAffinity = async () => {
   if (refreshing.value) return;
@@ -168,6 +200,52 @@ const handleRefreshAffinity = async () => {
     Toast.error(errorMessage(error, "分析失败，请稍后重试"));
   } finally {
     refreshing.value = false;
+  }
+};
+
+/** 单人重算：下拉里选的是 displayName，这里换回资源名交给后端。 */
+const handleRefreshMember = async () => {
+  const name = singleMember.value.trim();
+  if (!name) {
+    Toast.warning("请先选择要重算的成员");
+    return;
+  }
+  const member = (members.value || []).find((m) => m.spec?.displayName === name);
+  if (!member?.metadata?.name) {
+    Toast.warning("找不到该成员，请重新选择");
+    return;
+  }
+  refreshingMember.value = member.metadata.name;
+  try {
+    const { data } = await schoolAffinityApiClient.refreshMember(member.metadata.name);
+    if (!data.accepted) {
+      Toast.warning(data.message || "暂时无法重算");
+      return;
+    }
+    Toast.success(data.message || "已提交重算");
+    await refetchTasks();
+  } catch (error) {
+    Toast.error(errorMessage(error, "重算失败，请稍后重试"));
+  } finally {
+    refreshingMember.value = "";
+  }
+};
+
+/** 只重算任务列表里的某一所学校。 */
+const handleRefreshSchool = async (task: AffinityTask) => {
+  refreshingSchool.value = task.school;
+  try {
+    const { data } = await schoolAffinityApiClient.refreshMember("", task.school);
+    if (!data.accepted) {
+      Toast.warning(data.message || "暂时无法重算");
+      return;
+    }
+    Toast.success(data.message || "已提交重算");
+    await refetchTasks();
+  } catch (error) {
+    Toast.error(errorMessage(error, "重算失败，请稍后重试"));
+  } finally {
+    refreshingSchool.value = "";
   }
 };
 </script>
@@ -204,9 +282,112 @@ const handleRefreshAffinity = async () => {
       <div>
         <p><b class="font-medium text-gray-800">组织关系只认这里：</b>凡一端是「校墙联 / 联盟 / 总会」，AI 判的关联会被前台移除，只显示下表配的。</p>
         <p class="mt-0.5"><b class="font-medium text-gray-800">其他成员：</b>下表配的与 AI 分析结果并存；同一对成员只显示强度较高的那条。</p>
-        <p class="mt-0.5"><b class="font-medium text-gray-800">关于「重新分析」：</b>AI 平时只在成员审批通过约 10 分钟后自动跑一轮；想立刻看到新连线，点右上角「重新分析」当场算一次（需插件设置里已开启学校关联分析）。</p>
+        <p class="mt-0.5"><b class="font-medium text-gray-800">关于重算：</b>默认增量模式下，新成员通过或学校变更后第 3 分钟只算那所学校与其他成员的关系，失败每天定时重试；其他成员之间继续用已保存结果。右上角「重新分析」是清空增量层后全量重建。</p>
       </div>
     </div>
+
+    <VCard class="mb-4">
+      <div class="p-5">
+        <div class="mb-4 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <p class="text-sm font-semibold text-gray-900">
+              AI 增量任务
+              <span class="ml-1 rounded-full bg-gray-100 px-2 py-0.5 text-xs font-normal text-gray-500">
+                待 {{ affinityTasks?.counts?.pending || 0 }} · 失败 {{ affinityTasks?.counts?.failed || 0 }}
+              </span>
+            </p>
+            <p class="mt-1 text-xs text-gray-500">
+              新成员或学校变更自动入队；失败任务每天 {{ affinityTasks?.retryAt || "03:30" }} 重试一次，期间前台继续显示旧关系。
+            </p>
+          </div>
+          <div class="flex items-end gap-2">
+            <div class="w-56">
+              <label class="mb-1 block text-xs text-gray-500" for="affinity-member-select">选择成员单独重算</label>
+              <MemberCombo
+                id="affinity-member-select"
+                v-model="singleMember"
+                :members="members || []"
+                placeholder="按成员名或学校名搜索"
+              />
+            </div>
+            <VButton
+              class="shrink-0 whitespace-nowrap"
+              size="sm"
+              type="secondary"
+              :loading="!!refreshingMember"
+              @click="handleRefreshMember"
+            >
+              <template #icon><IconRefreshLine /></template>
+              单独重算
+            </VButton>
+          </div>
+        </div>
+
+        <VLoading v-if="tasksLoading" />
+
+        <div
+          v-else-if="!affinityTasks?.items?.length"
+          class="rounded-lg border border-dashed border-gray-300 bg-gray-50/50 py-8 text-center"
+        >
+          <p class="text-sm text-gray-600">暂无增量任务</p>
+          <p class="mt-1 text-xs text-gray-400">新成员审批通过或学校变更后会自动加入这里。</p>
+        </div>
+
+        <div v-else class="overflow-x-auto">
+          <table class="w-full border-collapse text-sm">
+            <thead>
+              <tr class="border-b border-gray-200 text-left text-xs font-medium text-gray-500">
+                <th class="py-2.5 pr-3 font-medium">学校</th>
+                <th class="w-28 py-2.5 pr-3 font-medium">状态</th>
+                <th class="w-20 py-2.5 pr-3 font-medium">关系数</th>
+                <th class="w-20 py-2.5 pr-3 font-medium">尝试次数</th>
+                <th class="w-44 py-2.5 pr-3 font-medium">下次重试</th>
+                <th class="w-44 py-2.5 pr-3 font-medium">更新时间</th>
+                <th class="w-24 py-2.5 pr-3 font-medium">说明</th>
+                <th class="w-20 py-2.5 font-medium"></th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr
+                v-for="task in affinityTasks.items"
+                :key="task.school"
+                class="border-b border-gray-100 align-middle transition-colors hover:bg-gray-50/70"
+              >
+                <td class="py-2.5 pr-3 font-medium text-gray-800">{{ task.school }}</td>
+                <td class="py-2.5 pr-3">
+                  <span
+                    class="rounded-full px-2 py-0.5 text-xs"
+                    :class="{
+                      'bg-amber-50 text-amber-700': task.status === 'PENDING',
+                      'bg-blue-50 text-blue-700': task.status === 'RUNNING',
+                      'bg-emerald-50 text-emerald-700': task.status === 'DONE',
+                      'bg-red-50 text-red-700': task.status === 'FAILED',
+                    }"
+                  >{{ taskStatusLabel[task.status] || task.status }}</span>
+                </td>
+                <td class="py-2.5 pr-3 text-gray-600">{{ task.linkCount }}</td>
+                <td class="py-2.5 pr-3 text-gray-600">{{ task.attempts }}</td>
+                <td class="py-2.5 pr-3 text-xs text-gray-500">{{ formatTime(task.nextRunAt) }}</td>
+                <td class="py-2.5 pr-3 text-xs text-gray-500">{{ formatTime(task.updatedAt) }}</td>
+                <td class="py-2.5 pr-3 text-xs text-gray-500" :title="task.error">
+                  {{ task.error || "—" }}
+                </td>
+                <td class="py-2.5 text-right">
+                  <VButton
+                    size="sm"
+                    type="secondary"
+                    :loading="refreshingSchool === task.school"
+                    @click="handleRefreshSchool(task)"
+                  >
+                    重算
+                  </VButton>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </VCard>
 
     <VCard>
       <div class="p-5">
@@ -304,5 +485,13 @@ const handleRefreshAffinity = async () => {
         </p>
       </div>
     </VCard>
+
+    <div class="mt-4">
+      <SchoolGroupsPanel />
+    </div>
+
+    <div class="mt-4">
+      <StudentCountPanel />
+    </div>
   </div>
 </template>

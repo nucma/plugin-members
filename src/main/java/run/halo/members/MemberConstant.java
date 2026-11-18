@@ -34,6 +34,12 @@ public enum MemberConstant {
     public static final String REVIEW_MEMBER_OFFLINE = "review-member-offline";
     
     public static final String FINALIZER_NAME = "member.plugin.halo.run/finalizer";
+
+    /**
+     * 上次参与关系网增量计算的学校。学校变更时用它算出「哪所学校要重算」，
+     * 不把整张关系网推翻。
+     */
+    public static final String AFFINITY_SCHOOL = "member.plugin.halo.run/affinity-school";
     
     public static final String REVIEW_DESCRIPTION = "member.plugin.halo.run/review-description";
 

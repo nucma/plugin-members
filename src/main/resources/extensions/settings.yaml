@@ -77,15 +77,59 @@ spec:
           label: 认领自动通过
           help: 开启后成员自助补全 QQ 加好友链接立即生效；关闭时需管理员在此插件后台审核通过后才显示
           value: false
+        # claimSendCaptcha 已迁至「验证策略」组；配置读取仍兼容老组，见 SettingConfigMemberImpl。
+
+    # ===== 3. 验证策略：三条自助流程各自控制邮箱验证码与发码图码 =====
+    - group: verification
+      label: 验证策略
+      formSchema:
         - $formkit: switch
+          id: applyEmailRequired
+          name: applyEmailRequired
+          key: applyEmailRequired
+          label: 自助申请需要邮箱验证码
+          help: 开启后申请表必须填写发到 QQ号@qq.com 的 6 位验证码；关闭后申请表不显示邮箱验证码与发码按钮，直接提交申请。默认开启。
+          value: true
+        - $formkit: switch
+          if: $get(applyEmailRequired).value !== false
+          id: applySendCaptcha
+          name: applySendCaptcha
+          key: applySendCaptcha
+          label: 自助申请发码前校验图形验证码
+          help: 只在邮箱验证码开启时生效。图形验证码只挡「发送邮件」这一步，防止发信接口被刷；不是另一种验证方式。
+          value: true
+        - $formkit: switch
+          id: claimEmailRequired
+          name: claimEmailRequired
+          key: claimEmailRequired
+          label: 认领成员需要邮箱验证码
+          help: 开启后必须输入发到该成员 QQ 邮箱的验证码才能补全链接；关闭后任何知道 QQ 号的人都能补全，风险很高。默认开启。
+          value: true
+        - $formkit: switch
+          if: $get(claimEmailRequired).value !== false
           id: claimSendCaptcha
           name: claimSendCaptcha
           key: claimSendCaptcha
-          label: 发码前校验图形验证码
-          help: 认领一律要求邮箱验证码（发到 QQ号@qq.com），图形验证码不是另一种验证方式，只挡在「发送验证码」这一步前面，用来限制发码频率、防止接口被当成免费邮件发送器。关闭后只剩 IP 限流兜底，不建议关。
+          label: 认领发码前校验图形验证码
+          help: 只在邮箱验证码开启时生效。迁移自原「成员认领」组，老站点的原值会自动带入。
+          value: true
+        - $formkit: switch
+          id: withdrawEmailRequired
+          name: withdrawEmailRequired
+          key: withdrawEmailRequired
+          label: 下架成员需要邮箱验证码
+          help: 开启后必须输入发到成员登记邮箱的验证码才能提交下架申请；关闭后仅凭成员标识即可提交，风险很高。默认开启。
+          value: true
+        - $formkit: switch
+          if: $get(withdrawEmailRequired).value !== false
+          id: withdrawSendCaptcha
+          name: withdrawSendCaptcha
+          key: withdrawSendCaptcha
+          label: 下架发码前校验图形验证码
+          help: 只在邮箱验证码开启时生效。图形验证码只挡「发送邮件」这一步，防止发信接口被刷。
           value: true
 
-    # ===== 3. 安全防护：限流、验证码、黑名单 =====
+    # ===== 4. 安全防护：限流、验证码、黑名单 =====
     - group: security
       label: 安全防护
       formSchema:
@@ -144,7 +188,7 @@ spec:
           help: 默认关闭，避免误伤代理或特殊客户端
           value: false
 
-    # ===== 4. 消息通知：站内通知与邮件 =====
+    # ===== 5. 消息通知：站内通知与邮件 =====
     - group: notification
       label: 消息通知
       formSchema:
@@ -189,7 +233,7 @@ spec:
           label: 客服邮箱（下架申请抄送）
           help: 同时接收下架申请的处理邮件（与管理员邮箱各收一封，不是抄送）。留空则只发管理员邮箱。
 
-    # ===== 5. 学校关联分析：关系网连线（调用 AI Foundation）=====
+    # ===== 6. 学校关联分析：关系网连线（调用 AI Foundation）=====
     - group: affinity
       label: 关系网分析
       formSchema:
@@ -198,7 +242,7 @@ spec:
           name: affinityEnabled
           key: affinityEnabled
           label: 启用学校关联分析
-          help: 关系网的连线有两个来源，本开关只管第一个。① AI 分析：由 AI Foundation 的默认语言模型判断学校之间的关系，只在成员审批通过约十分钟后跑一次（批量通过合并成一轮），结果落盘，访客打开页面只读这份结果、不产生模型调用；需先安装并启用 AI Foundation 并配置默认模型。② 手动名单：后台「成员管理 → 关联配置」里填的关系，不受本开关影响，关掉 AI 也照常显示。本组管「允不允许算、算什么」，主题「成员页与关系网」组管「画不画、怎么画」。
+          help: 关系网的连线有两个来源，本开关只管第一个。① AI 分析：默认开启增量，新成员通过或学校变更后第 3 分钟只算这所学校与其他学校的关系，失败每天定时重试；其他成员继续用已保存结果，访客打开页面只读缓存、不产生模型调用。关闭增量时退回审批后十分钟全量计算。需先安装并启用 AI Foundation 并配置默认模型。② 手动名单：后台「成员管理 → 关联配置」里填的关系，不受本开关影响，关掉 AI 也照常显示。本组管「允不允许算、算什么」，主题「成员页与关系网」组管「画不画、怎么画」。
           value: false
         - $formkit: select
           id: affinityAspects
@@ -228,8 +272,110 @@ spec:
           value: 20
           step: 1
           validation: required|number|min:1|max:40
+        - $formkit: switch
+          id: affinityIncrementalEnabled
+          name: affinityIncrementalEnabled
+          key: affinityIncrementalEnabled
+          label: 新成员按增量计算
+          help: 开启后新成员或学校变更只计算该成员与其他成员的关系，不重算其他成员之间已保存的结果；关闭时退回审批后十分钟全量计算。
+          value: true
+        - $formkit: number
+          if: $get(affinityIncrementalEnabled).value !== false
+          id: affinityIncrementalDelayMinutes
+          name: affinityIncrementalDelayMinutes
+          key: affinityIncrementalDelayMinutes
+          label: 增量计算延迟（分钟）
+          help: 新成员通过或学校变更后，等待多久开始计算该成员与已有成员的关系。
+          value: 3
+          min: 1
+          max: 1440
+          step: 1
+          validation: required|number|min:1|max:1440
+        - $formkit: number
+          id: affinityRetryHour
+          name: affinityRetryHour
+          key: affinityRetryHour
+          label: 失败重试时间（小时）
+          help: 增量计算失败后，每天在该时段重试一次，直到成功；不影响已保存的旧关系。
+          value: 3
+          min: 0
+          max: 23
+          step: 1
+          validation: required|number|min:0|max:23
+        - $formkit: number
+          id: affinityRetryMinute
+          name: affinityRetryMinute
+          key: affinityRetryMinute
+          label: 失败重试时间（分钟）
+          help: 与上面的小时组成每天重试时刻，默认 03:30。
+          value: 30
+          min: 0
+          max: 59
+          step: 1
+          validation: required|number|min:0|max:59
 
-    # ===== 6. 前台展示：成员卡学校显示方式与卡片列数 =====
+    # ===== 7. 覆盖在校生：联网检索 + AI 提取 + 人工覆盖 =====
+    - group: studentCount
+      label: 覆盖在校生
+      formSchema:
+        - $formkit: switch
+          id: studentCountEnabled
+          name: studentCountEnabled
+          label: 启用覆盖在校生统计
+          value: true
+          help: 按学校统计在校生数，首屏「覆盖在校生」按校去重累加。同一学校有多个成员账号只算一次。
+        - $formkit: switch
+          id: studentCountAiEnabled
+          name: studentCountAiEnabled
+          label: 默认勾选 AI 计算学生数
+          value: true
+          if: $get(studentCountEnabled).value !== false
+          help: 开启时新学校会联网检索官网 / 教育局 / 公众号等公开来源，再由 AI 从原文提取；搜不到数据会标为「待人工填写」，绝不编数。关闭后只保留管理员手工填写，已有数值不会被清空。
+        - $formkit: number
+          id: studentCountDelayMinutes
+          name: studentCountDelayMinutes
+          label: 新成员后多少分钟开始计算
+          value: 5
+          min: 1
+          max: 1440
+          step: 1
+          validation: required|number|min:1|max:1440
+          if: $get(studentCountEnabled).value !== false && $get(studentCountAiEnabled).value !== false
+          help: 新成员通过或成员学校变更后，等这么多分钟再算一次该校在校生数；已有数字的学校不会重复计算。
+        - $formkit: number
+          id: studentCountMonthlyDay
+          name: studentCountMonthlyDay
+          label: 每月几号排队重算
+          value: 1
+          min: 1
+          max: 28
+          step: 1
+          validation: required|number|min:1|max:28
+          if: $get(studentCountEnabled).value !== false && $get(studentCountAiEnabled).value !== false
+          help: AI 计算的学校每月排队重算一次；人工填写的学校永不覆盖。
+        - $formkit: number
+          id: studentCountRetryHour
+          name: studentCountRetryHour
+          label: 失败重试时间（小时 0-23）
+          value: 4
+          min: 0
+          max: 23
+          step: 1
+          validation: required|number|min:0|max:23
+          if: $get(studentCountEnabled).value !== false && $get(studentCountAiEnabled).value !== false
+          help: 检索失败或 AI 不可用时，每天这个时间重试一次，直到成功或转为待人工填写。
+        - $formkit: number
+          id: studentCountRetryMinute
+          name: studentCountRetryMinute
+          label: 失败重试时间（分钟 0-59）
+          value: 0
+          min: 0
+          max: 59
+          step: 1
+          validation: required|number|min:0|max:59
+          if: $get(studentCountEnabled).value !== false && $get(studentCountAiEnabled).value !== false
+
+    # ===== 8. 前台展示：成员卡学校显示方式与卡片列数 =====
     - group: display
       label: 前台展示
       formSchema:

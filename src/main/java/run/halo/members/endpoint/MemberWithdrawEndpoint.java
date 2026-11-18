@@ -115,36 +115,45 @@ public class MemberWithdrawEndpoint {
             return Mono.just(problem(HttpStatus.BAD_REQUEST, "invalid-withdraw-request",
                 "下架申请内容无效", "QQ 号格式不正确"));
         }
-        // 限流放在验证码校验之前：一张图只能错几次，先卡住频次再验图，
-        // 否则图形验证码本身会被拿去当「无限次撞库」的免费凭证
-        if (!rateLimitService.isRequestAllowed("withdraw-code:" + identityOf(memberName, qq),
-            3, Duration.ofMinutes(10))) {
-            return Mono.just(problem(HttpStatus.TOO_MANY_REQUESTS, "request-not-permitted",
-                "请求过于频繁", "验证码发送过于频繁，请稍后再试"));
-        }
-        String clientIp = RequestUtils.getClientIP(httpRequest);
-        if (!rateLimitService.isRequestAllowed("withdraw-code-ip:" + clientIp,
-            10, Duration.ofMinutes(10))) {
-            return Mono.just(problem(HttpStatus.TOO_MANY_REQUESTS, "request-not-permitted",
-                "请求过于频繁", "验证码发送过于频繁，请稍后再试"));
-        }
+        return settingConfigMember.getBasicConfig()
+            .flatMap(config -> {
+                if (!config.isWithdrawEmailRequired()) {
+                    return Mono.just(problem(HttpStatus.CONFLICT, "withdraw-code-disabled",
+                        "邮箱验证码已关闭", "当前站点不需要下架邮箱验证码"));
+                }
+                // 限流放在验证码校验之前：一张图只能错几次，先卡住频次再验图，
+                // 否则图形验证码本身会被拿去当「无限次撞库」的免费凭证
+                if (!rateLimitService.isRequestAllowed("withdraw-code:" + identityOf(memberName, qq),
+                    3, Duration.ofMinutes(10))) {
+                    return Mono.just(problem(HttpStatus.TOO_MANY_REQUESTS, "request-not-permitted",
+                        "请求过于频繁", "验证码发送过于频繁，请稍后再试"));
+                }
+                String clientIp = RequestUtils.getClientIP(httpRequest);
+                if (!rateLimitService.isRequestAllowed("withdraw-code-ip:" + clientIp,
+                    10, Duration.ofMinutes(10))) {
+                    return Mono.just(problem(HttpStatus.TOO_MANY_REQUESTS, "request-not-permitted",
+                        "请求过于频繁", "验证码发送过于频繁，请稍后再试"));
+                }
 
-        String challengeId = StringUtils.trimToEmpty(request.captchaChallengeId());
-        String challengeCode = StringUtils.trimToEmpty(request.captchaCode());
-        if (challengeId.isEmpty() || challengeCode.isEmpty()) {
-            return Mono.just(problem(HttpStatus.BAD_REQUEST, "invalid-withdraw-captcha",
-                "请先填写图形验证码", "图形验证码未填写"));
-        }
-        if (!captchaService.verifyChallenge(challengeId, challengeCode)) {
-            return Mono.just(problem(HttpStatus.BAD_REQUEST, "invalid-withdraw-captcha",
-                "图形验证码错误", "图形验证码错误或已过期，请点击图片换一张"));
-        }
+                if (config.isWithdrawSendCaptcha()) {
+                    String challengeId = StringUtils.trimToEmpty(request.captchaChallengeId());
+                    String challengeCode = StringUtils.trimToEmpty(request.captchaCode());
+                    if (challengeId.isEmpty() || challengeCode.isEmpty()) {
+                        return Mono.just(problem(HttpStatus.BAD_REQUEST, "invalid-withdraw-captcha",
+                            "请先填写图形验证码", "图形验证码未填写"));
+                    }
+                    if (!captchaService.verifyChallenge(challengeId, challengeCode)) {
+                        return Mono.just(problem(HttpStatus.BAD_REQUEST, "invalid-withdraw-captcha",
+                            "图形验证码错误", "图形验证码错误或已过期，请点击图片换一张"));
+                    }
+                }
 
-        return mailDeliveryGuard.unavailabilityReason()
-            .flatMap(reason -> reason.isPresent()
-                ? Mono.just(problem(HttpStatus.CONFLICT, "withdraw-unavailable", "下架申请暂不可用",
-                    reason.get()))
-                : sendVerificationCodeNow(memberName, qq));
+                return mailDeliveryGuard.unavailabilityReason()
+                    .flatMap(reason -> reason.isPresent()
+                        ? Mono.just(problem(HttpStatus.CONFLICT, "withdraw-unavailable", "下架申请暂不可用",
+                            reason.get()))
+                        : sendVerificationCodeNow(memberName, qq));
+            });
     }
 
     /**
@@ -280,12 +289,12 @@ public class MemberWithdrawEndpoint {
 
         String memberName = StringUtils.trimToEmpty(request.member);
         String qq = StringUtils.trimToEmpty(request.qq);
-        if ((memberName.isEmpty() && qq.isEmpty()) || StringUtils.isEmpty(request.code)) {
+        if (memberName.isEmpty() && qq.isEmpty()) {
             return Mono.just(problem(HttpStatus.BAD_REQUEST, "invalid-withdraw-request",
-                "下架申请内容无效", "请提供成员信息和邮箱验证码"));
+                "下架申请内容无效", "请提供成员信息"));
         }
 
-        String code = request.code.trim();
+        String code = request.code == null ? "" : request.code.trim();
         String reason = request.reason == null ? "" : request.reason.trim();
         if (reason.isEmpty()) {
             return Mono.just(problem(HttpStatus.BAD_REQUEST, "withdraw-reason-required",
@@ -303,10 +312,17 @@ public class MemberWithdrawEndpoint {
                 "请求过于频繁", "验证码尝试次数过多，请稍后重新获取"));
         }
         return Mono.fromCallable(() -> {
-            boolean valid = codeService.verifyCode(verificationKey, code);
-            if (!valid) {
-                return NoticeOutcome.responseOnly(problem(HttpStatus.BAD_REQUEST,
-                    "invalid-verification-code", "验证码无效", "验证码错误，请重新输入"));
+            SettingConfigMember.BasicConfig config = readConfig();
+            if (config == null || config.isWithdrawEmailRequired()) {
+                if (StringUtils.isEmpty(code)) {
+                    return NoticeOutcome.responseOnly(problem(HttpStatus.BAD_REQUEST,
+                        "invalid-withdraw-request", "下架申请内容无效", "请提供邮箱验证码"));
+                }
+                boolean valid = codeService.verifyCode(verificationKey, code);
+                if (!valid) {
+                    return NoticeOutcome.responseOnly(problem(HttpStatus.BAD_REQUEST,
+                        "invalid-verification-code", "验证码无效", "验证码错误，请重新输入"));
+                }
             }
 
             Optional<Member> found = findTargetMember(memberName, qq);
@@ -340,8 +356,6 @@ public class MemberWithdrawEndpoint {
             annotations.put(WITHDRAW_REASON, reason);
             annotations.remove(WITHDRAW_REVIEW_ACTION);
             annotations.remove(WITHDRAW_REVIEWED_AT);
-
-            SettingConfigMember.BasicConfig config = readConfig();
 
             // 自动通过：保留旧配置的能力，但走与人工通过完全相同的落地逻辑，
             // 避免出现两套「下架」写法（一套改状态、另一套忘了写 OFFLINE_* 注解）
