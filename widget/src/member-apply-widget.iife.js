@@ -63,6 +63,7 @@
   let captchaLoading = false;
   let emailCodeRequired = true;
   let verificationLoaded = false;
+  let verificationPromise = null;   // 配置在途的 promise：点发码时先等它落到，避免图码开关还没读到就绕过闸门
   // 邮箱验证码（发往填的 QQ 邮箱）：图码是发码闸门，邮箱码才是申请凭据
   let emailCodeInput = null;
   let sendCodeBtn = null;
@@ -86,7 +87,7 @@
           </div>
           <form id="memberApplyForm" class="member-apply-widget-modal-form" onsubmit="return false">
             <div class="member-apply-widget-form-row">
-              <label class="member-apply-widget-form-label" for="ma-qqFriendLink">二维码 / 链接</label>
+              <label class="member-apply-widget-form-label" for="ma-qqFriendLink">链接</label>
               <div class="member-apply-widget-qq-field">
                 <div class="member-apply-widget-qq-row">
                   <input class="member-apply-widget-form-input" id="ma-qqFriendLink" name="qqFriendLink" type="text" placeholder="https://qm.qq.com/..." />
@@ -329,6 +330,12 @@
           font-size: 0.8125rem;
           font-weight: 500;
           color: var(--member-apply-widget-text-primary);
+          /* 列标题两端对齐：宽度固定 88px，"链接"（2 字）和"学校全称"（4 字）
+             都撑满同一列宽，视觉上左边缘与输入框对齐、右边缘也齐平。
+             text-align-last 必须单独写 —— justify 默认不处理最后一行，
+             而这里的标签全是单行，少了它两字标题不会被拉开。 */
+          text-align: justify;
+          text-align-last: justify;
           /* 让标签文字落在输入框文字的同一水平线上：输入框上下内距 8px、
              行高继承主题的 1.7 —— 标签照抄这两条就自然对齐，
              比写死 line-height 稳（主题改了行高也不会错位）。
@@ -792,21 +799,21 @@
     captchaRequired = emailCodeRequired && apply.captchaRequired !== false;
     if (emailCodeRow) emailCodeRow.hidden = !emailCodeRequired;
     if (!emailCodeRequired && emailCodeInput) emailCodeInput.value = '';
-    showCaptchaRow(captchaRequired);
-    if (captchaRequired) {
-      loadCaptcha(false);
-    } else {
-      captchaChallengeId = '';
-      if (captchaInput) captchaInput.value = '';
-    }
+    /* 图形验证码只在点「发送验证码」时才加载并显示：它挡的是发邮件这一步，
+       打开表单就预取等于白拉一张图、还让用户在没点发码前就看到多余的一行。
+       captchaRequired 记下「发码时需要图码」，但这里不 showCaptchaRow / loadCaptcha。 */
+    captchaChallengeId = '';
+    if (captchaInput) captchaInput.value = '';
+    showCaptchaRow(false);
     verificationLoaded = true;
   }
 
   function loadVerificationConfig() {
-    return fetch(VERIFY_CONFIG_ENDPOINT, { headers: { 'Accept': 'application/json' } })
+    verificationPromise = fetch(VERIFY_CONFIG_ENDPOINT, { headers: { 'Accept': 'application/json' } })
       .then(function(resp) { return resp.ok ? resp.json() : null; })
       .then(function(data) { applyVerificationConfig(data); return true; })
       .catch(function() { applyVerificationConfig(null); return true; });
+    return verificationPromise;
   }
 
   function showCaptchaRow(visible) {
@@ -890,12 +897,28 @@
    * 发邮件：图码是发码闸门（一次性、后端校验即消费），邮箱码才是申请凭据。
    * 点发送时的顺序：QQ 格式 → 图码非空 → 发码 → 成功启动重发倒计时。
    */
-  function sendApplyCode() {
+  async function sendApplyCode() {
+    if (codeSending) return;
+    // 配置还在路上就先等它落地：否则后台开了图码、这里却因读到默认 false 而直接发信，
+    // 等于绕过发码闸门。配置失败时兜底按「邮箱开启 + 图码开启」的最严口径处理。
+    if (!verificationLoaded && verificationPromise) {
+      codeSending = true;
+      try { await verificationPromise; } catch (e) {}
+      codeSending = false;
+    }
     if (codeSending || !emailCodeRequired) return;
     var qq = form && form.qq ? form.qq.value.trim() : '';
     if (!/^\d{5,12}$/.test(qq)) {
       setCodeHint('请先填写 5-12 位 QQ 号，验证码将发往该号的 QQ 邮箱。', 'error');
       if (form && form.qq) form.qq.focus();
+      return;
+    }
+    /* 第一次点「发送验证码」：图码行还没拉过，就现场拉一张并展开给用户填，
+       本次不发信（否则等于图码这道闸门形同虚设）。图码已展开但没填，则只提示。 */
+    if (captchaRequired && !captchaChallengeId) {
+      showCaptchaRow(true);
+      loadCaptcha(false);
+      setCodeHint('请先填写图形验证码（发邮件前的安全验证）。', 'error');
       return;
     }
     var captchaCode = captchaInput ? captchaInput.value.trim() : '';
@@ -1078,6 +1101,62 @@
     '澳门': ['澳门', 'Macau', 'MO']
   };
 
+  /* 院校 → 地区：校名里不含省 / 市 / 县关键词的高校（复旦、东南、同济、南开……）
+     只靠上面的 regionKeywords 会被判成 null，落到「其他」分组。
+     这里按「具体校名」优先匹配：先查这张表，命中直接返回地区，未命中再回落关键词。
+     key 一律用足以唯一识别的校名片段（不用「大学」「学院」这类通用词），
+     避免短词抢先命中；含地名的名校（南京大学、武汉大学）也列进来，
+     保证「校名关键词」与「院校归属」两条路给出同一个地区。 */
+  var schoolRegion = {
+    // 上海
+    '复旦': '上海', '同济': '上海', '上海交通大学': '上海', '华东师范': '上海',
+    '上海财经': '上海', '华东理工': '上海', '东华大学': '上海', '上海大学': '上海', 'fudan': '上海', 'tongji': '上海',
+    // 江苏
+    '东南大学': '江苏', '南京大学': '江苏', '南京航空': '江苏', '南京理工': '江苏',
+    '河海大学': '江苏', '苏州大学': '江苏', '江南大学': '江苏', '中国矿业大学': '江苏',
+    'southeast university': '江苏',
+    // 浙江
+    '浙江大学': '浙江', '宁波大学': '浙江', '温州大学': '浙江', 'zhejiang': '浙江',
+    // 安徽
+    '中国科学技术大学': '安徽', '中科大': '安徽', '合肥工业': '安徽', '安徽大学': '安徽', 'ustc': '安徽',
+    // 湖北
+    '武汉大学': '湖北', '华中科技': '湖北', '华中师范': '湖北', '武汉理工': '湖北', 'wuhan': '湖北',
+    // 湖南
+    '中南大学': '湖南', '湖南大学': '湖南', '湖南师范': '湖南', 'csu': '湖南',
+    // 广东
+    '中山大学': '广东', '华南理工': '广东', '暨南大学': '广东', '华南师范': '广东', '深圳大学': '广东', 'sun yat-sen': '广东',
+    // 四川 / 重庆
+    '四川大学': '四川', '电子科技': '四川', '西南交通': '四川', 'sichuan': '四川',
+    '重庆大学': '重庆', '西南大学': '重庆', '西南政法': '重庆',
+    // 山东
+    '山东大学': '山东', '中国海洋大学': '山东', '青岛大学': '山东', '曲阜师范': '山东', 'shandong': '山东',
+    // 天津
+    '南开': '天津', '天津大学': '天津', 'nankai': '天津',
+    // 北京
+    '清华': '北京', '北京大学': '北京', '中国人民大学': '北京', '北京师范': '北京',
+    '北京航空': '北京', '北京理工': '北京', '中国农业': '北京', '中央民族': '北京',
+    '对外经贸': '北京', '中央财经': '北京', '北京邮电': '北京', '北京交通': '北京', 'tsinghua': '北京',
+    // 陕西
+    '西安交通': '陕西', '西北工业': '陕西', '西安电子': '陕西', '陕西师范': '陕西',
+    // 黑龙江 / 吉林 / 辽宁
+    '哈尔滨工业': '黑龙江', '哈尔滨工程': '黑龙江', '东北林业': '黑龙江', 'harbin': '黑龙江',
+    '吉林大学': '吉林', '东北师范': '吉林', 'jilin': '吉林',
+    '大连理工': '辽宁', '东北大学': '辽宁', '辽宁大学': '辽宁', 'dalian': '辽宁',
+    // 福建 / 河南 / 河北 / 山西
+    '厦门大学': '福建', '福州大学': '福建', '华侨大学': '福建', 'xiamen': '福建',
+    '郑州大学': '河南', '河南大学': '河南', 'zhengzhou': '河南',
+    '燕山大学': '河北', '河北大学': '河北', '华北电力': '河北',
+    '太原理工': '山西', '山西大学': '山西',
+    // 甘肃 / 云南 / 贵州 / 广西 / 海南 / 新疆 / 内蒙古
+    '兰州大学': '甘肃', 'lanzhou': '甘肃',
+    '云南大学': '云南', '昆明理工': '云南', 'yunnan': '云南',
+    '贵州大学': '贵州', 'guizhou': '贵州',
+    '广西大学': '广西', '桂林电子': '广西', 'guangxi': '广西',
+    '海南大学': '海南', 'hainan': '海南',
+    '新疆大学': '新疆', 'xinjiang': '新疆',
+    '内蒙古大学': '内蒙古', 'inner mongolia': '内蒙古'
+  };
+
   var lastSchoolValue = '';
 
   function autoSelectGroup() {
@@ -1169,12 +1248,22 @@
 
   function detectRegion(text) {
     text = text.toLowerCase();
+    // 1. 地名关键词优先：含地名的院校（南京大学、武汉大学、杭州电子科技大学……）
+    //    靠地名就能正确归属，必须先判，免得被院校表里的通用片段误伤
+    //    （例如「电子科技」会把杭州电子科技大学错判成四川）。
     for (var regionName in regionKeywords) {
       var keywords = regionKeywords[regionName];
       for (var i = 0; i < keywords.length; i++) {
         if (text.indexOf(keywords[i].toLowerCase()) !== -1) {
           return regionName;
         }
+      }
+    }
+    // 2. 院校归属兜底：复旦、东南、同济、南开这类校名不含地名的名校，
+    //    地名那一步认不出来，只能靠这张表，否则会漏到「其他」分组。
+    for (var school in schoolRegion) {
+      if (text.indexOf(school) !== -1) {
+        return schoolRegion[school];
       }
     }
     return null;
