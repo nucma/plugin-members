@@ -19,14 +19,21 @@ import org.springframework.test.web.reactive.server.WebTestClient;
 import org.springframework.web.reactive.function.server.ServerResponse;
 
 import reactor.core.publisher.Mono;
+import run.halo.app.core.extension.notification.Reason;
+import run.halo.app.core.extension.notification.Subscription;
 import run.halo.app.extension.Metadata;
+import run.halo.app.infra.ExternalLinkProcessor;
+import run.halo.app.notification.NotificationCenter;
+import run.halo.app.notification.NotificationReasonEmitter;
 import run.halo.members.Member;
+import run.halo.members.cache.VerificationCodeService;
 import run.halo.members.exception.DuplicateMemberException;
 import run.halo.members.exception.PendingCapacityExceededException;
 import run.halo.members.finders.MemberFinder;
 import run.halo.members.security.RateLimitService;
 import run.halo.members.security.SecurityService;
 import run.halo.members.security.captcha.MemberCaptchaService;
+import run.halo.members.service.MailDeliveryGuard;
 import run.halo.members.service.MemberService;
 import run.halo.members.service.SettingConfigMember;
 
@@ -46,13 +53,21 @@ class MemberSubmitContractTest {
     private final RateLimitService rateLimitService = mock(RateLimitService.class);
     private final SecurityService securityService = mock(SecurityService.class);
     private final MemberCaptchaService captchaService = mock(MemberCaptchaService.class);
+    private final VerificationCodeService codeService = mock(VerificationCodeService.class);
+    private final MailDeliveryGuard mailDeliveryGuard = mock(MailDeliveryGuard.class);
+    private final NotificationCenter notificationCenter = mock(NotificationCenter.class);
+    private final NotificationReasonEmitter notificationReasonEmitter =
+        mock(NotificationReasonEmitter.class);
+    private final ExternalLinkProcessor externalLinkProcessor = mock(ExternalLinkProcessor.class);
 
     private WebTestClient client;
 
     @BeforeEach
     void setUp() {
         MemberEndpoint endpoint = new MemberEndpoint(memberFinder, memberService,
-            settingConfigMember, rateLimitService, securityService, captchaService);
+            settingConfigMember, rateLimitService, securityService, captchaService,
+            codeService, mailDeliveryGuard, notificationCenter, notificationReasonEmitter,
+            externalLinkProcessor);
         // Halo 核心用 path 前缀组合 CustomEndpoint 的相对路由，这里复用同样的组合方式。
         RouterFunction<ServerResponse> router = RouterFunctions.route()
             .path(BASE, () -> endpoint.endpoint())
@@ -65,6 +80,7 @@ class MemberSubmitContractTest {
         when(rateLimitService.isRequestAllowed(any(), anyInt(), any(Duration.class)))
             .thenReturn(true);
         when(captchaService.verifyChallenge(any(), any())).thenReturn(true);
+        when(codeService.verifyCode(any(), any())).thenReturn(true);
     }
 
     @Test
@@ -219,7 +235,8 @@ class MemberSubmitContractTest {
               "qq": "12345678",
               "groupName": "default-group",
               "challengeId": "challenge-1",
-              "captchaCode": "AB234"
+              "captchaCode": "AB23",
+              "code": "123456"
             }
             """;
     }

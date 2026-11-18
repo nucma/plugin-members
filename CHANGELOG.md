@@ -33,6 +33,30 @@
 
 ---
 
+## [0.0.46] - 2026-11-18
+
+*影响面：申请加入成员新增邮箱验证环节，流程与「申请下架」对齐——先填图形验证码、验证通过才往填写的 QQ 邮箱发 6 位邮箱码，提交时凭邮箱码校验身份。同时把全站共用的图形验证码从 5 位改为 4 位，并修复申请表单按学校自动选组时「潍坊」等山东高校识别不到的缺口。既有配置零改动；老客户端提交若不带邮箱码会被拒（这是需求要求的收紧）。*
+
+### 新增（中）
+
+- **申请加入走两段式邮箱验证**：新增匿名端点 `POST membersubmits/-/send-apply-code`（QQ 号 + 图形验证码 → 校验通过发码）。图形验证码只挡发码这一步（一次性、后端校验即消费），真正的申请凭据是发到 `QQ号@qq.com` 的 6 位邮箱码。发码按 IP（复用 submit 限流）+ QQ 号（10 分钟 3 封）双层限流；新成员尚未入库，收件地址只由填写的 QQ 号推导、不查成员表。
+- **提交必须带邮箱验证码**：`MemberSubmitRequest` 新增 `code` 字段，`submitMember` 在图形码之后校验邮箱码（`apply:<qq>` 命名空间，与下架/认领验证码隔离，避免互相覆盖）。错误/过期回 400，提示重新获取。
+- **新通知 reason `user-member-apply-code` + 邮件模板**：文案独立（加入申请验证码），不复用下架/认领模板。`roleTemplate` 匿名白名单与 `verifySecurityContracts` 契约同步加 `membersubmits/send-apply-code`。
+
+### 修改（小）
+
+- **图形验证码 5 位 → 4 位**：`MemberCaptchaGenerator.ANSWER_LENGTH` 改 4 并按 4 字重新排版；`MemberCaptchaStore.verifyAndConsume` 的长度校验改为引用同一常量（不再各处硬编码 5），避免生成与校验位数漂移。对应前端：`member-apply-widget` 输入框 `maxlength=4`，主题认领/下架弹窗图码输入 `maxlength=4`，相关单测断言同步为 4 位。
+- **学校自动选组补山东城市**：申请表单的 `regionKeywords` 山东项补入潍坊、烟台、淄博等 17 个地级市及英文拼写。此前「潍坊学院」只因缺「潍坊」关键词而选不中山东分组。
+
+### 验证
+
+- `./gradlew test --rerun-tasks`：218 例全过（0 失败 / 0 错误）；`verifySecurityContracts` 通过。
+- 地区归类用 `detectRegion` 实测：潍坊学院 / 潍坊医学院 / 烟台大学 → 山东，清华大学 → null。
+- widget 脚本 `node --check` 通过；两副本逐字节一致。
+- CDP 生产页注入新 widget 走完整流程：图码 4 位、邮箱码框与发送按钮就位、点发送请求参数正确且按钮进入 60s 倒计时、潍坊学院自动选中山东地区、提交 payload 带 `code` 不带图码。真机发现首版图码行 `required=true` 在发码后被消费清空、卡住 `form.checkValidity()` 导致提交无响应，已改为图码永不设 HTML required（发码时 JS 自校验）。
+
+---
+
 ## [0.0.45] - 2026-11-17
 
 > **合并说明（2026-11-18）**：本条原写于 `cqxql` 分支，基点是 `0.0.34`，不含 `main` 上的 **0.0.36 认领收敛**（邮箱固定 `QQ号@qq.com`、头像固定 `qlogo.cn`、撤掉「验证方式三选一」）。合入 `main` 时沿用 `0.0.45`，逐文件核对：认领设置组仍只有 `autoApproveClaim` / `claimSendCaptcha` 两个开关，`verification-mode` 的 `mode / emailMode / avatarSource` 仍是兼容固定值，成员 `spec` 无自定义邮箱与头像字段。申请表由 `required pattern` 改为 JS 正则 `/^\d{5,12}$/` 校验（`submit()` 内），口径不变。

@@ -17,7 +17,7 @@ import javax.imageio.ImageIO;
 import org.springframework.stereotype.Component;
 
 /**
- * Renders the 5-character graphic challenge used by the anonymous member application.
+ * Renders the 4-character graphic challenge used by the anonymous member application.
  *
  * @author Sky
  * @since 1.5.0
@@ -28,7 +28,7 @@ public class MemberCaptchaGenerator {
     static final String ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
     static final int WIDTH = 160;
     static final int HEIGHT = 48;
-    private static final int ANSWER_LENGTH = 5;
+    static final int ANSWER_LENGTH = 4;
     private static final String FONT_RESOURCE = "/fonts/JetBrainsMono-Bold.ttf";
 
     private final RandomGenerator random;
@@ -110,10 +110,11 @@ public class MemberCaptchaGenerator {
 
     private void drawAnswer(Graphics2D graphics, Font renderingFont, String answer) {
         graphics.setFont(renderingFont.deriveFont(Font.BOLD, 30f));
+        int step = (WIDTH - 20) / answer.length();
         for (int index = 0; index < answer.length(); index++) {
             AffineTransform original = graphics.getTransform();
             double angle = Math.toRadians(random.nextInt(17) - 8);
-            int x = 10 + index * 29 + random.nextInt(5);
+            int x = 10 + index * step + random.nextInt(5);
             int y = 34 + random.nextInt(7) - 3;
             graphics.rotate(angle, x + 12, y - 12);
             graphics.setColor(randomColor(25, 100));

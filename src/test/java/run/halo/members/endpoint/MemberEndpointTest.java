@@ -24,7 +24,8 @@ class MemberEndpointTest {
             "https://qm.qq.com/xxxx",
             "default-group",
             "challenge-1",
-            "AB234"
+            "AB23",
+            "123456"
         );
 
         assertEquals("测试成员", request.displayName());
@@ -34,7 +35,8 @@ class MemberEndpointTest {
         assertEquals("https://qm.qq.com/xxxx", request.qqFriendLink());
         assertEquals("default-group", request.groupName());
         assertEquals("challenge-1", request.challengeId());
-        assertEquals("AB234", request.captchaCode());
+        assertEquals("AB23", request.captchaCode());
+        assertEquals("123456", request.code());
     }
 
     @Test
@@ -48,6 +50,7 @@ class MemberEndpointTest {
             null,
             null,
             null,
+            null,
             null
         );
 
@@ -55,6 +58,7 @@ class MemberEndpointTest {
         assertNull(request.groupName());
         assertNull(request.challengeId());
         assertNull(request.captchaCode());
+        assertNull(request.code());
     }
 
     @Test
