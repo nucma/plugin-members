@@ -53,10 +53,13 @@
   let groupLabel = null;
   let groupMenu = null;
   let groupsLoaded = false;
-  let captchaRow = null;
+  let captchaSheet = null;
   let captchaImage = null;
   let captchaInput = null;
   let captchaHint = null;
+  let captchaError = null;
+  let captchaOkBtn = null;
+  let captchaCloseTimer = null;
   let emailCodeRow = null;
   let captchaChallengeId = '';
   let captchaRequired = false;
@@ -132,18 +135,6 @@
               </select>
               <div class="member-apply-widget-form-hint" id="ma-groupHint"></div>
             </div>
-            <div class="member-apply-widget-form-row" id="ma-captchaRow" hidden>
-              <div class="member-apply-widget-captcha-row">
-                <div class="maw-field">
-                  <input class="member-apply-widget-form-input" id="ma-captchaCode" name="captchaCode" type="text" maxlength="4" autocomplete="off" spellcheck="false" placeholder="4 位字符" />
-                  <label class="maw-float-label" for="ma-captchaCode">图形验证码 <span class="member-apply-widget-form-req">*</span></label>
-                </div>
-                <button type="button" class="member-apply-widget-captcha-btn" id="ma-captchaRefresh" title="换一张验证码" aria-label="换一张验证码">
-                  <img id="ma-captchaImage" alt="图形验证码" width="132" height="40" />
-                </button>
-              </div>
-              <div class="member-apply-widget-form-hint" id="ma-captchaHint">发邮件前需先填这项，用于限制发送频率、防止被恶意刷邮件</div>
-            </div>
             <div class="member-apply-widget-form-row" id="ma-emailCodeRow">
               <div class="member-apply-widget-captcha-row">
                 <div class="maw-field">
@@ -160,6 +151,38 @@
               <button type="button" class="member-apply-widget-btn-primary" id="ma-submit" onclick="MemberApplyWidget.submit()">提交申请</button>
             </div>
           </form>
+        </div>
+      </div>
+
+      <!-- 图形验证码二层弹窗：点「发送验证码」才出现，填对后由后端一次校验并发信。
+           和申请下架的安全验证同款：独立 fixed 遮罩 + 卡片，盖在主弹窗之上。 -->
+      <div id="ma-captchaSheet" class="maw-captcha-sheet" hidden>
+        <div class="maw-captcha-card" role="dialog" aria-modal="true" aria-label="安全验证">
+          <h4 class="maw-captcha-title">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                 stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
+              <path d="M9 12l2 2 4-4"></path>
+            </svg>
+            <span>安全验证</span>
+          </h4>
+          <p class="maw-captcha-desc">请输入图中的字符，验证通过后我们会把验证码发送到你填写的 QQ 邮箱。</p>
+          <div class="member-apply-widget-captcha-row">
+            <div class="maw-field">
+              <input class="member-apply-widget-form-input" id="ma-captchaCode" name="captchaCode" type="text"
+                     maxlength="4" autocomplete="off" spellcheck="false" placeholder="输入图中字符" />
+              <label class="maw-float-label" for="ma-captchaCode">图形验证码</label>
+            </div>
+            <button type="button" class="member-apply-widget-captcha-btn" id="ma-captchaRefresh" title="看不清？点击图片刷新" aria-label="点击刷新验证码">
+              <img id="ma-captchaImage" alt="图形验证码" width="120" height="40" />
+            </button>
+          </div>
+          <p class="maw-captcha-hint" id="ma-captchaHint">看不清？点击图片刷新</p>
+          <p class="maw-captcha-error" id="ma-captchaError" hidden></p>
+          <div class="maw-captcha-actions">
+            <button type="button" class="member-apply-widget-btn-secondary" id="ma-captchaCancel">取消</button>
+            <button type="button" class="member-apply-widget-btn-primary" id="ma-captchaOk">验证并发送</button>
+          </div>
         </div>
       </div>
     `;
@@ -653,6 +676,111 @@
         .member-apply-widget-form-hint.is-success { color: #16a34a; }
         .member-apply-widget-form-hint.is-error { color: var(--member-apply-widget-primary); }
 
+        /* 图形验证码二层弹窗：点发送验证码才出现，填对后由后端一次校验并发信。
+           挂在 body 上、fixed 盖住整屏（主弹窗的 modal-box 可滚动，若 sheet 放里面会跟着滚）。
+           z-index 高于主弹窗 1000，保证盖在其上。 */
+        .maw-captcha-sheet {
+          position: fixed;
+          inset: 0;
+          z-index: 1100;
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          padding: 1.2rem;
+          background: rgba(0, 0, 0, 0.26);
+          animation: maw-captcha-sheet-in 200ms ease-out both;
+        }
+        .maw-captcha-sheet[hidden] { display: none; }
+        .maw-captcha-sheet.is-closing { animation: maw-captcha-sheet-out 160ms ease-in both; }
+        .maw-captcha-card {
+          width: min(360px, 100%);
+          padding: 1.35rem 1.35rem 1.1rem;
+          border: 1px solid var(--member-apply-widget-border-color);
+          border-radius: var(--member-apply-widget-radius-lg);
+          background: var(--member-apply-widget-bg-primary);
+          box-shadow: 0 20px 60px rgba(0, 0, 0, 0.28), 0 2px 10px rgba(0, 0, 0, 0.08);
+          animation: maw-captcha-card-in 300ms cubic-bezier(0.22, 0.68, 0.3, 1) both;
+        }
+        .maw-captcha-sheet.is-closing .maw-captcha-card { animation: maw-captcha-card-out 160ms ease-in both; }
+        .maw-captcha-title {
+          display: flex;
+          align-items: center;
+          gap: 0.5rem;
+          margin: 0;
+          font-size: 1.0625rem;
+          font-weight: 700;
+          color: var(--member-apply-widget-text-primary);
+        }
+        .maw-captcha-title svg { flex: 0 0 auto; color: var(--member-apply-widget-primary); }
+        .maw-captcha-desc {
+          margin: 0.5rem 0 1rem;
+          font-size: 0.8125rem;
+          line-height: 1.6;
+          color: var(--member-apply-widget-text-secondary);
+        }
+        .maw-captcha-hint {
+          margin: 0.55rem 0 0;
+          font-size: 0.75rem;
+          line-height: 1.55;
+          color: var(--member-apply-widget-text-tertiary);
+        }
+        .maw-captcha-error {
+          margin: 0.55rem 0 0;
+          font-size: 0.8125rem;
+          color: var(--member-apply-widget-primary);
+        }
+        .maw-captcha-error[hidden] { display: none; }
+        .maw-captcha-actions {
+          display: flex;
+          justify-content: flex-end;
+          gap: 0.5rem;
+          margin-top: 1.1rem;
+        }
+        /* 二层卡片里的图码行：不套主表单的 flex-basis:100% 与 margin-left:100px 说明排版，
+           输入框 + 图片并排、等宽铺满 */
+        .maw-captcha-card .member-apply-widget-captcha-row { width: 100%; }
+        .maw-captcha-card .maw-field { flex: 1 1 auto; min-width: 0; }
+        /* input 默认 flex:0 1 auto + 固有宽度，窄卡里会溢出父级 maw-field（父已缩到 186px、input 仍 207px）。
+           强制铺满父级并允许收缩，才不会压到右侧图片位。 */
+        .maw-captcha-card .maw-field > .member-apply-widget-form-input {
+          width: 100%;
+          min-width: 0;
+          flex: 1 1 auto;
+        }
+        /* 图片位固定尺寸：验证码图加载失败时 alt 文案不该把按钮撑成一整行 */
+        .maw-captcha-card .member-apply-widget-captcha-btn {
+          width: 120px;
+          height: 46px;
+          overflow: hidden;
+        }
+        .maw-captcha-card .member-apply-widget-captcha-btn img {
+          width: 120px;
+          height: 44px;
+          object-fit: cover;
+        }
+        @keyframes maw-captcha-sheet-in {
+          from { background: rgba(0, 0, 0, 0); }
+          to { background: rgba(0, 0, 0, 0.26); }
+        }
+        @keyframes maw-captcha-sheet-out {
+          from { background: rgba(0, 0, 0, 0.26); }
+          to { background: rgba(0, 0, 0, 0); }
+        }
+        @keyframes maw-captcha-card-in {
+          from { opacity: 0; transform: translateY(14px) scale(0.96); }
+          to { opacity: 1; transform: translateY(0) scale(1); }
+        }
+        @keyframes maw-captcha-card-out {
+          from { opacity: 1; transform: translateY(0) scale(1); }
+          to { opacity: 0; transform: translateY(8px) scale(0.98); }
+        }
+        @media (prefers-reduced-motion: reduce) {
+          .maw-captcha-sheet,
+          .maw-captcha-sheet.is-closing { animation-duration: 120ms; }
+          .maw-captcha-card,
+          .maw-captcha-sheet.is-closing .maw-captcha-card { animation: none; transform: none; }
+        }
+
         @media (max-width: 640px) {
           .member-apply-widget-modal-box {
             max-width: 100%;
@@ -665,6 +793,15 @@
           .member-apply-widget-captcha-row {
             flex-direction: column;
             align-items: stretch;
+          }
+          /* 二层安全验证卡片里的图码行始终是「输入框 + 图片」横排：
+             上面的 column 是给主表单的，套到窄卡片里会把图片位拉成整行、alt 文案撑破版。 */
+          .maw-captcha-card .member-apply-widget-captcha-row {
+            flex-direction: row;
+            align-items: center;
+          }
+          .maw-captcha-card .member-apply-widget-captcha-btn {
+            flex: 0 0 auto;
           }
         }
       </style>
@@ -681,14 +818,30 @@
     groupTrigger = document.getElementById('ma-groupName-trigger');
     groupLabel = document.getElementById('ma-groupName-label');
     groupMenu = document.getElementById('ma-groupName-menu');
-    captchaRow = document.getElementById('ma-captchaRow');
+    captchaSheet = document.getElementById('ma-captchaSheet');
     captchaImage = document.getElementById('ma-captchaImage');
     captchaInput = document.getElementById('ma-captchaCode');
     captchaHint = document.getElementById('ma-captchaHint');
+    captchaError = document.getElementById('ma-captchaError');
+    captchaOkBtn = document.getElementById('ma-captchaOk');
     emailCodeRow = document.getElementById('ma-emailCodeRow');
     var captchaRefresh = document.getElementById('ma-captchaRefresh');
     if (captchaRefresh) {
       captchaRefresh.addEventListener('click', function() { loadCaptcha(true); });
+    }
+    // 二层弹窗：取消/验证并发送/点遮罩关闭；图码框回车等同点「验证并发送」
+    var captchaCancel = document.getElementById('ma-captchaCancel');
+    if (captchaCancel) captchaCancel.addEventListener('click', function() { closeCaptchaSheet(); });
+    if (captchaOkBtn) captchaOkBtn.addEventListener('click', function() { verifyAndSend(); });
+    if (captchaSheet) {
+      captchaSheet.addEventListener('click', function(e) {
+        if (e.target === captchaSheet) closeCaptchaSheet();
+      });
+    }
+    if (captchaInput) {
+      captchaInput.addEventListener('keydown', function(e) {
+        if (e.key === 'Enter') { e.preventDefault(); verifyAndSend(); }
+      });
     }
     emailCodeInput = document.getElementById('ma-emailCode');
     sendCodeBtn = document.getElementById('ma-sendCodeBtn');
@@ -855,10 +1008,15 @@
     });
   }
 
-  function setCaptchaHint(msg, type) {
+  function setCaptchaHint(msg) {
     if (!captchaHint) return;
-    captchaHint.className = 'member-apply-widget-form-hint' + (type ? ' is-' + type : '');
     captchaHint.textContent = msg;
+  }
+
+  function setCaptchaError(msg) {
+    if (!captchaError) return;
+    captchaError.hidden = !msg;
+    captchaError.textContent = msg || '';
   }
 
   function applyVerificationConfig(data) {
@@ -867,12 +1025,11 @@
     captchaRequired = emailCodeRequired && apply.captchaRequired !== false;
     if (emailCodeRow) emailCodeRow.hidden = !emailCodeRequired;
     if (!emailCodeRequired && emailCodeInput) emailCodeInput.value = '';
-    /* 图形验证码只在点「发送验证码」时才加载并显示：它挡的是发邮件这一步，
-       打开表单就预取等于白拉一张图、还让用户在没点发码前就看到多余的一行。
-       captchaRequired 记下「发码时需要图码」，但这里不 showCaptchaRow / loadCaptcha。 */
+    /* 图形验证码只在点「发送验证码」时才加载：它挡的是发邮件这一步。
+       captchaRequired 记下「发码时需要图码」，这里不拉图、不弹安全验证窗。 */
     captchaChallengeId = '';
     if (captchaInput) captchaInput.value = '';
-    showCaptchaRow(false);
+    closeCaptchaSheetImmediate();
     verificationLoaded = true;
   }
 
@@ -884,20 +1041,52 @@
     return verificationPromise;
   }
 
-  function showCaptchaRow(visible) {
-    if (!captchaRow || !captchaInput) return;
-    captchaRow.hidden = !visible;
-    // 图码只在「发邮件」时用，不是提交表单的必填项——提交时它由 sendApplyCode 校验，
-    // 这里若设 required 会在发码后（图码已消费清空）拦住 form.checkValidity()，导致提交无响应。
-    captchaInput.required = false;
-    if (!visible) captchaInput.value = '';
+  /* 二层「安全验证」弹窗：开→清错清输入并聚焦；关→播 170ms 退场再收起。
+     退场期间重复关/开要先撤掉定时器，否则上一轮会把新开的窗收掉。 */
+  function openCaptchaSheet() {
+    if (!captchaSheet) return;
+    if (captchaCloseTimer) {
+      clearTimeout(captchaCloseTimer);
+      captchaCloseTimer = null;
+    }
+    captchaSheet.classList.remove('is-closing');
+    captchaSheet.hidden = false;
+    setCaptchaError('');
+    if (captchaInput) captchaInput.value = '';
+    setTimeout(function() { if (captchaInput) captchaInput.focus(); }, 60);
+  }
+
+  function closeCaptchaSheetImmediate() {
+    if (!captchaSheet) return;
+    if (captchaCloseTimer) {
+      clearTimeout(captchaCloseTimer);
+      captchaCloseTimer = null;
+    }
+    captchaSheet.classList.remove('is-closing');
+    captchaSheet.hidden = true;
+    if (captchaInput) captchaInput.value = '';
+    setCaptchaError('');
+    captchaChallengeId = '';
+  }
+
+  function closeCaptchaSheet() {
+    if (!captchaSheet || captchaSheet.hidden) return;
+    if (captchaCloseTimer) {
+      clearTimeout(captchaCloseTimer);
+      captchaCloseTimer = null;
+    }
+    captchaSheet.classList.add('is-closing');
+    captchaCloseTimer = setTimeout(function() {
+      closeCaptchaSheetImmediate();
+    }, 170);
   }
 
   // 验证码接口不依赖 Cookie：challengeId 由前端保存并随表单回传，服务端校验后立即失效。
   function loadCaptcha(isRefresh) {
-    if (!captchaRow || !captchaInput || captchaLoading) return;
+    if (!captchaInput || captchaLoading) return;
     captchaLoading = true;
     if (isRefresh) captchaInput.value = '';
+    setCaptchaError('');
     setCaptchaHint('正在获取验证码…');
     fetch(API_BASE + '/membersubmits/-/captcha', {
       method: 'POST',
@@ -910,21 +1099,19 @@
         captchaRequired = true;
         captchaChallengeId = (data && data.challengeId) || '';
         if (captchaImage) captchaImage.src = data.image;
-        showCaptchaRow(true);
-        setCaptchaHint('看不清？点图换一张。');
+        setCaptchaHint('看不清？点击图片刷新。');
       })
       .catch(function(err) {
         captchaChallengeId = '';
         if (captchaImage) captchaImage.removeAttribute('src');
         if (err.status === 403 || err.status === 404 || err.status === 405) {
-          // 站点未启用验证码，或服务端版本还没有该接口
+          // 站点未启用验证码，或服务端版本还没有该接口：关窗退回直接发信
           captchaRequired = false;
-          showCaptchaRow(false);
+          closeCaptchaSheetImmediate();
           return;
         }
         captchaRequired = true;
-        showCaptchaRow(true);
-        setCaptchaHint('验证码获取失败：' + err.message + '，请点击图片重试。', 'error');
+        setCaptchaError('验证码获取失败：' + err.message + '，请点击图片重试。');
       })
       .finally(function() {
         captchaLoading = false;
@@ -962,8 +1149,10 @@
   }
 
   /**
-   * 发邮件：图码是发码闸门（一次性、后端校验即消费），邮箱码才是申请凭据。
-   * 点发送时的顺序：QQ 格式 → 图码非空 → 发码 → 成功启动重发倒计时。
+   * 点主表单「发送验证码」：QQ 格式 →（有图码要求就弹二层安全验证窗、本次不发信）
+   * → 无图码时不弹窗。
+   * 开图码时真正的发信挪到 verifyAndSend()：填对图码点「验证并发送」才发，
+   * 后端在这一步一次校验图码并发信（图形码一次性，失败必须换一张）。
    */
   async function sendApplyCode() {
     if (codeSending) return;
@@ -981,22 +1170,42 @@
       if (form && form.qq) form.qq.focus();
       return;
     }
-    /* 第一次点「发送验证码」：图码行还没拉过，就现场拉一张并展开给用户填，
-       本次不发信（否则等于图码这道闸门形同虚设）。图码已展开但没填，则只提示。 */
-    if (captchaRequired && !captchaChallengeId) {
-      showCaptchaRow(true);
+    if (captchaRequired) {
+      openCaptchaSheet();
       loadCaptcha(false);
-      setCodeHint('请先填写图形验证码（发邮件前的安全验证）。', 'error');
+      return;
+    }
+    doSendCode('');
+  }
+
+  /** 二层安全验证窗里点「验证并发送」/图码框回车：图码非空 → 发信。 */
+  function verifyAndSend() {
+    if (codeSending) return;
+    if (!captchaChallengeId) {
+      setCaptchaError('验证码还没加载好，请点击图片重试。');
       return;
     }
     var captchaCode = captchaInput ? captchaInput.value.trim() : '';
-    if (captchaRequired && (!captchaChallengeId || !captchaCode)) {
-      setCodeHint('请先填写图形验证码（发邮件前的安全验证）。', 'error');
+    if (!captchaCode) {
+      setCaptchaError('请输入图形验证码。');
       if (captchaInput) captchaInput.focus();
+      return;
+    }
+    doSendCode(captchaCode);
+  }
+
+  /** 真正发信：图码是发码闸门（一次性、后端校验即消费），邮箱码才是申请凭据。 */
+  function doSendCode(captchaCode) {
+    if (codeSending) return;
+    var qq = form && form.qq ? form.qq.value.trim() : '';
+    if (!/^\d{5,12}$/.test(qq)) {
+      setCodeHint('请先填写 5-12 位 QQ 号，验证码将发往该号的 QQ 邮箱。', 'error');
+      if (form && form.qq) form.qq.focus();
       return;
     }
     codeSending = true;
     if (sendCodeBtn) sendCodeBtn.disabled = true;
+    if (captchaOkBtn) captchaOkBtn.disabled = true;
     setCodeHint('正在发送验证码…');
     var codePayload = { qq: qq };
     if (captchaRequired) {
@@ -1013,22 +1222,21 @@
       .then(function(data) {
         emailCodeSent = true;
         setCodeHint((data && data.message) || '验证码已发送，请查收邮件。', 'success');
+        closeCaptchaSheet();
         if (emailCodeInput) emailCodeInput.focus();
         startCodeCountdown();
-        // 图码已随本次请求消费，刷新一张备用；用户下一次发送要用新的
-        if (captchaRequired) {
-          captchaChallengeId = '';
-          if (captchaInput) captchaInput.value = '';
-          loadCaptcha(true);
-        }
       })
       .catch(function(err) {
         setCodeHint('发送失败：' + err.message, 'error');
-        // 图码可能已被消费（后端 verifyChallenge 即作废），失败后一律换一张
-        if (captchaRequired) loadCaptcha(true);
+        if (captchaRequired) {
+          // 图码可能已被消费（后端 verifyChallenge 即作废），失败后一律换一张
+          setCaptchaError('发送失败：' + err.message + '，请重新填写图形验证码。');
+          loadCaptcha(true);
+        }
       })
       .finally(function() {
         codeSending = false;
+        if (captchaOkBtn) captchaOkBtn.disabled = false;
         // 倒计时进行中由 startCodeCountdown 接管按钮禁用态
         if (!countdownTimer && sendCodeBtn) sendCodeBtn.disabled = false;
       });
@@ -1739,7 +1947,7 @@
       captchaRequired = false;
       emailCodeRequired = true;
       verificationLoaded = false;
-      showCaptchaRow(false);
+      closeCaptchaSheetImmediate();
       if (emailCodeRow) emailCodeRow.hidden = false;
       emailCodeSent = false;
       stopCodeCountdown();
@@ -1759,6 +1967,8 @@
 
     close: function() {
       if (!modal) return;
+      // 安全验证窗开着时，先关它再关主弹窗（否则两层一起消失，用户没看清关的是哪层）
+      if (captchaSheet && !captchaSheet.hidden) closeCaptchaSheetImmediate();
       // 已经在关的过程里就别再排一次：点遮罩、按 Esc、点关闭按钮可能同一轮都触发
       if (closeTimer || !modal.classList.contains('is-open')) {
         return;
@@ -1785,7 +1995,10 @@
   };
 
   document.addEventListener('keydown', function(e) {
-    if (e.key === 'Escape' && modal && modal.classList.contains('is-open')) {
+    if (e.key !== 'Escape') return;
+    // ESC 先关最上层：安全验证窗开着时只关它，别一下把整个申请弹窗收掉
+    if (captchaSheet && !captchaSheet.hidden) { closeCaptchaSheet(); return; }
+    if (modal && modal.classList.contains('is-open')) {
       window.MemberApplyWidget.close();
     }
   });
