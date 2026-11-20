@@ -87,10 +87,12 @@
           </div>
           <form id="memberApplyForm" class="member-apply-widget-modal-form" onsubmit="return false">
             <div class="member-apply-widget-form-row">
-              <label class="member-apply-widget-form-label" for="ma-qqFriendLink">链接</label>
               <div class="member-apply-widget-qq-field">
                 <div class="member-apply-widget-qq-row">
-                  <input class="member-apply-widget-form-input" id="ma-qqFriendLink" name="qqFriendLink" type="text" placeholder="https://qm.qq.com/..." />
+                  <div class="maw-field">
+                    <input class="member-apply-widget-form-input" id="ma-qqFriendLink" name="qqFriendLink" type="text" placeholder="https://qm.qq.com/..." />
+                    <label class="maw-float-label" for="ma-qqFriendLink">链接</label>
+                  </div>
                   <button type="button" class="member-apply-widget-btn-mini" onclick="document.getElementById('ma-qrFile').click()">上传二维码</button>
                 </div>
                 <div class="member-apply-widget-form-hint member-apply-widget-qq-hint" id="ma-qrHint" hidden></div>
@@ -98,16 +100,22 @@
               </div>
             </div>
             <div class="member-apply-widget-form-row">
-              <label class="member-apply-widget-form-label" for="ma-school">学校全称 <span class="member-apply-widget-form-req">*</span></label>
-              <input class="member-apply-widget-form-input" id="ma-school" name="school" type="text" required placeholder="请填写学校全称，不要填简称" />
+              <div class="maw-field">
+                <input class="member-apply-widget-form-input" id="ma-school" name="school" type="text" required placeholder="请填写学校全称，不要填简称" />
+                <label class="maw-float-label" for="ma-school">学校全称 <span class="member-apply-widget-form-req">*</span></label>
+              </div>
             </div>
             <div class="member-apply-widget-form-row">
-              <label class="member-apply-widget-form-label" for="ma-displayName">账号名称 <span class="member-apply-widget-form-req">*</span></label>
-              <input class="member-apply-widget-form-input" id="ma-displayName" name="displayName" type="text" required maxlength="50" placeholder="2-50 字符" />
+              <div class="maw-field">
+                <input class="member-apply-widget-form-input" id="ma-displayName" name="displayName" type="text" required maxlength="50" placeholder="2-50 字符" />
+                <label class="maw-float-label" for="ma-displayName">账号名称 <span class="member-apply-widget-form-req">*</span></label>
+              </div>
             </div>
             <div class="member-apply-widget-form-row">
-              <label class="member-apply-widget-form-label" for="ma-qq">QQ号 <span class="member-apply-widget-form-req">*</span></label>
-              <input class="member-apply-widget-form-input" id="ma-qq" name="qq" type="text" inputmode="numeric" maxlength="12" placeholder="5-12 位数字" />
+              <div class="maw-field">
+                <input class="member-apply-widget-form-input" id="ma-qq" name="qq" type="text" inputmode="numeric" maxlength="12" placeholder="5-12 位数字" />
+                <label class="maw-float-label" for="ma-qq">QQ号 <span class="member-apply-widget-form-req">*</span></label>
+              </div>
               <div class="member-apply-widget-form-hint">审核结果发往 QQ 邮箱（QQ号@qq.com），仅管理员可见。</div>
             </div>
             <div class="member-apply-widget-form-row">
@@ -125,9 +133,11 @@
               <div class="member-apply-widget-form-hint" id="ma-groupHint"></div>
             </div>
             <div class="member-apply-widget-form-row" id="ma-captchaRow" hidden>
-              <label class="member-apply-widget-form-label" for="ma-captchaCode">图形验证码 <span class="member-apply-widget-form-req">*</span></label>
               <div class="member-apply-widget-captcha-row">
-                <input class="member-apply-widget-form-input" id="ma-captchaCode" name="captchaCode" type="text" maxlength="4" autocomplete="off" spellcheck="false" placeholder="4 位字符" />
+                <div class="maw-field">
+                  <input class="member-apply-widget-form-input" id="ma-captchaCode" name="captchaCode" type="text" maxlength="4" autocomplete="off" spellcheck="false" placeholder="4 位字符" />
+                  <label class="maw-float-label" for="ma-captchaCode">图形验证码 <span class="member-apply-widget-form-req">*</span></label>
+                </div>
                 <button type="button" class="member-apply-widget-captcha-btn" id="ma-captchaRefresh" title="换一张验证码" aria-label="换一张验证码">
                   <img id="ma-captchaImage" alt="图形验证码" width="132" height="40" />
                 </button>
@@ -135,9 +145,11 @@
               <div class="member-apply-widget-form-hint" id="ma-captchaHint">发邮件前需先填这项，用于限制发送频率、防止被恶意刷邮件</div>
             </div>
             <div class="member-apply-widget-form-row" id="ma-emailCodeRow">
-              <label class="member-apply-widget-form-label" for="ma-emailCode">邮箱验证码 <span class="member-apply-widget-form-req">*</span></label>
               <div class="member-apply-widget-captcha-row">
-                <input class="member-apply-widget-form-input" id="ma-emailCode" name="code" type="text" inputmode="numeric" maxlength="6" autocomplete="off" spellcheck="false" placeholder="6 位数字" />
+                <div class="maw-field">
+                  <input class="member-apply-widget-form-input" id="ma-emailCode" name="code" type="text" inputmode="numeric" maxlength="6" autocomplete="off" spellcheck="false" placeholder="6 位数字" />
+                  <label class="maw-float-label" for="ma-emailCode">邮箱验证码 <span class="member-apply-widget-form-req">*</span></label>
+                </div>
                 <button type="button" class="member-apply-widget-btn-mini" id="ma-sendCodeBtn"><span id="ma-sendCodeText">发送验证码</span></button>
               </div>
               <div class="member-apply-widget-form-hint" id="ma-codeHint">验证码将发送至你填写的 QQ 邮箱（QQ号@qq.com）</div>
@@ -321,8 +333,9 @@
 
         .member-apply-widget-captcha-btn img {
           display: block;
-          width: 132px;
-          height: 40px;
+          /* 原图 132×40，等比放大到 44 高，配 1px 边框凑满 46px 与输入框齐平 */
+          width: 145px;
+          height: 44px;
         }
 
         .member-apply-widget-form-label {
@@ -342,12 +355,66 @@
              不用 align-self:center：窄屏下 QQ 链接、验证码那两行会折成
              「输入框 + 按钮」上下两排，居中会让标签飘到两排中间去。 */
           line-height: 1.7;
-          margin-top: 8px;
+          /* 与统一后的控件高度 46px 垂直居中：(46 - 22) / 2 */
+          margin-top: 12px;
         }
 
-        .member-apply-widget-form-row .member-apply-widget-form-input {
+        /* ===== 浮动标签输入框 =====
+           空值时 label 落在框内文字位；聚焦或有值时缩小上浮到框顶。
+           外层 maw-field 负责定位，input 顶部留白给浮起的 label。 */
+        .maw-field {
+          position: relative;
           flex: 1 1 auto;
           min-width: 0;
+          display: flex;
+          align-items: stretch;
+        }
+
+        .member-apply-widget-form-row .maw-field > .member-apply-widget-form-input {
+          flex: 1 1 auto;
+          width: 100%;
+          min-width: 0;
+        }
+
+        .maw-float-label {
+          position: absolute;
+          left: 12px;
+          top: 50%;
+          transform: translateY(-50%);
+          transform-origin: left top;
+          font-size: 0.875rem;
+          color: var(--member-apply-widget-text-tertiary);
+          pointer-events: none;
+          user-select: none;
+          transition: top var(--member-apply-widget-transition-fast),
+                      transform var(--member-apply-widget-transition-fast),
+                      font-size var(--member-apply-widget-transition-fast),
+                      color var(--member-apply-widget-transition-fast);
+        }
+
+        .maw-field:focus-within > .maw-float-label,
+        .maw-field > input:not(:placeholder-shown) + .maw-float-label {
+          top: 3px;
+          transform: translateY(0) scale(0.78);
+          color: var(--member-apply-widget-primary);
+        }
+
+        /* 统一高度：输入框、下拉 trigger、行内按钮都 46px，观感与尺寸一致 */
+        .maw-field > .member-apply-widget-form-input {
+          height: 46px;
+          padding-top: 18px;
+          padding-bottom: 4px;
+          line-height: 1.4;
+        }
+
+        /* 空值未聚焦时占位文案让位给浮动 label，聚焦后显现为示例。
+           不写这条，空值态 label 与 placeholder 会叠在同一行。 */
+        .maw-field > .member-apply-widget-form-input::placeholder {
+          color: transparent;
+          transition: color var(--member-apply-widget-transition-fast);
+        }
+        .maw-field:focus-within > .member-apply-widget-form-input::placeholder {
+          color: var(--member-apply-widget-text-tertiary);
         }
 
         .member-apply-widget-form-req {
@@ -471,8 +538,8 @@
           display: flex;
           align-items: center;
           justify-content: center;
-          min-height: 36px;
-          padding: 0 10px;
+          height: 46px;
+          padding: 0 12px;
           border-radius: var(--member-apply-widget-radius-sm);
           background: var(--member-apply-widget-bg-primary);
           color: var(--member-apply-widget-text-primary);
@@ -499,7 +566,8 @@
           justify-content: space-between;
           gap: 8px;
           width: 100%;
-          padding: 7px 12px;
+          height: 46px;
+          padding: 0 12px;
           border: 1px solid var(--member-apply-widget-border-color);
           border-radius: var(--member-apply-widget-radius-sm);
           background: var(--member-apply-widget-bg-primary);
