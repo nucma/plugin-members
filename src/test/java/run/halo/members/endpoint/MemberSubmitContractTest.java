@@ -84,14 +84,26 @@ class MemberSubmitContractTest {
     }
 
     @Test
-    @DisplayName("验证码无效返回 400 problem+json")
-    void invalidCaptchaIsBadRequest() {
-        when(captchaService.verifyChallenge(any(), any())).thenReturn(false);
+    @DisplayName("邮箱验证码无效返回 400 problem+json")
+    void invalidApplyCodeIsBadRequest() {
+        // 0.0.58 起图形验证码只作发码闸门，提交阶段唯一的凭据是邮箱码。
+        when(codeService.verifyCode(any(), any())).thenReturn(false);
 
         submit()
             .expectStatus().isBadRequest()
             .expectBody().jsonPath("$.type").isEqualTo(
-                "https://halo.run/probs/invalid-member-application-captcha");
+                "https://halo.run/probs/invalid-member-application");
+    }
+
+    @Test
+    @DisplayName("图形验证码无效不再阻塞提交（只作发码闸门）")
+    void invalidCaptchaDoesNotBlockSubmit() {
+        // widget 提交不回传图码且图码已在发码步骤消费；提交端不得再校验它，
+        // 否则开启 enableSubmitCaptcha 的站点所有申请都会被 400 拒绝。
+        when(captchaService.verifyChallenge(any(), any())).thenReturn(false);
+        when(memberService.submitMember(any())).thenReturn(Mono.empty());
+
+        submit().expectStatus().is2xxSuccessful();
     }
 
     @Test
@@ -174,7 +186,7 @@ class MemberSubmitContractTest {
     @Test
     @DisplayName("错误响应使用 application/problem+json")
     void errorUsesProblemJsonContentType() {
-        when(captchaService.verifyChallenge(any(), any())).thenReturn(false);
+        when(codeService.verifyCode(any(), any())).thenReturn(false);
 
         submit().expectHeader().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON);
     }

@@ -314,8 +314,10 @@ public class MemberEndpoint implements CustomEndpoint {
                 .then(performRateLimitCheck(request, config, "submit"))
                 .then(request.bodyToMono(MemberSubmitRequest.class)
                     .switchIfEmpty(Mono.error(new IllegalArgumentException("提交内容不能为空")))
-                    .flatMap(body -> requireValidCaptcha(config, body)
-                        .then(requireValidApplyCode(config, body))
+                    // 图形验证码是「发码闸门」：在 send-apply-code 端点已校验并一次性消费，
+                    // 提交阶段不再二次校验（widget 提交只带邮箱码，二次校验会让所有申请被 400 拒绝）。
+                    // 真正的提交凭据是发到 QQ 邮箱的 6 位邮箱码，仍由 requireValidApplyCode 校验。
+                    .flatMap(body -> requireValidApplyCode(config, body)
                         .thenReturn(body))))
             .flatMap(memberService::submitMember)
             .flatMap(member -> {
@@ -406,7 +408,13 @@ public class MemberEndpoint implements CustomEndpoint {
 
     /**
      * 校验并消费图形验证码；关闭验证码时直接放行，保证既有集成方式可继续使用。
+     *
+     * @deprecated 提交阶段不再使用：图形验证码自 0.0.58 起只作为 send-apply-code 的
+     *     「发码闸门」，在那一步已校验并消费；提交阶段唯一的凭据是邮箱验证码。
+     *     保留方法体仅为存档，勿在 submitMember 中重新接入——会导致所有走 widget 的
+     *     申请被 400 拒绝（widget 提交不回传图码，且图码已被发码步骤消费）。
      */
+    @Deprecated
     private Mono<Void> requireValidCaptcha(SettingConfigMember.BasicConfig config,
         MemberSubmitRequest request) {
         return Mono.<Void>fromRunnable(() -> {

@@ -1,5 +1,6 @@
 package run.halo.members.service;
 
+import java.time.DateTimeException;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneId;
@@ -120,8 +121,7 @@ public class StudentCountService {
                         var due = snapshot.entries().stream()
                             .filter(e -> "ai".equals(e.mode()))
                             .filter(e -> "PENDING".equals(e.status()) || "FAILED".equals(e.status()))
-                            .filter(e -> e.nextRunAt() == null || e.nextRunAt().isEmpty()
-                                || !Instant.parse(e.nextRunAt()).isAfter(now))
+                            .filter(e -> isDue(e.nextRunAt(), now))
                             .findFirst().orElse(null);
                         return due == null ? Mono.empty() : runOne(snapshot, due, config);
                     });
@@ -513,5 +513,20 @@ public class StudentCountService {
             return "";
         }
         return message.length() > MAX_ERROR_LENGTH ? message.substring(0, MAX_ERROR_LENGTH) : message;
+    }
+
+    /**
+     * 判断重算任务是否到期。空值视为立即到期；脏的 nextRunAt 也按到期处理，
+     * 避免一条坏数据让整条 AI 重算队列永久停摆（与 AffinityIncrementalService.dueAt 同口径）。
+     */
+    private static boolean isDue(String nextRunAt, Instant now) {
+        if (nextRunAt == null || nextRunAt.isEmpty()) {
+            return true;
+        }
+        try {
+            return !Instant.parse(nextRunAt).isAfter(now);
+        } catch (DateTimeException e) {
+            return true;
+        }
     }
 }

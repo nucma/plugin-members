@@ -136,20 +136,20 @@ const handleSave = async () => {
             class="border-b border-gray-100 align-middle transition-colors hover:bg-gray-50/70"
           >
             <td class="py-2.5 pr-3">
-              <input v-model="row.school" class="w-full rounded border-gray-300 text-sm" placeholder="成员档案里的学校全称" />
+              <input v-model="row.school" class=":uno: h-9 w-full rounded-md bg-white px-2.5 text-sm outline-none transition-colors focus:border-blue-500" style="border: 1px solid #d1d5db" placeholder="成员档案里的学校全称" />
             </td>
             <td class="py-2.5 pr-3">
-              <input v-model="row.host" class="w-full rounded border-gray-300 text-sm" placeholder="主办校全称" />
+              <input v-model="row.host" class=":uno: h-9 w-full rounded-md bg-white px-2.5 text-sm outline-none transition-colors focus:border-blue-500" style="border: 1px solid #d1d5db" placeholder="主办校全称" />
             </td>
             <td class="py-2.5 pr-3">
-              <select v-model="row.kind" class="w-full rounded border-gray-300 text-sm">
+              <select v-model="row.kind" class=":uno: h-9 w-full rounded-md bg-white px-2.5 text-sm outline-none transition-colors focus:border-blue-500" style="border: 1px solid #d1d5db">
                 <option v-for="option in kindOptions" :key="option.value" :value="option.value">
                   {{ option.label }}
                 </option>
               </select>
             </td>
             <td class="py-2.5 pr-3">
-              <input v-model="row.note" class="w-full rounded border-gray-300 text-sm" placeholder="可选" />
+              <input v-model="row.note" class=":uno: h-9 w-full rounded-md bg-white px-2.5 text-sm outline-none transition-colors focus:border-blue-500" style="border: 1px solid #d1d5db" placeholder="可选" />
             </td>
             <td class="py-2.5 text-right">
               <VButton size="xs" type="secondary" @click="removeRow(index)">

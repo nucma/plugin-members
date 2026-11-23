@@ -58,6 +58,7 @@ public class ManualLinkEndpoint implements CustomEndpoint {
     /** 保存：仅登录用户可用。未登录一律 403。 */
     private Mono<ServerResponse> save(ServerRequest request) {
         return request.principal()
+            .filter(principal -> !"anonymousUser".equals(principal.getName()))
             .flatMap(principal -> request.bodyToMono(Payload.class)
                 .flatMap(payload -> store.save(payload.links() == null ? List.of() : payload.links()))
                 .flatMap(this::json))

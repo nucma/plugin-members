@@ -1,6 +1,6 @@
 {
   "name": "@halo-dev/plugin-members-console",
-"version": "0.0.53",
+"version": "0.0.58",
   "type": "module",
   "scripts": {
     "dev": "node ./scripts/run-pnpm-package-bin.mjs @rsbuild/core bin/rsbuild.js build --env-mode development --watch",
