@@ -122,10 +122,9 @@
               <div class="member-apply-widget-form-hint">审核结果发往 QQ 邮箱（QQ号@qq.com），仅管理员可见。</div>
             </div>
             <div class="member-apply-widget-form-row">
-              <label class="member-apply-widget-form-label" for="ma-groupName">申请分组 <span class="member-apply-widget-form-req">*</span></label>
               <div class="member-apply-widget-select" id="ma-groupName-wrap">
                 <button type="button" class="member-apply-widget-select-trigger" id="ma-groupName-trigger" aria-haspopup="listbox" aria-expanded="false">
-                  <span class="member-apply-widget-select-value" id="ma-groupName-label">请选择分组</span>
+                  <span class="member-apply-widget-select-value" id="ma-groupName-label">选择分组</span>
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
                 </button>
                 <div class="member-apply-widget-select-menu" id="ma-groupName-menu" role="listbox" hidden></div>
@@ -139,7 +138,7 @@
               <div class="member-apply-widget-captcha-row">
                 <div class="maw-field">
                   <input class="member-apply-widget-form-input" id="ma-emailCode" name="code" type="text" inputmode="numeric" maxlength="6" autocomplete="off" spellcheck="false" placeholder="6 位数字" />
-                  <label class="maw-float-label" for="ma-emailCode">邮箱验证码 <span class="member-apply-widget-form-req">*</span></label>
+                  <label class="maw-float-label" for="ma-emailCode">验证码 <span class="member-apply-widget-form-req">*</span></label>
                 </div>
                 <button type="button" class="member-apply-widget-btn-mini" id="ma-sendCodeBtn"><span id="ma-sendCodeText">发送验证码</span></button>
               </div>
@@ -415,6 +414,25 @@
                       color var(--member-apply-widget-transition-fast);
         }
 
+        /* 主申请表单的浮动标签统一占 4 字符宽（1 汉字约 1em），文字两端对齐。
+           限定在 #memberApplyForm 内：安全验证弹窗的「图形验证码」是 5 字，
+           不适合 4 字符宽，保持它的自然宽度。
+           text-align-last 必须单独写，否则单行标签不会被拉开。 */
+        #memberApplyForm .maw-float-label {
+          width: 4em;
+          text-align: justify;
+          text-align-last: justify;
+          white-space: nowrap;
+        }
+        /* 必填星号脱离文字流、统一贴在 4 字符文字区右侧：
+           否则「学校全称 *」「账号名称 *」本身 4 字已满 4em，星号会溢出，
+           比 2/3 字标签的星号偏右，落在两列而不是一条竖线上。 */
+        #memberApplyForm .maw-float-label > .member-apply-widget-form-req {
+          position: absolute;
+          right: -0.9em;
+          top: 0;
+        }
+
         .maw-field:focus-within > .maw-float-label,
         .maw-field > input:not(:placeholder-shown) + .maw-float-label {
           top: 3px;
@@ -670,7 +688,8 @@
           color: var(--member-apply-widget-text-tertiary);
           /* 说明文字两行时原来行距 1.4 挤成一坨，放到 1.55 */
           line-height: 1.55;
-          margin-left: 100px;
+          /* 列标题已删、输入框撑满整行，提示改为与输入框左对齐，不再首行缩进 */
+          margin-left: 0;
         }
 
         .member-apply-widget-form-hint.is-success { color: #16a34a; }
@@ -804,6 +823,30 @@
             flex: 0 0 auto;
           }
         }
+
+        /* 跟手放大镜：手指按住输入框滑动时浮出，位置由 JS 用 transform 更新。
+           与主题端共用 .nucma-input-lens 类名和全局绑定标记，避免重复弹两个。 */
+        .nucma-input-lens {
+          position: fixed;
+          left: 0;
+          top: 0;
+          z-index: 2147483000;
+          width: 264px;
+          height: 96px;
+          border: 2px solid var(--member-apply-widget-primary, #D13E43);
+          border-radius: 14px;
+          background: var(--member-apply-widget-bg-primary, #ffffff);
+          box-shadow: 0 12px 34px rgba(0,0,0,0.28), 0 2px 8px rgba(0,0,0,0.14);
+          opacity: 0;
+          visibility: hidden;
+          pointer-events: none;
+          overflow: hidden;
+          transform: translate3d(-9999px, -9999px, 0);
+          transition: opacity 0.1s ease, visibility 0.1s ease;
+          will-change: transform, opacity;
+        }
+        .nucma-input-lens.is-visible { opacity: 1; visibility: visible; }
+        .nucma-input-lens > canvas { display: block; width: 100%; height: 100%; }
       </style>
     `;
 
@@ -929,7 +972,7 @@
       if (opt && opt.value === value) text = opt.textContent || opt.value;
     }
     if (groupLabel) {
-      groupLabel.textContent = text || '请选择分组';
+      groupLabel.textContent = text || '选择分组';
       groupLabel.classList.toggle('is-placeholder', !text);
     }
     // 同步菜单选中态
@@ -1280,7 +1323,7 @@
 
     var emailCode = emailCodeInput ? emailCodeInput.value.trim() : '';
     if (emailCodeRequired && !/^\d{6}$/.test(emailCode)) {
-      setCodeHint('请填写 6 位邮箱验证码（点「发送验证码」获取）。', 'error');
+      setCodeHint('请填写 6 位验证码（点「发送验证码」获取）。', 'error');
       if (emailCodeInput) emailCodeInput.focus();
       return;
     }
@@ -1320,7 +1363,7 @@
             emailCodeInput.focus();
           }
           emailCodeSent = false;
-          setCodeHint('邮箱验证码未通过校验，请重新发送后填写。', 'error');
+          setCodeHint('验证码未通过校验，请重新发送后填写。', 'error');
         }
       })
       .finally(function() {
@@ -2002,5 +2045,141 @@
       window.MemberApplyWidget.close();
     }
   });
+
+  // ===== 移动端输入框跟手放大镜 =====
+  // 主题 main.js 也带同款实现，两端共用 window.__nucmaInputMagnifierReady；
+  // 谁先加载谁绑定，且都是 document 级事件委托，覆盖 widget 弹窗内的输入框。
+  (function initInputMagnifier() {
+    if (window.__nucmaInputMagnifierReady) return;
+    window.__nucmaInputMagnifierReady = true;
+
+    var LENS_W = 264, LENS_H = 96, ZOOM = 2;
+    var lens = null, ctx = null, state = null, lastPoint = null, raf = 0;
+
+    function isTextControl(el) {
+      if (!el || el.nodeType !== 1) return false;
+      if (el.tagName !== 'INPUT' && el.tagName !== 'TEXTAREA') return false;
+      if (el.disabled || el.readOnly) return false;
+      var type = (el.type || 'text').toLowerCase();
+      if (type === 'hidden' || type === 'checkbox' || type === 'radio' ||
+          type === 'file' || type === 'range' || type === 'color' ||
+          type === 'submit' || type === 'button' || type === 'reset' || type === 'image') return false;
+      return true;
+    }
+    function fontOf(input, size) {
+      var cs = window.getComputedStyle(input);
+      return cs.fontStyle + ' ' + cs.fontWeight + ' ' + size + 'px ' + cs.fontFamily;
+    }
+    function ensureLens() {
+      if (lens) return;
+      lens = document.createElement('div');
+      lens.className = 'nucma-input-lens';
+      lens.setAttribute('aria-hidden', 'true');
+      var canvas = document.createElement('canvas');
+      lens.appendChild(canvas);
+      (document.body || document.documentElement).appendChild(lens);
+      ctx = canvas.getContext('2d');
+      var dpr = Math.min(window.devicePixelRatio || 1, 3);
+      canvas.width = Math.round(LENS_W * dpr);
+      canvas.height = Math.round(LENS_H * dpr);
+      canvas.style.width = LENS_W + 'px';
+      canvas.style.height = LENS_H + 'px';
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+    function locate(input, x, y) {
+      var cs = window.getComputedStyle(input);
+      var rect = input.getBoundingClientRect();
+      var fontPx = parseFloat(cs.fontSize) || 16;
+      ctx.font = fontOf(input, fontPx);
+      var borderL = parseFloat(cs.borderLeftWidth) || 0;
+      var borderT = parseFloat(cs.borderTopWidth) || 0;
+      var borderR = parseFloat(cs.borderRightWidth) || 0;
+      var padL = parseFloat(cs.paddingLeft) || 0;
+      var padT = parseFloat(cs.paddingTop) || 0;
+      var padR = parseFloat(cs.paddingRight) || 0;
+      var text = input.value || '';
+      if (input.tagName === 'TEXTAREA') {
+        var lhRaw = parseFloat(cs.lineHeight);
+        var lineH = isFinite(lhRaw) && lhRaw > 0 ? lhRaw : fontPx * 1.5;
+        var localY = y - rect.top - borderT - padT + (input.scrollTop || 0);
+        var lines = text.split('\n');
+        var line = Math.floor(localY / lineH);
+        line = Math.max(0, Math.min(lines.length - 1, line));
+        text = lines[line] || '';
+      }
+      var contentW = (input.clientWidth || rect.width) - borderL - borderR - padL - padR;
+      var textW = ctx.measureText(text).width;
+      var originX = rect.left + borderL + padL;
+      if (cs.textAlign === 'right' || cs.textAlign === 'end') originX += Math.max(0, contentW - textW);
+      else if (cs.textAlign === 'center') originX += Math.max(0, (contentW - textW) / 2);
+      var localX = x - originX + (input.scrollLeft || 0);
+      var chars = Array.from(text);
+      var idx = 0, acc = 0;
+      for (var i = 0; i < chars.length; i++) {
+        var w = ctx.measureText(chars[i]).width;
+        if (acc + w / 2 >= localX) { idx = i; break; }
+        acc += w; idx = i + 1;
+      }
+      return { input: input, chars: chars, index: idx, fontPx: fontPx, color: cs.color };
+    }
+    function render(x, y) {
+      if (!state || !ctx) return;
+      ctx.clearRect(0, 0, LENS_W, LENS_H);
+      ctx.font = fontOf(state.input, state.fontPx * ZOOM);
+      ctx.fillStyle = state.color || '#111';
+      ctx.textBaseline = 'middle';
+      ctx.textAlign = 'left';
+      var cx = LENS_W / 2;
+      var beforeW = ctx.measureText(state.chars.slice(0, state.index).join('')).width;
+      ctx.fillText(state.chars.join(''), cx - beforeW, LENS_H / 2 + 1);
+      var rootCs = window.getComputedStyle(document.documentElement);
+      var accent = rootCs.getPropertyValue('--primary').trim() || '#D13E43';
+      ctx.strokeStyle = accent;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(cx, 12);
+      ctx.lineTo(cx, LENS_H - 12);
+      ctx.stroke();
+      var left = Math.max(8, Math.min(window.innerWidth - LENS_W - 8, x - LENS_W / 2));
+      var top = y - LENS_H - 24;
+      if (top < 8) top = y + 28;
+      lens.style.transform = 'translate3d(' + left + 'px,' + top + 'px,0)';
+      lens.classList.add('is-visible');
+    }
+    function update() {
+      if (!state || !lastPoint) return;
+      state = locate(state.input, lastPoint.x, lastPoint.y);
+      render(lastPoint.x, lastPoint.y);
+    }
+    function hide() {
+      state = null; lastPoint = null;
+      if (raf) { window.cancelAnimationFrame(raf); raf = 0; }
+      if (lens) lens.classList.remove('is-visible');
+    }
+    function onStart(e) {
+      var t = e.touches && e.touches[0];
+      if (!t) return;
+      var el = document.elementFromPoint(t.clientX, t.clientY);
+      if (!isTextControl(el)) { hide(); return; }
+      ensureLens();
+      state = { input: el };
+      lastPoint = { x: t.clientX, y: t.clientY };
+      update();
+    }
+    function onMove(e) {
+      if (!state) return;
+      var t = e.touches && e.touches[0];
+      if (!t) return;
+      lastPoint = { x: t.clientX, y: t.clientY };
+      if (raf) return;
+      raf = window.requestAnimationFrame(function() { raf = 0; update(); });
+    }
+    var opts = { passive: true, capture: true };
+    document.addEventListener('touchstart', onStart, opts);
+    document.addEventListener('touchmove', onMove, opts);
+    document.addEventListener('touchend', hide, opts);
+    document.addEventListener('touchcancel', hide, opts);
+    window.addEventListener('blur', hide);
+  })();
 
 })(window);

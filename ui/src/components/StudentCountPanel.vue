@@ -167,10 +167,10 @@ const handleRefresh = async (school?: string) => {
           >
             <td class="py-2.5 pr-3">{{ row.school }}</td>
             <td class="py-2.5 pr-3">
-              <input v-model="row.count" type="number" min="0" class="w-24 rounded border-gray-300 text-sm" />
+              <input v-model="row.count" type="number" min="0" class=":uno: h-9 w-28 rounded-md bg-white px-2.5 text-sm outline-none transition-colors focus:border-blue-500" style="border: 1px solid #d1d5db" />
             </td>
             <td class="py-2.5 pr-3">
-              <input v-model="row.ai" type="checkbox" class="rounded border-gray-300" />
+              <input v-model="row.ai" type="checkbox" class=":uno: h-4 w-4 rounded border-gray-300 accent-blue-600" />
             </td>
             <td class="py-2.5 pr-3">
               <span class="text-xs text-gray-600">
