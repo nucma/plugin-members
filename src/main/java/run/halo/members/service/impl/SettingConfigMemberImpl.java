@@ -75,6 +75,9 @@ public class SettingConfigMemberImpl implements SettingConfigMember {
             ? notificationConfig.isSendEmail() : basic.isSendEmail());
         config.setAdminEmail(notificationConfig != null
             ? notificationConfig.getAdminEmail() : basic.getAdminEmail());
+        // supportEmail 的设置项在 notification 组，必须从这里读；老配置没有这个键时留空。
+        config.setSupportEmail(notificationConfig != null
+            ? notificationConfig.getSupportEmail() : "");
 
         var securityConfig = security.orElse(null);
         config.setEnableRateLimit(securityConfig != null

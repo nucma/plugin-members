@@ -366,3 +366,23 @@ spec:
     - name: code
       type: string
       description: "验证码"
+
+---
+
+apiVersion: notification.halo.run/v1alpha1
+kind: ReasonType
+metadata:
+  name: user-member-apply-code
+spec:
+  displayName: "成员加入申请验证码"
+  description: "向新成员填写的 QQ 邮箱发送加入申请验证码"
+  properties:
+    - name: email
+      type: string
+      description: "收件邮箱"
+    - name: displayName
+      type: string
+      description: "成员姓名"
+    - name: code
+      type: string
+      description: "验证码"
