@@ -55,6 +55,29 @@ class PluginApplicationTest {
     }
 
     @Test
+    @DisplayName("验证码邮件标题直接带码，收件通知里不用点开邮件")
+    void codeMailsShowCodeInSubject() throws IOException {
+        var templates = resource("/extensions/notification-templates.yaml");
+        for (var name : List.of("template-user-member-withdraw-code",
+            "template-user-member-apply-code", "template-user-member-claim-code")) {
+            var doc = "";
+            for (var candidate : templates.split("\\n---\\s*\\n")) {
+                if (candidate.contains("name: " + name)) {
+                    doc = candidate;
+                    break;
+                }
+            }
+            assertTrue(doc.contains("[(${code})]") && doc.contains("title:"),
+                name + " 的标题必须带验证码");
+            var hasCodeInTitle = doc.lines()
+                .filter(line -> line.trim().startsWith("title:"))
+                .anyMatch(line -> line.contains("[(${code})]"));
+            assertTrue(hasCodeInTitle,
+                name + " 的 title 字段本身要带验证码，不能只在正文里");
+        }
+    }
+
+    @Test
     @DisplayName("每个发信 reasonType 都有 ReasonType 与通知模板声明")
     void everyMailReasonHasDeclarationAndTemplate() throws IOException {
         var declared = names("/extensions/notification.yaml", "ReasonType");

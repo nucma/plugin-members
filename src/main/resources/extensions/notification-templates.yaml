@@ -51,7 +51,7 @@ spec:
     reasonType: user-member-withdraw-code
     language: default
   template:
-    title: "您的成员下架验证码"
+    title: "您的成员下架验证码 [(${code})]"
     rawBody: |
       您的成员下架验证码为：[(${code})]
       验证码有效期为 5 分钟，请勿向他人透露。
@@ -77,7 +77,7 @@ spec:
     reasonType: user-member-apply-code
     language: default
   template:
-    title: "您的成员加入申请验证码"
+    title: "您的成员加入申请验证码 [(${code})]"
     rawBody: |
       您的成员加入申请验证码为：[(${code})]
       验证码有效期为 5 分钟，请勿向他人透露。
@@ -407,7 +407,7 @@ spec:
     reasonType: user-member-claim-code
     language: default
   template:
-    title: "你的 QQ 链接补全验证码"
+    title: "你的 QQ 链接补全验证码 [(${code})]"
     rawBody: |
       [(${displayName})]，你好：
       你的验证码为：[(${code})]
