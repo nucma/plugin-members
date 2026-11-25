@@ -301,6 +301,8 @@ public interface SettingConfigMember {
         private String adminUsername = "admin";
         private boolean sendEmail;
         private String adminEmail = "";
+        /** 下架申请抄送邮箱，设置页就在这个组里；不声明会永远读到默认值。 */
+        private String supportEmail = "";
     }
 
     @Data

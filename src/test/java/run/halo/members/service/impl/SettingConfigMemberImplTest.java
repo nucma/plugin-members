@@ -10,9 +10,24 @@ import org.junit.jupiter.api.Test;
 import run.halo.members.service.SettingConfigMember.AffinityGroupConfig;
 import run.halo.members.service.SettingConfigMember.BasicGroupConfig;
 import run.halo.members.service.SettingConfigMember.ClaimGroupConfig;
+import run.halo.members.service.SettingConfigMember.NotificationGroupConfig;
 import run.halo.members.service.SettingConfigMember.VerificationGroupConfig;
 
 class SettingConfigMemberImplTest {
+
+    @Test
+    @DisplayName("客服邮箱按 notification 组读取，老配置回退 basic")
+    void supportEmailIsReadFromNotificationGroup() {
+        var notification = new NotificationGroupConfig();
+        notification.setSupportEmail("support@nucma.cn");
+
+        var config = SettingConfigMemberImpl.merge(new BasicGroupConfig(),
+            Optional.of(notification), Optional.empty(), Optional.empty(), Optional.empty(),
+            Optional.empty(), Optional.empty(), Optional.empty());
+
+        assertEquals("support@nucma.cn", config.getSupportEmail(),
+            "设置页把 supportEmail 写在 notification 组，读取端必须同组");
+    }
 
     @Test
     @DisplayName("新验证策略组的值优先生效")

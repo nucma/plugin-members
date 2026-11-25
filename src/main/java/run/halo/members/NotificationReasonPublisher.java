@@ -83,9 +83,10 @@ public class NotificationReasonPublisher {
             && StringUtils.isNotBlank(config.getAdminUsername());
         boolean emailAdmin = config.isSendEmail() && StringUtils.isNotBlank(config.getAdminEmail());
         if (notifyAdmin || emailAdmin) {
-            adminMemberSubmitNoticeReasonPublisher.publishReasonBy(member,
-                StringUtils.defaultString(config.getAdminUsername()),
-                StringUtils.defaultString(config.getAdminEmail()));
+            publishQuietly("管理员提交通知", member.getMetadata().getName(), () ->
+                adminMemberSubmitNoticeReasonPublisher.publishReasonBy(member,
+                    StringUtils.defaultString(config.getAdminUsername()),
+                    StringUtils.defaultString(config.getAdminEmail())));
         }
 
         var status = member.getSpec().getStatus();
@@ -93,7 +94,17 @@ public class NotificationReasonPublisher {
         String email = EmailUtils.resolveEmail(member.getSpec().getEmail(),
             member.getSpec().getQq());
         if (config.isSendEmail() && StringUtils.isNotEmpty(email) && "PENDING".equals(status)) {
-            userMemberSubmitNoticeReasonPublisher.publishReasonBy(member, email);
+            publishQuietly("用户提交通知", member.getMetadata().getName(), () ->
+                userMemberSubmitNoticeReasonPublisher.publishReasonBy(member, email));
+        }
+    }
+
+    /** 管理员与用户是两封独立邮件，任何一封失败都不能挡住另一封。 */
+    private void publishQuietly(String label, String memberName, Runnable publish) {
+        try {
+            publish.run();
+        } catch (Exception error) {
+            log.warn("{}投递失败（member={}）: {}", label, memberName, error.toString());
         }
     }
 
@@ -124,13 +135,34 @@ public class NotificationReasonPublisher {
 
         String status = member.getSpec().getStatus();
         var annotations = MetadataUtil.nullSafeAnnotations(markedMember.get());
-        if ("REJECTED".equals(status)
-            && REVIEW_ACTION_OFFLINE.equals(annotations.get(REVIEW_ACTION))) {
-            reviewMemberOfflineNoticeReasonPublisher.publishReasonBy(markedMember.get(), email);
-        } else if ("REJECTED".equals(status)) {
-            reviewMemberRejectNoticeReasonPublisher.publishReasonBy(markedMember.get(), email);
-        } else {
-            reviewMemberSubmitNoticeReasonPublisher.publishReasonBy(markedMember.get(), email);
+        try {
+            if ("REJECTED".equals(status)
+                && REVIEW_ACTION_OFFLINE.equals(annotations.get(REVIEW_ACTION))) {
+                reviewMemberOfflineNoticeReasonPublisher.publishReasonBy(markedMember.get(), email);
+            } else if ("REJECTED".equals(status)) {
+                reviewMemberRejectNoticeReasonPublisher.publishReasonBy(markedMember.get(), email);
+            } else {
+                reviewMemberSubmitNoticeReasonPublisher.publishReasonBy(markedMember.get(), email);
+            }
+        } catch (Exception error) {
+            // 标记是发信前置的防重闸门；投递失败必须回滚，否则这次通知永远不会被重试。
+            rollbackReviewNotified(member.getMetadata().getName());
+            throw error;
+        }
+    }
+
+    /** 发信失败时撤销已通知标记，让下一次审核事件能够重试投递。 */
+    private void rollbackReviewNotified(String name) {
+        var current = client.fetch(Member.class, name);
+        if (current.isEmpty()) {
+            return;
+        }
+        var member = current.get();
+        var annotations = MetadataUtil.nullSafeAnnotations(member);
+        if (reviewNotificationMarker(member).equals(annotations.get(MARK_AS_NOTIFIED))) {
+            annotations.remove(MARK_AS_NOTIFIED);
+            client.update(member);
+            log.info("审核通知投递失败，已回滚已通知标记: {}", name);
         }
     }
 
