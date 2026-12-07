@@ -17,6 +17,9 @@ spec:
       分组：[(${groupName})]
       当前状态：[(${autoApproved ? '已自动通过' : '待审核'})]
       审核入口：[(${reviewUrl})]
+      [(${approveUrl != null and approveUrl != '' ? '通过申请（免登录）：' + approveUrl : ''})]
+      [(${rejectUrl != null and rejectUrl != '' ? '驳回申请（免登录）：' + rejectUrl : ''})]
+      注：免登录链接只能使用一次；点开是审核页，页面上再确认才会生效。
     htmlBody: |
       <div style="max-width:640px;margin:0 auto;color:#172033;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','Microsoft YaHei',sans-serif;line-height:1.7;">
         <div style="border:1px solid #e5e7eb;border-radius:8px;overflow:hidden;background:#fff;">
@@ -37,6 +40,14 @@ spec:
               <tr th:if="${description != null and description != ''}"><td style="padding:8px 0;color:#64748b;vertical-align:top;">说明</td><td style="padding:8px 0;" th:text="${description}"></td></tr>
             </table>
             <p style="margin:20px 0 0;"><a th:href="${reviewUrl}" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:9px 16px;border-radius:6px;background:#2563eb;color:#fff;text-decoration:none;font-weight:600;">前往审核</a></p>
+            <div th:if="${approveUrl != null and approveUrl != ''}" style="margin-top:18px;padding:14px 16px;border-radius:8px;background:#f8fafc;border-left:4px solid #2563eb;">
+              <div style="font-size:13px;color:#475569;font-weight:600;">也可以直接在邮件里处理（免登录，每个链接只能用一次）</div>
+              <div style="margin-top:10px;">
+                <a th:href="${approveUrl}" target="_blank" rel="noopener noreferrer" style="display:inline-block;margin:0 8px 8px 0;padding:10px 18px;border-radius:8px;background:#c8323a;color:#fff;text-decoration:none;font-weight:600;font-size:14px;">通过申请</a>
+                <a th:href="${rejectUrl}" target="_blank" rel="noopener noreferrer" style="display:inline-block;margin:0 0 8px 0;padding:10px 18px;border-radius:8px;background:#fff;color:#3f4756;border:1px solid #d7dce4;text-decoration:none;font-weight:600;font-size:14px;">驳回申请</a>
+              </div>
+              <p style="margin:6px 0 0;font-size:12px;color:#94a3b8;line-height:1.6;">点开是审核页，页面上再确认才会生效（避免邮件客户端预取链接直接执行）。驳回需填写理由，会发给申请人。</p>
+            </div>
           </div>
         </div>
       </div>

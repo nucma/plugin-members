@@ -83,10 +83,13 @@ public class NotificationReasonPublisher {
             && StringUtils.isNotBlank(config.getAdminUsername());
         boolean emailAdmin = config.isSendEmail() && StringUtils.isNotBlank(config.getAdminEmail());
         if (notifyAdmin || emailAdmin) {
+            // token 明文由 MemberReconciler 随事件传入，只写进邮件；库里只有摘要。
+            // 自动通过的申请没有 token，管理员通知照常发出。
+            String reviewToken = event.getReviewToken();
             publishQuietly("管理员提交通知", member.getMetadata().getName(), () ->
                 adminMemberSubmitNoticeReasonPublisher.publishReasonBy(member,
                     StringUtils.defaultString(config.getAdminUsername()),
-                    StringUtils.defaultString(config.getAdminEmail())));
+                    StringUtils.defaultString(config.getAdminEmail()), reviewToken));
         }
 
         var status = member.getSpec().getStatus();
@@ -239,9 +242,22 @@ public class NotificationReasonPublisher {
         private final ExternalLinkProcessor externalLinkProcessor;
 
         public void publishReasonBy(Member member, String adminUsername, String adminEmail) {
+            publishReasonBy(member, adminUsername, adminEmail, "");
+        }
+
+        public void publishReasonBy(Member member, String adminUsername, String adminEmail, String reviewToken) {
             String url = externalLinkProcessor.processLink("/console/members");
             var spec = member.getSpec();
             String memberEmail = EmailUtils.resolveEmail(spec.getEmail(), spec.getQq());
+            String reviewBase = "";
+            if (StringUtils.isNotBlank(reviewToken)) {
+                reviewBase = "/apis/api.plugin.halo.run/v1alpha1/plugins/PluginMembers/submit/review?token="
+                    + java.net.URLEncoder.encode(reviewToken, java.nio.charset.StandardCharsets.UTF_8);
+            }
+            final String approveUrl = StringUtils.isBlank(reviewBase)
+                ? "" : externalLinkProcessor.processLink(reviewBase + "&action=approve");
+            final String rejectUrl = StringUtils.isBlank(reviewBase)
+                ? "" : externalLinkProcessor.processLink(reviewBase + "&action=reject");
 
             var reasonSubject = Reason.Subject.builder()
                 .apiVersion(member.getApiVersion())
@@ -263,6 +279,8 @@ public class NotificationReasonPublisher {
                         .groupName(spec.getGroupName())
                         .autoApproved("APPROVED".equals(spec.getStatus()))
                         .reviewUrl(url)
+                        .approveUrl(approveUrl)
+                        .rejectUrl(rejectUrl)
                         .website(spec.getWebsite() != null ? spec.getWebsite() : "")
                         .description(spec.getDescription() != null ? spec.getDescription() : "")
                         .build();
@@ -275,7 +293,7 @@ public class NotificationReasonPublisher {
         @Builder
         record AdminReasonData(String adminUsername, String adminEmail, String email, String displayName, String school,
                           String qq, String groupName, Boolean autoApproved,
-                          String reviewUrl, String website, String description) {
+                          String reviewUrl, String approveUrl, String rejectUrl, String website, String description) {
         }
     }
 
