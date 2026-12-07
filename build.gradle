@@ -6,7 +6,7 @@ plugins {
 }
 
 group 'run.halo.members'
-version '0.0.64'
+version '0.0.67'
 
 repositories {
     maven { url 'https://maven.aliyun.com/repository/public' }
@@ -154,6 +154,7 @@ tasks.register('verifySecurityContracts') {
         ['console.api.member.plugin.halo.run', 'resources: [ "members" ]',
          'resources: [ "membersubmits/submit", "membersubmits/captcha", "membersubmits/send-apply-code" ]',
          'resources: [ "plugins/membersubmits" ]', 'resourceNames: [ "PluginMembers" ]',
+         'resources: [ "plugins/submit" ]',
          'resources: [ "members/statistics" ]',
          'resources: [ "members/withdraw-requests" ]',
          'resources: [ "members/withdraw-approve", "members/withdraw-reject" ]',

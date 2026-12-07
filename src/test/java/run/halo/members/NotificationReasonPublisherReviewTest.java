@@ -8,6 +8,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -104,10 +105,23 @@ class NotificationReasonPublisherReviewTest {
         var member = member("PENDING");
         when(settingConfigMember.getBasicConfig()).thenReturn(Mono.just(config()));
         doThrow(new RuntimeException("admin notifier down")).when(adminPublisher)
-            .publishReasonBy(any(), anyString(), anyString());
+            .publishReasonBy(any(), anyString(), anyString(), anyString());
 
         assertDoesNotThrow(() -> publisher().onMemberSubmitted(new MemberEvent(this, member)));
 
         verify(userPublisher).publishReasonBy(eq(member), eq("12345678@qq.com"));
+    }
+
+    @Test
+    void 事件里的审核令牌明文只交给管理员通知() {
+        var member = member("PENDING");
+        String token = "member-1.ABCDEF";
+        when(settingConfigMember.getBasicConfig()).thenReturn(Mono.just(config()));
+
+        publisher().onMemberSubmitted(new MemberEvent(this, member, token));
+
+        verify(client, never()).update(any());
+        verify(adminPublisher).publishReasonBy(eq(member), eq("admin"),
+            eq("admin@nucma.cn"), eq(token));
     }
 }

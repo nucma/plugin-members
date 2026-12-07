@@ -81,6 +81,21 @@ public enum MemberConstant {
     /** token 生成时间（ISO-8601），用于判断 14 天有效期。 */
     public static final String WITHDRAW_TOKEN_AT = "member.plugin.halo.run/withdraw-token-at";
 
+    /**
+     * 加入申请免登录审核 token 的 SHA-256 摘要与生成时间。
+     * 与下架审核同样只在注解里存摘要，明文仅存在于管理员通知邮件。
+     */
+    public static final String SUBMIT_REVIEW_TOKEN = "member.plugin.halo.run/submit-review-token";
+
+    public static final String SUBMIT_REVIEW_TOKEN_AT = "member.plugin.halo.run/submit-review-token-at";
+
+    /** 免登录审核结果注解：通过/驳回都会记一笔，后台能看到来源。 */
+    public static final String SUBMIT_REVIEW_ACTION = "member.plugin.halo.run/submit-review-action";
+
+    public static final String SUBMIT_REVIEWED_AT = "member.plugin.halo.run/submit-reviewed-at";
+
+    public static final String SUBMIT_REJECT_REASON = "member.plugin.halo.run/submit-reject-reason";
+
     /** 驳回理由：只出现在结果邮件与后台详情里，申请人一定会看到。 */
     public static final String WITHDRAW_REJECT_REASON =
         "member.plugin.halo.run/withdraw-reject-reason";

@@ -1,6 +1,7 @@
 package run.halo.members;
 
 import java.time.Duration;
+import java.time.Instant;
 import java.util.Set;
 
 import org.apache.commons.lang3.StringUtils;
@@ -37,7 +38,10 @@ import static run.halo.members.MemberConstant.SUBMISSION_NOTIFICATION_SENT;
 import static run.halo.members.MemberConstant.REVIEW_NOTIFICATION;
 import static run.halo.members.MemberConstant.REVIEW_NOTIFICATION_PENDING;
 import static run.halo.members.MemberConstant.REVIEW_NOTIFICATION_SENT;
+import static run.halo.members.MemberConstant.SUBMIT_REVIEW_TOKEN;
+import static run.halo.members.MemberConstant.SUBMIT_REVIEW_TOKEN_AT;
 import run.halo.members.finders.impl.MemberFinderImpl;
+import run.halo.members.utils.ReviewTokenUtil;
 import run.halo.members.service.SettingConfigMember;
 
 /**
@@ -134,13 +138,27 @@ public class MemberReconciler implements Reconciler<Reconciler.Request> {
 
                     // 提交通知标记只改注解，不影响前台可见集合，无需清列表缓存。
                     boolean publishSubmission = tryMarkSubmissionAsNotified(member);
+                    // 审核 token 必须与通知标记在同一次 update 落库：之前放在 MemberEvent
+                    // 监听器里再写，会和这次 update 撞乐观锁，或随后被旧对象覆盖，链接静默消失。
+                    String reviewToken = "";
+                    if (publishSubmission && "PENDING".equals(status)) {
+                        try {
+                            reviewToken = ReviewTokenUtil.newToken(request.name());
+                            annotations.put(SUBMIT_REVIEW_TOKEN, ReviewTokenUtil.sha256(reviewToken));
+                            annotations.put(SUBMIT_REVIEW_TOKEN_AT, Instant.now().toString());
+                        } catch (Exception error) {
+                            log.warn("加入申请审核 token 生成失败（管理员仍可登录后台审核）: {}",
+                                error.toString());
+                            reviewToken = "";
+                        }
+                    }
                     client.update(member);
                     if (schoolChanged && !school.isEmpty()) {
                         eventPublisher.publishEvent(new MemberSchoolChangedEvent(this, member));
                     }
                     if (publishSubmission) {
                         log.debug("Publishing MemberEvent for: {}", request.name());
-                        eventPublisher.publishEvent(new MemberEvent(this, member));
+                        eventPublisher.publishEvent(new MemberEvent(this, member, reviewToken));
                     }
                     return;
                 }
