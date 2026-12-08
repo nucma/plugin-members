@@ -4,6 +4,25 @@
 
 ---
 
+## [0.0.45] - 2026-12-09
+
+*影响面：新增「成员 → 工作证金箔」独立设置页（电脑/手机两档播放方式）+ 匿名只读 `/config` 接口供前台主题读取；Setting 的 display 组新增两个字段（`if: false` 隐藏，仅作存储）。既有成员字段、接口契约、审核流程一律不动，不需要配置迁移。主题需 `theme-nucma` ≥ 本批次对应版本才读得到新配置。*
+
+### 新增（中）· 工作证金箔独立设置页
+
+- `ui/src/views/MemberBadgeFoil.vue`：成员页顶部新按钮「工作证金箔」进入，独立页设置电脑/手机两档（视频 / Canvas / 关闭）；UI 沿用成员管理页的 `VPageHeader` / `VCard` / `ListFilterSelect`，右上角「返回成员管理」+「保存设置」。保存走 `/apis/api.console.halo.run/v1alpha1/plugins/PluginMembers/setting` 的 GET→改 field.value→PUT。
+- 设置项在 Setting 的 `display` 组以 `if: false` 保留字段定义供配置存储，不在「设置 → 前台展示」里显示，避免两处配置打架。
+- 系统「减少动效」时主题端始终按关闭处理；手机端弱网/低核设备即使选视频也会自动降为 Canvas（判定逻辑在主题 `members.js`）。
+
+### 新增（中）· 匿名只读 config 接口
+
+- `MemberPublicEndpoint` 新增 `GET /apis/api.plugin.halo.run/v1alpha1/plugins/PluginMembers/config`，返回 `{"display":{"badgeFoilDesktop":"video","badgeFoilMobile":"canvas"}}`，仅暴露金箔播放方式，不含任何成员隐私或审核字段。
+- `SettingConfigMember.DisplayGroupConfig` / `BasicConfig` 新增 `badgeFoilDesktop` / `badgeFoilMobile` 两字段，`SettingConfigMemberImpl.merge` 做映射；值为 null 时接口回退默认（电脑 video / 手机 canvas）。
+
+### 修复
+
+- 无。本轮不改动既有行为。
+
 ## [0.0.45] - 2026-11-17
 
 *影响面：本轮是 `0.0.35`～`0.0.45` 在 `cqxql` 上的连续迭代，改动高度互相依赖（分析触发口径 → 落盘缓存 → 学校字典 → 手动名单 → 前台关系网），合并成一条记录。新增三个 ConfigMap（`plugin-members-affinity-cache` / `plugin-members-school-dict` / `plugin-members-manual-links`）与两个匿名只读接口（`manual-links` GET、`resolve-qq` POST）；既有成员的字段、接口契约、请求体一律不动，**不需要配置迁移**。主题需 `theme-nucma` **0.2.0** 才读得到新字段（旧主题忽略多余字段即可，不会报错）。*

@@ -64,6 +64,10 @@ public interface SettingConfigMember {
         private Boolean showVerifiedBadge;
         /** 「已认证」徽标的默认模板：classic(绿) / gold(黑金)；null（未配置）按 classic 处理。 */
         private String verifiedStyle;
+        /** 黑金工作证金箔·电脑：video/canvas/none，null 则用默认 video。 */
+        private String badgeFoilDesktop;
+        /** 黑金工作证金箔·手机：video/canvas/none，null 则用默认 canvas。 */
+        private String badgeFoilMobile;
 
         /** 支持的关联维度：合作、地域/机构关联、共同小组织。 */
         public static final List<String> AFFINITY_ASPECT_KEYS =
@@ -269,5 +273,9 @@ public interface SettingConfigMember {
 
         /** 「已认证」徽标的默认模板：classic(绿) / gold(黑金)。null = 跟随默认（classic）。 */
         private String verifiedStyle;
+        /** 黑金工作证金箔·电脑：video / canvas / none。null = 跟随默认（video）。 */
+        private String badgeFoilDesktop;
+        /** 黑金工作证金箔·手机：video / canvas / none。null = 跟随默认（canvas）。 */
+        private String badgeFoilMobile;
     }
 }

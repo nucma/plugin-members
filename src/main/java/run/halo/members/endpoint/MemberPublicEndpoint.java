@@ -22,6 +22,7 @@ import run.halo.app.plugin.ApiVersion;
 import run.halo.members.Member;
 import run.halo.members.exception.ProblemResponses;
 import run.halo.members.finders.MemberFinder;
+import run.halo.members.service.SettingConfigMember;
 import run.halo.members.vo.MemberGroupVo;
 import run.halo.members.vo.MemberVo;
 
@@ -42,6 +43,7 @@ import run.halo.members.vo.MemberVo;
 public class MemberPublicEndpoint implements CustomEndpoint {
 
     private final MemberFinder memberFinder;
+    private final SettingConfigMember settingConfigMember;
 
     @Override
     public RouterFunction<ServerResponse> endpoint() {
@@ -55,12 +57,33 @@ public class MemberPublicEndpoint implements CustomEndpoint {
                 builder -> builder.operationId("ListPublicMemberGroups")
                     .description("List all member groups (public API, no authentication required)")
                     .tag(tag))
+            .GET("/plugins/PluginMembers/config", this::getPublicConfig,
+                builder -> builder.operationId("GetPublicMemberConfig")
+                    .description("Get front-end display config (foil modes) for themes, public API")
+                    .tag(tag))
             .build();
     }
 
     @Override
     public GroupVersion groupVersion() {
         return GroupVersion.parseAPIVersion("api.plugin.halo.run/v1alpha1");
+    }
+
+    /**
+     * 前台主题读取的展示配置（黑金工作证金箔）。公开 API，不暴露任何成员隐私或审核字段。
+     * 返回结构：{"display":{"badgeFoilDesktop":"video","badgeFoilMobile":"canvas"}}
+     */
+    private Mono<ServerResponse> getPublicConfig(ServerRequest request) {
+        return settingConfigMember.getBasicConfig()
+            .map(cfg -> {
+                var display = new java.util.HashMap<String, Object>();
+                display.put("badgeFoilDesktop", cfg.getBadgeFoilDesktop() == null
+                    ? "video" : cfg.getBadgeFoilDesktop());
+                display.put("badgeFoilMobile", cfg.getBadgeFoilMobile() == null
+                    ? "canvas" : cfg.getBadgeFoilMobile());
+                return java.util.Map.of("display", display);
+            })
+            .flatMap(body -> ServerResponse.ok().bodyValue(body));
     }
 
     /**

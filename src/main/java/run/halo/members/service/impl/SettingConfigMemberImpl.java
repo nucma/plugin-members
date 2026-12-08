@@ -113,6 +113,10 @@ public class SettingConfigMemberImpl implements SettingConfigMember {
             ? null : displayConfig.getShowVerifiedBadge());
         config.setVerifiedStyle(displayConfig == null
             ? null : displayConfig.getVerifiedStyle());
+        config.setBadgeFoilDesktop(displayConfig == null
+            ? null : displayConfig.getBadgeFoilDesktop());
+        config.setBadgeFoilMobile(displayConfig == null
+            ? null : displayConfig.getBadgeFoilMobile());
 
         return config;
     }
