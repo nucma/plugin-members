@@ -106,6 +106,12 @@ const manualOrder = computed(() => selectedSortFilter.value === "sortOrder-asc")
         type="secondary"
         @click="$router.push('/members/links')"
       >关联配置</VButton>
+      <VButton
+        v-permission="['plugin:members:manage']"
+        size="sm"
+        type="secondary"
+        @click="$router.push('/members/badge-foil')"
+      >工作证金箔</VButton>
       <VButton @click="handleRouteToFront" size="sm" ghost>
         <template #icon>
           <IconExternalLinkLine />
