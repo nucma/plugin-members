@@ -270,12 +270,18 @@ public class StudentCountService {
             entry.basis(), entry.attempts() + 1, "", Instant.now().toString(), "");
         var runningSnapshot = replace(snapshot, started);
 
+        // 必须先把 RUNNING 落盘：commitWhenUnchanged 只认库里的 RUNNING，
+        // 只在内存里改快照会让成功结果被当成「管理员已改动」而全部丢弃。
+        var markRunning = store.save(runningSnapshot.entries(), runningSnapshot.total(),
+            runningSnapshot.previousTotal()).then();
+
         var queries = List.of(
             entry.school() + " 在校生 人数",
             entry.school() + " 学校简介 现有在校学生",
             entry.school() + " 招生简章 在校生");
 
-        return web.search(queries.get(0))
+        return markRunning
+            .then(Mono.defer(() -> web.search(queries.get(0))))
             .flatMap(hits -> {
                 if (hits.isEmpty()) {
                     return web.search(queries.get(1));
@@ -302,13 +308,13 @@ public class StudentCountService {
                     var done = started.with("NEEDS_MANUAL", 0, "", "", "", false,
                         extracted.basis().isEmpty() ? "未检索到可引用数据" : extracted.basis(),
                         started.attempts(), null, "");
-                    return commitWhenUnchanged(runningSnapshot, done);
+                    return commitWhenUnchanged(done);
                 }
                 var done = started.with(extracted.estimated() ? "ESTIMATED" : "DONE",
                     extracted.count(), extracted.sourceTitle(), extracted.sourceUrl(),
                     extracted.sourceDate(), extracted.estimated(), extracted.basis(),
                     started.attempts(), null, "");
-                return commitWhenUnchanged(runningSnapshot, done);
+                return commitWhenUnchanged(done);
             })
             .onErrorResume(error -> fail(snapshot, entry, config, shorten(error.toString())));
     }
@@ -348,7 +354,7 @@ public class StudentCountService {
     }
 
     /** 只在当前任务仍是我这条（未被管理员改动）时提交，避免覆盖人工修改。 */
-    private Mono<Void> commitWhenUnchanged(Snapshot runningSnapshot, Entry done) {
+    private Mono<Void> commitWhenUnchanged(Entry done) {
         return store.load().flatMap(current -> {
             var now = current.entries().stream()
                 .filter(e -> StudentCountStore.normalize(e.school())

@@ -139,6 +139,10 @@ public class SettingConfigMemberImpl implements SettingConfigMember {
             ? null : displayConfig.getShowVerifiedBadge());
         config.setVerifiedStyle(displayConfig == null
             ? null : displayConfig.getVerifiedStyle());
+        config.setBadgeFoilDesktop(displayConfig == null
+            ? null : displayConfig.getBadgeFoilDesktop());
+        config.setBadgeFoilMobile(displayConfig == null
+            ? null : displayConfig.getBadgeFoilMobile());
 
         // 覆盖在校生：独立设置组，缺省全开，未配置组时沿用 BasicConfig 默认值
         var studentCountConfig = studentCount.orElse(null);
