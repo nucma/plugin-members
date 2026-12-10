@@ -10,7 +10,10 @@ import { ref } from "vue";
  * 直接读写成员插件 Setting 的 display 组两个字段；主题侧通过公开 config API 读取。
  * UI 沿用成员管理页的组件（ListFilterSelect / VPageHeader / VCard）。
  */
-const SETTING_URL = "/apis/api.console.halo.run/v1alpha1/plugins/PluginMembers/setting";
+/* 读走插件自己的 console 接口；写必须走核心 Setting 资源接口，
+   原来的 PUT /plugins/PluginMembers/setting 只有 GET，保存会 404。 */
+const SETTING_READ_URL = "/apis/api.console.halo.run/v1alpha1/plugins/PluginMembers/setting";
+const SETTING_WRITE_URL = "/api/v1alpha1/settings/plugin-members-settings";
 const queryClient = useQueryClient();
 const saving = ref(false);
 const desktop = ref<string | undefined>("video");
@@ -34,7 +37,7 @@ interface SettingForm {
 const { isLoading } = useQuery({
   queryKey: ["plugin-members-setting"],
   queryFn: async () => {
-    const { data } = await axiosInstance.get(SETTING_URL);
+    const { data } = await axiosInstance.get(SETTING_READ_URL);
     const forms: SettingForm[] = data?.spec?.forms || [];
     const fields = forms.flatMap((f) => f.formSchema || []);
     const pick = (name: string) => fields.find((i) => i.name === name)?.value;
@@ -47,7 +50,7 @@ const { isLoading } = useQuery({
 async function save() {
   saving.value = true;
   try {
-    const { data: setting } = await axiosInstance.get(SETTING_URL);
+    const { data: setting } = await axiosInstance.get(SETTING_READ_URL);
     const forms: SettingForm[] = setting?.spec?.forms || [];
     for (const form of forms) {
       for (const field of form.formSchema || []) {
@@ -55,11 +58,12 @@ async function save() {
         if (field.name === "badgeFoilMobile") field.value = mobile.value;
       }
     }
-    await axiosInstance.put(SETTING_URL, setting);
+    await axiosInstance.put(SETTING_WRITE_URL, setting);
     await queryClient.invalidateQueries({ queryKey: ["plugin-members-setting"] });
     Toast.success("工作证金箔设置已保存");
   } catch (e) {
-    Toast.error("保存失败，请稍后重试");
+    const detail = (e as { response?: { data?: { detail?: string; message?: string } } })?.response?.data;
+    Toast.error(`保存失败：${detail?.detail || detail?.message || "请稍后重试"}`);
   } finally {
     saving.value = false;
   }
