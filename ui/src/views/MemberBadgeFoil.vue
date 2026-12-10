@@ -7,14 +7,26 @@ import { ref } from "vue";
 
 /*
  * 黑金工作证金箔设置页（成员管理 → 工作证金箔）。
- * 直接读写成员插件 Setting 的 display 组两个字段；主题侧通过公开 config API 读取。
- * UI 沿用成员管理页的组件（ListFilterSelect / VPageHeader / VCard）。
+ * 数据存在成员插件 ConfigMap 的 data.display JSON 里（与 display 设置组同源）。
+ * 注意：/plugins/PluginMembers/setting 是 Halo 生成的只读 Setting schema，
+ * 只支持 GET，PUT 会 404；真正可写的是 ConfigMap。主题侧通过公开 config API 读取。
  */
-const SETTING_URL = "/apis/api.console.halo.run/v1alpha1/plugins/PluginMembers/setting";
+const CONFIGMAP_URL = "/api/v1alpha1/configmaps/plugin-members-configmap";
+const queryKey = ["plugin-members-display-configmap"];
 const queryClient = useQueryClient();
 const saving = ref(false);
 const desktop = ref<string | undefined>("video");
 const mobile = ref<string | undefined>("canvas");
+
+/** 从 ConfigMap 的 data.display JSON 里取两个字段；兼容 value 为对象或字符串。 */
+function readDisplay(data: Record<string, unknown>): Record<string, unknown> {
+  const raw = data?.display;
+  if (!raw) return {};
+  if (typeof raw === "string") {
+    try { return JSON.parse(raw); } catch { return {}; }
+  }
+  return raw as Record<string, unknown>;
+}
 
 const desktopOptions = [
   { label: "视频（推荐｜主线程零开销，约 32MB）", value: "video" },
@@ -27,19 +39,13 @@ const mobileOptions = [
   { label: "关闭（只留暗底，无飘落彩带）", value: "none" },
 ];
 
-interface SettingForm {
-  formSchema?: { name?: string; value?: unknown }[];
-}
-
 const { isLoading } = useQuery({
-  queryKey: ["plugin-members-setting"],
+  queryKey,
   queryFn: async () => {
-    const { data } = await axiosInstance.get(SETTING_URL);
-    const forms: SettingForm[] = data?.spec?.forms || [];
-    const fields = forms.flatMap((f) => f.formSchema || []);
-    const pick = (name: string) => fields.find((i) => i.name === name)?.value;
-    desktop.value = String(pick("badgeFoilDesktop") || "video");
-    mobile.value = String(pick("badgeFoilMobile") || "canvas");
+    const { data } = await axiosInstance.get(CONFIGMAP_URL);
+    const display = readDisplay(data?.data);
+    desktop.value = String(display.badgeFoilDesktop || "video");
+    mobile.value = String(display.badgeFoilMobile || "canvas");
     return data;
   },
 });
@@ -47,19 +53,18 @@ const { isLoading } = useQuery({
 async function save() {
   saving.value = true;
   try {
-    const { data: setting } = await axiosInstance.get(SETTING_URL);
-    const forms: SettingForm[] = setting?.spec?.forms || [];
-    for (const form of forms) {
-      for (const field of form.formSchema || []) {
-        if (field.name === "badgeFoilDesktop") field.value = desktop.value;
-        if (field.name === "badgeFoilMobile") field.value = mobile.value;
-      }
-    }
-    await axiosInstance.put(SETTING_URL, setting);
-    await queryClient.invalidateQueries({ queryKey: ["plugin-members-setting"] });
+    const { data: cm } = await axiosInstance.get(CONFIGMAP_URL);
+    const display = readDisplay(cm?.data);
+    display.badgeFoilDesktop = desktop.value;
+    display.badgeFoilMobile = mobile.value;
+    cm.data = cm.data || {};
+    cm.data.display = JSON.stringify(display);
+    await axiosInstance.put(CONFIGMAP_URL, cm);
+    await queryClient.invalidateQueries({ queryKey });
     Toast.success("工作证金箔设置已保存");
   } catch (e) {
-    Toast.error("保存失败，请稍后重试");
+    const detail = (e as { response?: { data?: { detail?: string; message?: string } } })?.response?.data;
+    Toast.error(`保存失败：${detail?.detail || detail?.message || "请稍后重试"}`);
   } finally {
     saving.value = false;
   }
