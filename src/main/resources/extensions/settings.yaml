@@ -286,3 +286,16 @@ spec:
             - label: 黑金款
               value: gold
           value: classic
+        # 工作证金箔字段已在「成员 → 工作证金箔」独立页维护；这里只保留字段定义供配置存储，不在设置页显示。
+        - $formkit: select
+          id: badgeFoilDesktop
+          name: badgeFoilDesktop
+          key: badgeFoilDesktop
+          if: false
+          value: video
+        - $formkit: select
+          id: badgeFoilMobile
+          name: badgeFoilMobile
+          key: badgeFoilMobile
+          if: false
+          value: canvas
