@@ -425,31 +425,16 @@ spec:
             - label: 黑金款
               value: gold
           value: classic
+        # 工作证金箔字段已在「成员 → 工作证金箔」独立页维护；这里只保留字段定义供配置存储，不在设置页显示。
         - $formkit: select
           id: badgeFoilDesktop
           name: badgeFoilDesktop
           key: badgeFoilDesktop
-          label: 工作证金箔 · 电脑
-          help: 黑金工作证弹层的飘落金箔。视频约 32MB，硬解码；Canvas 不占流量；关闭只留暗底。
-          options:
-            - label: 视频（推荐｜主线程零开销）
-              value: video
-            - label: Canvas（不占流量）
-              value: canvas
-            - label: 关闭（只留暗底）
-              value: none
+          if: false
           value: video
         - $formkit: select
           id: badgeFoilMobile
           name: badgeFoilMobile
           key: badgeFoilMobile
-          label: 工作证金箔 · 手机
-          help: 窄屏（<1024px）或触摸设备使用这一项。选 Canvas 时不请求任何视频文件。
-          options:
-            - label: Canvas（推荐｜0 流量）
-              value: canvas
-            - label: 视频（更省 CPU，但吃流量）
-              value: video
-            - label: 关闭（只留暗底）
-              value: none
+          if: false
           value: canvas

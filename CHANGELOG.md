@@ -6,10 +6,13 @@
 
 ---
 
-## [0.0.68] - 2026-12-09
+## [0.0.69] - 2026-12-10
 
 ### 修复（中）
 
+- 工作证金箔字段从主设置页移除（保留字段定义供配置存储），只由「成员 → 工作证金箔」独立页维护；避免主设置页保存时把独立页的选择覆盖回默认值。
+- 修复工作证金箔设置无法保存：设置页原先 PUT 到 Halo 只读的 Setting schema 端点（`/plugins/PluginMembers/setting`，返回 404）。改为读写插件 ConfigMap 的 `data.display` JSON，保存后公开 config 接口同步生效。
+- 金箔保存失败提示改为显示后端返回的具体错误，便于定位。注：cqxql 0.0.46 用 PUT Setting 资源修同一问题，但 Halo 的 `ReactiveSettingFetcher` 实际从 ConfigMap 读值（Setting 仅 schema），故沿用本仓 ConfigMap 方案。
 - 修复统计数据自动重算结果被全部丢弃：先把 RUNNING 状态落盘再发起检索，避免 commitWhenUnchanged 把成功结果误判为「管理员中途改动」；补单元测试覆盖。
 
 ### 功能（中）
