@@ -10,10 +10,13 @@ import { ref } from "vue";
  * 直接读写成员插件 Setting 的 display 组两个字段；主题侧通过公开 config API 读取。
  * UI 沿用成员管理页的组件（ListFilterSelect / VPageHeader / VCard）。
  */
-/* 读走插件自己的 console 接口；写必须走核心 Setting 资源接口，
-   原来的 PUT /plugins/PluginMembers/setting 只有 GET，保存会 404。 */
+/* 读：先读 ConfigMap（这才是插件实际生效的值），再回落到 Setting 表单值。 */
 const SETTING_READ_URL = "/apis/api.console.halo.run/v1alpha1/plugins/PluginMembers/setting";
-const SETTING_WRITE_URL = "/api/v1alpha1/settings/plugin-members-settings";
+const SETTING_URL = "/api/v1alpha1/settings/plugin-members-settings";
+/* 插件 ConfigMap：插件运行时真正读的就是这层（ReactiveSettingFetcher 只认它）。
+   走核心 ConfigMap 资源接口，最直接、不依赖 console 端点对请求体的解析。 */
+const CONFIG_URL = "/api/v1alpha1/configmaps/plugin-members-configmap";
+const PUBLIC_CONFIG_URL = "/apis/api.plugin.halo.run/v1alpha1/plugins/PluginMembers/config";
 const queryClient = useQueryClient();
 const saving = ref(false);
 const desktop = ref<string | undefined>("video");
@@ -31,36 +34,110 @@ const mobileOptions = [
 ];
 
 interface SettingForm {
+  group?: string;
   formSchema?: { name?: string; value?: unknown }[];
 }
 
 const { isLoading } = useQuery({
   queryKey: ["plugin-members-setting"],
   queryFn: async () => {
-    const { data } = await axiosInstance.get(SETTING_READ_URL);
-    const forms: SettingForm[] = data?.spec?.forms || [];
-    const fields = forms.flatMap((f) => f.formSchema || []);
-    const pick = (name: string) => fields.find((i) => i.name === name)?.value;
-    desktop.value = String(pick("badgeFoilDesktop") || "video");
-    mobile.value = String(pick("badgeFoilMobile") || "canvas");
-    return data;
+    /* 优先读 ConfigMap 的实际值；拿不到再回落到 Setting 表单值 */
+    try {
+      const { data: cm } = await axiosInstance.get(CONFIG_URL);
+      const raw = cm?.data?.display;
+      const obj = typeof raw === "string" ? JSON.parse(raw) : raw || {};
+      desktop.value = String(obj?.badgeFoilDesktop || "video");
+      mobile.value = String(obj?.badgeFoilMobile || "canvas");
+      return cm;
+    } catch {
+      const { data } = await axiosInstance.get(SETTING_READ_URL);
+      const forms: SettingForm[] = data?.spec?.forms || [];
+      const fields = forms.flatMap((f) => f.formSchema || []);
+      const pick = (name: string) => fields.find((i) => i.name === name)?.value;
+      desktop.value = String(pick("badgeFoilDesktop") || "video");
+      mobile.value = String(pick("badgeFoilMobile") || "canvas");
+      return data;
+    }
   },
 });
+
+const FOIL_NAMES = ["badgeFoilDesktop", "badgeFoilMobile"] as const;
+
+/* 插件运行时读的是 ConfigMap（Halo 的 ReactiveSettingFetcher 只认这一层），
+   Setting 资源只是后台表单的「声明 + 值」。所以两层都要写。 */
+function patchDisplayJson(raw: unknown, wanted: Record<string, string>): string {
+  let obj: Record<string, unknown> = {};
+  if (typeof raw === "string" && raw.trim()) {
+    try {
+      obj = JSON.parse(raw) as Record<string, unknown>;
+    } catch {
+      obj = {};
+    }
+  } else if (raw && typeof raw === "object") {
+    obj = raw as Record<string, unknown>;
+  }
+  return JSON.stringify({ ...obj, ...wanted });
+}
 
 async function save() {
   saving.value = true;
   try {
-    const { data: setting } = await axiosInstance.get(SETTING_READ_URL);
+    const wanted: Record<string, string> = {
+      badgeFoilDesktop: String(desktop.value || "video"),
+      badgeFoilMobile: String(mobile.value || "canvas"),
+    };
+
+    /* 第一步：Setting 资源，让后台表单与标准设置页显示同一个值 */
+    const { data: setting } = await axiosInstance.get(SETTING_URL);
     const forms: SettingForm[] = setting?.spec?.forms || [];
-    for (const form of forms) {
-      for (const field of form.formSchema || []) {
-        if (field.name === "badgeFoilDesktop") field.value = desktop.value;
-        if (field.name === "badgeFoilMobile") field.value = mobile.value;
+    let displayForm = forms.find((f) => f.group === "display");
+    if (!displayForm) {
+      displayForm = { group: "display", label: "前台展示", formSchema: [] } as SettingForm;
+      forms.push(displayForm);
+    }
+    for (const name of FOIL_NAMES) {
+      const hit = (displayForm.formSchema || []).find((x) => x.name === name);
+      if (hit) {
+        hit.value = wanted[name];
+      } else {
+        displayForm.formSchema!.push({
+          $formkit: "select",
+          id: name,
+          name: name,
+          key: name,
+          value: wanted[name],
+        } as never);
       }
     }
-    await axiosInstance.put(SETTING_WRITE_URL, setting);
+    setting.spec.forms = forms;
+    await axiosInstance.put(SETTING_URL, setting);
+
+    /* 第二步：插件 ConfigMap，这是插件真正读的那层（之前缺的就是这一步） */
+    const { data: cm } = await axiosInstance.get(CONFIG_URL);
+    cm.data = cm.data || {};
+    cm.data.display = patchDisplayJson(cm.data.display, wanted);
+    await axiosInstance.put(CONFIG_URL, cm);
+
+    /* 回读公开接口确认生效。Halo 的 ConfigMap 缓存由后台同步任务失效，
+       不是 PUT 返回就立刻更新，所以要重试几次，不能一次失败就报「未生效」。 */
+    let got: Record<string, string> = {};
+    for (let attempt = 0; attempt < 8; attempt++) {
+      const check = await axiosInstance.get(PUBLIC_CONFIG_URL);
+      got = (check.data?.display || {}) as Record<string, string>;
+      if (FOIL_NAMES.every((n) => got[n] === wanted[n])) break;
+      if (attempt < 7) await new Promise((resolve) => setTimeout(resolve, 400));
+    }
+    const bad = FOIL_NAMES.filter((n) => got[n] !== wanted[n]);
+    if (bad.length) {
+      Toast.error(
+        `已保存但未生效：公开config=${JSON.stringify(got)}；期望=${JSON.stringify(wanted)}`,
+        { duration: 5000 }
+      );
+      return;
+    }
+
     await queryClient.invalidateQueries({ queryKey: ["plugin-members-setting"] });
-    Toast.success("工作证金箔设置已保存");
+    Toast.success("工作证金箔设置已保存并生效");
   } catch (e) {
     const detail = (e as { response?: { data?: { detail?: string; message?: string } } })?.response?.data;
     Toast.error(`保存失败：${detail?.detail || detail?.message || "请稍后重试"}`);

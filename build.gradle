@@ -6,7 +6,7 @@ plugins {
 }
 
 group 'run.halo.members'
-version '0.0.46'
+version '0.0.47'
 
 repositories {
     maven { url 'https://maven.aliyun.com/repository/public' }
