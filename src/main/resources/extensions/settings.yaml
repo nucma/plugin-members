@@ -178,6 +178,14 @@ spec:
           label: 发送邮件通知
           help: 关闭时不发送任何邮件，且成员认领的邮箱验证码会直接返回不可用。开启后还需在 Halo 控制台「通知-邮件」中配置发信服务，本插件才能实际投递。
           value: false
+        - $formkit: switch
+          if: $get(sendEmail).value === true
+          name: enableSubmitEmailVerify
+          id: enableSubmitEmailVerify
+          key: enableSubmitEmailVerify
+          label: 申请需邮箱验证码
+          help: 打开后，点「提交申请」会先往填写的 QQ 邮箱发一封 6 位验证码，回填正确才真正入库。用来确认这个 QQ 邮箱确实是本人，也能挡住拿别人 QQ 号乱申请。关闭则填完图片验证码直接提交。
+          value: true
         - $formkit: text
           if: $get(sendEmail).value === true
           id: adminEmail

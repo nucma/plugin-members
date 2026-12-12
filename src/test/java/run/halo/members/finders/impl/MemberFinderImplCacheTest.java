@@ -30,7 +30,8 @@ class MemberFinderImplCacheTest {
 
     private final ReactiveExtensionClient client = mock(ReactiveExtensionClient.class);
     private final CacheService cacheService = new CacheService();
-    private final MemberFinderImpl finder = new MemberFinderImpl(client, cacheService);
+    private final MemberFinderImpl finder = new MemberFinderImpl(client, cacheService,
+        mock(run.halo.members.cache.PageCacheInvalidator.class));
 
     @Test
     @DisplayName("翻多页只回源一次：分页在内存切片，不再按 page:size 分裂缓存键")

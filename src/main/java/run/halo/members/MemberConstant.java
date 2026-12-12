@@ -109,6 +109,14 @@ public enum MemberConstant {
     public static final String USER_MEMBER_CLAIM_CODE = "user-member-claim-code";
 
     /**
+     * 通知：成员申请邮箱验证码。
+     *
+     * <p>申请表提交后先发这一封，用户回填 6 位数字才真正入库，
+     * 用来确认填的 QQ 邮箱确实属于本人。
+     */
+    public static final String USER_MEMBER_APPLY_CODE = "user-member-apply-code";
+
+    /**
      * 最终保护器：用于标记成员撤回申请已处理
      */
     public static final String WITHDRAW_FINALIZER_NAME = "member.plugin.halo.run/withdraw-finalizer";

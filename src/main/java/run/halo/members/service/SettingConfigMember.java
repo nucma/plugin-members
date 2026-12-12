@@ -28,6 +28,13 @@ public interface SettingConfigMember {
         private boolean sendEmail;
         private String adminEmail;
         /**
+         * 申请是否需要邮箱验证码。
+         *
+         * <p>只对开启了 {@link #sendEmail} 的站点生效：没配发信服务时开启它等于让所有申请都失败，
+         * 所以默认值与「能否真的发信」绑定，而不是单独信任页面上的勾选。
+         */
+        private Boolean enableSubmitEmailVerify = true;
+        /**
          * 下架/撤回申请的处理邮件抄送地址（如 support@…）。
          *
          * <p>与 adminEmail 是两个独立收件人：admin 负责决策，support 负责兜底与留档，
@@ -48,6 +55,16 @@ public interface SettingConfigMember {
         // 旧字段仅用于配置迁移，新配置请使用 claimVerifyMode
         private boolean enableClaimCaptcha = true;
         private boolean enableClaimEmail = true;
+
+        /**
+         * 申请是否走「先发邮箱验证码、回填后才入库」两步。
+         *
+         * <p>发信能力没开时自动降级成一步直接提交：站点没配 SMTP 的情况下强行要验证码，
+         * 只会让所有申请卡在「验证码发送失败」上。
+         */
+        public boolean requiresSubmitEmailVerify() {
+            return sendEmail && !Boolean.FALSE.equals(enableSubmitEmailVerify);
+        }
 
         /** 学校关联分析：总开关。关闭时不调用任何大模型。 */
         private boolean affinityEnabled = false;

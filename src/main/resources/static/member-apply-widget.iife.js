@@ -59,12 +59,31 @@
   let captchaChallengeId = '';
   let captchaRequired = false;
   let captchaLoading = false;
+  // 第二步的邮箱验证码视图
+  let verifyView = null;
+  let verifyEmailEl = null;
+  let verifyTip = null;
+  let emailInput = null;
+  let applyToken = '';
+  let resendBtn = null;
+  let confirmBtn = null;
+  let backBtn = null;
+  let verifyFooter = null;
+  let resendTimer = null;
+  let verifying = false;
 
   function createModal() {
     const html = `
       <div id="memberApplyModal" class="member-apply-widget-modal" onclick="if(event.target===this)MemberApplyWidget.close()">
         <div class="member-apply-widget-modal-box" role="dialog" aria-modal="true" aria-labelledby="memberApplyTitle">
           <div class="member-apply-widget-modal-header">
+            <span class="member-apply-widget-modal-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="11.5" cy="8.6" r="3.3"></circle>
+                <path d="M4.8 19.1c0-2.9 3-4.8 6.7-4.8s6.7 1.9 6.7 4.8"></path>
+                <path d="M17.8 4.6v3.4M16.1 6.3h3.4"></path>
+              </svg>
+            </span>
             <h3 id="memberApplyTitle" class="member-apply-widget-modal-title">申请加入成员</h3>
             <button type="button" class="member-apply-widget-modal-close" onclick="MemberApplyWidget.close()" aria-label="关闭">
               <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -74,7 +93,7 @@
           </div>
           <form id="memberApplyForm" class="member-apply-widget-modal-form" onsubmit="return false">
             <div class="member-apply-widget-form-row">
-              <label class="member-apply-widget-form-label" for="ma-qqFriendLink">二维码 / 链接</label>
+              <label class="member-apply-widget-form-label" for="ma-qqFriendLink">好友链接</label>
               <div class="member-apply-widget-qq-field">
                 <div class="member-apply-widget-qq-row">
                   <input class="member-apply-widget-form-input" id="ma-qqFriendLink" name="qqFriendLink" type="text" placeholder="https://qm.qq.com/..." />
@@ -86,22 +105,22 @@
             </div>
             <div class="member-apply-widget-form-row">
               <label class="member-apply-widget-form-label" for="ma-school">学校全称 <span class="member-apply-widget-form-req">*</span></label>
-              <input class="member-apply-widget-form-input" id="ma-school" name="school" type="text" required placeholder="请填写学校全称，不要填简称" />
+              <input class="member-apply-widget-form-input" id="ma-school" name="school" type="text" required />
             </div>
             <div class="member-apply-widget-form-row">
               <label class="member-apply-widget-form-label" for="ma-displayName">账号名称 <span class="member-apply-widget-form-req">*</span></label>
-              <input class="member-apply-widget-form-input" id="ma-displayName" name="displayName" type="text" required maxlength="50" placeholder="2-50 字符" />
+              <input class="member-apply-widget-form-input" id="ma-displayName" name="displayName" type="text" required maxlength="50" />
             </div>
-            <div class="member-apply-widget-form-row">
-              <label class="member-apply-widget-form-label" for="ma-qq">QQ号 <span class="member-apply-widget-form-req">*</span></label>
-              <input class="member-apply-widget-form-input" id="ma-qq" name="qq" type="text" inputmode="numeric" maxlength="12" placeholder="5-12 位数字" />
-              <div class="member-apply-widget-form-hint">审核结果发往 QQ 邮箱（QQ号@qq.com），仅管理员可见。</div>
+            <div class="member-apply-widget-form-row member-apply-widget-form-row--stacked">
+              <label class="member-apply-widget-form-label" for="ma-qq">QQ账号 <span class="member-apply-widget-form-req">*</span></label>
+              <input class="member-apply-widget-form-input" id="ma-qq" name="qq" type="text" inputmode="numeric" maxlength="12" />
+              <div class="member-apply-widget-form-hint">审核结果发往QQ邮箱</div>
             </div>
-            <div class="member-apply-widget-form-row">
+            <div class="member-apply-widget-form-row member-apply-widget-form-row--stacked">
               <label class="member-apply-widget-form-label" for="ma-groupName">申请分组 <span class="member-apply-widget-form-req">*</span></label>
               <div class="member-apply-widget-select" id="ma-groupName-wrap">
                 <button type="button" class="member-apply-widget-select-trigger" id="ma-groupName-trigger" aria-haspopup="listbox" aria-expanded="false">
-                  <span class="member-apply-widget-select-value" id="ma-groupName-label">请选择分组</span>
+                  <span class="member-apply-widget-select-value is-placeholder" id="ma-groupName-label"></span>
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
                 </button>
                 <div class="member-apply-widget-select-menu" id="ma-groupName-menu" role="listbox" hidden></div>
@@ -111,12 +130,12 @@
               </select>
               <div class="member-apply-widget-form-hint" id="ma-groupHint"></div>
             </div>
-            <div class="member-apply-widget-form-row" id="ma-captchaRow" hidden>
-              <label class="member-apply-widget-form-label" for="ma-captchaCode">图形验证码 <span class="member-apply-widget-form-req">*</span></label>
+            <div class="member-apply-widget-form-row member-apply-widget-form-row--stacked" id="ma-captchaRow" hidden>
+              <label class="member-apply-widget-form-label" for="ma-captchaCode">验证码 <span class="member-apply-widget-form-req">*</span></label>
               <div class="member-apply-widget-captcha-row">
-                <input class="member-apply-widget-form-input" id="ma-captchaCode" name="captchaCode" type="text" maxlength="5" autocomplete="off" spellcheck="false" placeholder="5 位字符" />
+                <input class="member-apply-widget-form-input" id="ma-captchaCode" name="captchaCode" type="text" maxlength="4" autocomplete="off" spellcheck="false" autocapitalize="characters" />
                 <button type="button" class="member-apply-widget-captcha-btn" id="ma-captchaRefresh" title="换一张验证码" aria-label="换一张验证码">
-                  <img id="ma-captchaImage" alt="图形验证码" width="132" height="40" />
+                  <img id="ma-captchaImage" alt="验证码" width="114" height="44" />
                 </button>
               </div>
               <div class="member-apply-widget-form-hint" id="ma-captchaHint">看不清？点图换一张。</div>
@@ -127,6 +146,32 @@
               <button type="button" class="member-apply-widget-btn-primary" id="ma-submit" onclick="MemberApplyWidget.submit()">提交申请</button>
             </div>
           </form>
+
+          <!-- 第二步：邮箱验证码。表单已收在服务端暂存，这里只回填 6 位数字 -->
+          <div class="member-apply-widget-modal-form member-apply-widget-verify" id="ma-verifyView" hidden>
+            <p class="member-apply-widget-verify-sub">
+              验证码已发往 <strong id="ma-verifyEmail"></strong>，5 分钟内有效。
+            </p>
+            <div class="member-apply-widget-code-boxes" id="ma-emailBoxes">
+              <span class="member-apply-widget-code-ring" aria-hidden="true"></span>
+              <input class="member-apply-widget-code-cell" id="ma-emailCode0" type="text" inputmode="numeric" maxlength="1" autocomplete="one-time-code" spellcheck="false" aria-label="验证码第 1 位" />
+              <input class="member-apply-widget-code-cell" id="ma-emailCode1" type="text" inputmode="numeric" maxlength="1" autocomplete="off" spellcheck="false" aria-label="验证码第 2 位" />
+              <input class="member-apply-widget-code-cell" id="ma-emailCode2" type="text" inputmode="numeric" maxlength="1" autocomplete="off" spellcheck="false" aria-label="验证码第 3 位" />
+              <input class="member-apply-widget-code-cell" id="ma-emailCode3" type="text" inputmode="numeric" maxlength="1" autocomplete="off" spellcheck="false" aria-label="验证码第 4 位" />
+              <input class="member-apply-widget-code-cell" id="ma-emailCode4" type="text" inputmode="numeric" maxlength="1" autocomplete="off" spellcheck="false" aria-label="验证码第 5 位" />
+              <input class="member-apply-widget-code-cell" id="ma-emailCode5" type="text" inputmode="numeric" maxlength="1" autocomplete="off" spellcheck="false" aria-label="验证码第 6 位" />
+            </div>
+            <div class="member-apply-widget-verify-hint">
+              填满 6 位自动提交 · 没收到？<button type="button" class="member-apply-widget-resend" id="ma-resend">重新发送</button>
+            </div>
+            <div class="member-apply-widget-form-tip" id="ma-verifyTip"></div>
+            <!-- 默认藏起来：6 位填满就自动提交，用不着按钮；万一自动提交失败
+                 （网络断了、被限流），再把这排按钮露出来当兜底 -->
+            <div class="member-apply-widget-modal-footer" id="ma-verifyFooter" hidden>
+              <button type="button" class="member-apply-widget-btn-secondary" id="ma-back">返回修改</button>
+              <button type="button" class="member-apply-widget-btn-primary" id="ma-confirm">确认提交</button>
+            </div>
+          </div>
         </div>
       </div>
     `;
@@ -293,6 +338,8 @@
           border-radius: var(--member-apply-widget-radius-sm);
           background: var(--member-apply-widget-bg-primary);
           line-height: 0;
+          /* 图片是方角的，按钮圆角要把图片一起裁掉，不然暗色下四个直角戳出来 */
+          overflow: hidden;
           cursor: pointer;
         }
 
@@ -559,7 +606,327 @@
         .member-apply-widget-form-hint.is-success { color: #16a34a; }
         .member-apply-widget-form-hint.is-error { color: var(--member-apply-widget-primary); }
 
+        /* ── 视觉对齐验证码弹窗：近黑主色 / 13 圆角 / 浅灰填充 ── */
+        .member-apply-widget-modal {
+          background: rgba(4, 8, 20, 0.72);
+          -webkit-backdrop-filter: blur(4px);
+          backdrop-filter: blur(4px);
+          padding: 18px;
+        }
+
+        @keyframes member-apply-modal-mask-in {
+          from { background-color: rgba(4, 8, 20, 0); }
+          to { background-color: rgba(4, 8, 20, 0.72); }
+        }
+        @keyframes member-apply-modal-mask-out {
+          from { background-color: rgba(4, 8, 20, 0.72); }
+          to { background-color: rgba(4, 8, 20, 0); }
+        }
+        @keyframes member-apply-modal-box-in {
+          from { opacity: 0; transform: scale(0.96); }
+          to { opacity: 1; transform: none; }
+        }
+        @keyframes member-apply-modal-box-out {
+          from { opacity: 1; transform: none; }
+          to { opacity: 0; transform: scale(0.97); }
+        }
+        .member-apply-widget-modal.is-open { animation: member-apply-modal-mask-in 220ms ease-out both; }
+        .member-apply-widget-modal.is-open .member-apply-widget-modal-box {
+          animation: member-apply-modal-box-in 400ms cubic-bezier(0.32, 0.72, 0, 1) both;
+        }
+        .member-apply-widget-modal.is-closing { animation: member-apply-modal-mask-out 200ms ease-in both; }
+        .member-apply-widget-modal.is-closing .member-apply-widget-modal-box {
+          animation: member-apply-modal-box-out 200ms cubic-bezier(0.4, 0, 1, 1) both;
+        }
+
+        .member-apply-widget-modal-box {
+          position: relative;
+          max-width: 420px;
+          border-radius: 22px;
+          box-shadow: 0 30px 80px rgba(4, 8, 20, 0.5);
+          color: #16131a;
+        }
+
+        .member-apply-widget-modal-header {
+          display: flex;
+          align-items: center;
+          gap: 12px;
+          padding: 20px 24px 0;
+          border-bottom: 0;
+        }
+        .member-apply-widget-modal-icon {
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          flex: 0 0 auto;
+          width: 44px;
+          height: 44px;
+          border-radius: 14px;
+          background: #f3f1f4;
+          color: #3a3640;
+        }
+        .member-apply-widget-modal-icon svg { display: block; width: 21px; height: 21px; }
+        .member-apply-widget-modal-title {
+          flex: 1 1 auto;
+          min-width: 0;
+          margin: 0;
+          font-family: inherit;
+          font-size: 20px;
+          font-weight: 700;
+          line-height: 1.35;
+          letter-spacing: 0;
+          color: #16131a;
+        }
+        .member-apply-widget-modal-close {
+          /* 和图标、标题同一行，靠 flex 居中；原来绝对定位在右上角，
+             标题挪到图标边上后会浮在标题上方，看着像没对齐 */
+          flex: 0 0 auto;
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          width: 32px;
+          height: 32px;
+          padding: 0;
+          border: 0;
+          border-radius: 50%;
+          background: none;
+          color: #a8a2ad;
+          transition: background 160ms ease, color 160ms ease;
+        }
+        .member-apply-widget-modal-close:hover { background: #f3f1f4; color: #16131a; }
+        .member-apply-widget-modal-close:focus-visible { outline: 2px solid #16131a; outline-offset: 2px; }
+
+        .member-apply-widget-modal-form { padding: 16px 24px 18px; gap: 12px; }
+
+        .member-apply-widget-form-label {
+          flex: 0 0 84px;
+          margin-top: 13px;
+          font-size: 13px;
+          font-weight: 600;
+          line-height: 1.5;
+          color: #4a4550;
+        }
+        .member-apply-widget-form-req { color: #b8453c; }
+
+        .member-apply-widget-form-input,
+        .member-apply-widget-select-trigger {
+          height: 46px;
+          padding: 0 14px;
+          border: 1.5px solid transparent;
+          border-radius: 13px;
+          background: #f4f2f5;
+          color: #16131a;
+          font-size: 15px;
+          transition: background 160ms ease, border-color 160ms ease;
+        }
+        /* 标签与输入框保持同一行：basis 用 0，输入框的固有宽度会把整行挤到下一行 */
+        .member-apply-widget-form-row .member-apply-widget-form-input,
+        .member-apply-widget-form-row .member-apply-widget-select {
+          flex: 1 1 0;
+          min-width: 0;
+        }
+        .member-apply-widget-form-input::placeholder { color: #a9a3ae; }
+        .member-apply-widget-form-input:hover,
+        .member-apply-widget-select-trigger:hover { border-color: transparent; background: #efecef; }
+        .member-apply-widget-form-input:focus,
+        .member-apply-widget-select-trigger:focus-visible,
+        .member-apply-widget-select-trigger.is-open {
+          outline: none;
+          border-color: #16131a;
+          background: #fff;
+        }
+        .member-apply-widget-select-value.is-placeholder { color: #a9a3ae; }
+        .member-apply-widget-select-menu {
+          padding: 5px;
+          border: 1px solid #ece8ef;
+          border-radius: 13px;
+          box-shadow: 0 16px 36px rgba(4, 8, 20, 0.16);
+        }
+        .member-apply-widget-select-option { border-radius: 9px; font-size: 14px; }
+        .member-apply-widget-select-option:hover { background: #f4f2f5; }
+        .member-apply-widget-select-option.is-selected { background: #f4f2f5; color: #16131a; font-weight: 600; }
+
+        .member-apply-widget-form-hint { font-size: 12px; line-height: 1.5; color: #8b8691; }
+        .member-apply-widget-form-hint.is-error { color: #b8453c; }
+        .member-apply-widget-form-tip { font-size: 13px; }
+        .member-apply-widget-form-tip-error { color: #b8453c; }
+        .member-apply-widget-form-tip-success { color: #1f7a52; }
+
+        .member-apply-widget-btn-mini {
+          min-height: 46px;
+          padding: 0 14px;
+          border: 0;
+          border-radius: 13px;
+          background: #f3f1f4;
+          color: #4a4550;
+          font-size: 13px;
+          font-weight: 600;
+          transition: background 160ms ease, transform 120ms ease;
+        }
+        .member-apply-widget-btn-mini:hover { background: #eae6ec; opacity: 1; }
+        .member-apply-widget-btn-mini:active { transform: scale(0.97); }
+
+        .member-apply-widget-captcha-btn {
+          flex: 0 0 auto;
+          border: 1.5px solid transparent;
+          border-radius: 12px;
+          background: #f4f2f5;
+          overflow: hidden;
+        }
+        /* 换一张的图按高度缩放：6 位码画布 180×48，写死宽高会把字压扁 */
+        .member-apply-widget-captcha-btn img { display: block; width: auto; height: 44px; }
+
+        /* ── 六格验证码（仅邮箱验证码用）：浅灰底无边框，聚焦框单独一层跟着输入滑过去 ── */
+        .member-apply-widget-code-boxes {
+          display: flex;
+          gap: 8px;
+          align-items: center;
+          position: relative;
+          flex: 1 1 100%;
+          min-width: 0;
+          max-width: 384px;
+          margin-top: 2px;
+        }
+        .member-apply-widget-code-ring {
+          position: absolute;
+          left: 0;
+          top: 0;
+          width: 0;
+          height: 0;
+          border-radius: 12px;
+          border: 1.5px solid #16131a;
+          background: transparent;
+          opacity: 0;
+          pointer-events: none;
+          z-index: 2;
+          box-sizing: border-box;
+          will-change: transform, width, height;
+          transition: transform 0.24s cubic-bezier(0.32, 0.72, 0, 1),
+            width 0.24s cubic-bezier(0.32, 0.72, 0, 1),
+            height 0.24s cubic-bezier(0.32, 0.72, 0, 1),
+            opacity 0.14s ease;
+        }
+        .member-apply-widget-code-boxes.has-focus .member-apply-widget-code-ring { opacity: 1; }
+        .member-apply-widget-code-cell {
+          flex: 1 1 0;
+          min-width: 0;
+          height: 48px;
+          padding: 0;
+          text-align: center;
+          font-family: inherit;
+          font-size: 21px;
+          font-weight: 600;
+          line-height: 1;
+          color: #1b181f;
+          background: #f4f2f5;
+          border: 1.5px solid transparent;
+          border-radius: 12px;
+          outline: none;
+          caret-color: transparent;
+          -webkit-appearance: none;
+          appearance: none;
+          transition: background 0.15s, color 0.15s;
+        }
+        .member-apply-widget-code-cell:focus,
+        .member-apply-widget-code-cell:focus-visible {
+          background: #fff !important;
+          border-color: transparent !important;
+          box-shadow: none !important;
+          outline: 0 !important;
+        }
+        .member-apply-widget-code-boxes.err .member-apply-widget-code-cell { background: #fdecec; color: #7f342d; }
+        .member-apply-widget-code-boxes.err .member-apply-widget-code-cell:focus { background: #fff !important; }
+        .member-apply-widget-code-boxes.err .member-apply-widget-code-ring { border-color: #b8453c; }
+        @keyframes member-apply-cell-pop { from { opacity: 0.25; } to { opacity: 1; } }
+        .member-apply-widget-code-cell.pop { animation: member-apply-cell-pop 0.15s ease-out; }
+        @keyframes member-apply-code-shake {
+          0%, 100% { transform: translateX(0); }
+          18% { transform: translateX(-6px); }
+          36% { transform: translateX(5px); }
+          54% { transform: translateX(-3px); }
+          72% { transform: translateX(2px); }
+        }
+        .member-apply-widget-code-boxes.err { animation: member-apply-code-shake 0.34s cubic-bezier(0.36, 0.07, 0.19, 0.97); }
+
+        /* ── 第二步：邮箱验证码视图 ── */
+        .member-apply-widget-modal-form[hidden] { display: none; }
+        .member-apply-widget-verify { gap: 14px; }
+        .member-apply-widget-verify-sub {
+          margin: 0;
+          font-size: 13.5px;
+          line-height: 1.6;
+          color: #6f6a7a;
+        }
+        .member-apply-widget-verify-sub strong { color: #16131a; font-weight: 600; }
+        .member-apply-widget-verify .member-apply-widget-code-boxes { max-width: none; margin-top: 0; }
+        .member-apply-widget-verify-hint { font-size: 12.5px; color: #8b8691; }
+        .member-apply-widget-resend {
+          margin-left: 4px;
+          padding: 0;
+          border: 0;
+          background: none;
+          font: inherit;
+          font-weight: 600;
+          color: #16131a;
+          cursor: pointer;
+          text-decoration: underline;
+          text-underline-offset: 2px;
+        }
+        .member-apply-widget-resend:disabled { color: #a9a3ae; text-decoration: none; cursor: default; }
+        .member-apply-widget-verify.is-busy .member-apply-widget-code-cell { opacity: 0.55; pointer-events: none; }
+
+        .member-apply-widget-modal-footer {
+          display: grid;
+          grid-template-columns: 1fr 1fr;
+          gap: 10px;
+          margin-top: 6px;
+        }
+        /* display:grid 会盖掉 hidden 的默认表现，兜底按钮要能真的收起来 */
+        .member-apply-widget-modal-footer[hidden] { display: none; }
+        .member-apply-widget-btn-primary,
+        .member-apply-widget-btn-secondary {
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          height: 46px;
+          padding: 0 16px;
+          border: 0;
+          border-radius: 13px;
+          font-family: inherit;
+          font-size: 15px;
+          font-weight: 600;
+          line-height: 1;
+          transition: background 160ms ease, transform 120ms ease, box-shadow 160ms ease, opacity 160ms ease;
+        }
+        .member-apply-widget-btn-primary {
+          background: #16131a;
+          color: #fff;
+          box-shadow: 0 2px 8px rgba(22, 19, 26, 0.16);
+        }
+        .member-apply-widget-btn-primary:hover { background: #2a2530; box-shadow: 0 4px 14px rgba(22, 19, 26, 0.22); }
+        .member-apply-widget-btn-primary:active { transform: scale(0.97); box-shadow: 0 1px 4px rgba(22, 19, 26, 0.18); }
+        .member-apply-widget-btn-primary:disabled { opacity: 0.5; cursor: default; transform: none; box-shadow: none; }
+        .member-apply-widget-btn-secondary { background: #f3f1f4; color: #4a4550; }
+        .member-apply-widget-btn-secondary:hover { background: #eae6ec; }
+        .member-apply-widget-btn-secondary:active { transform: scale(0.97); }
+        .member-apply-widget-btn-primary:focus-visible,
+        .member-apply-widget-btn-secondary:focus-visible { outline: 0; box-shadow: 0 0 0 3px rgba(22, 19, 26, 0.22); }
+
+        @media (prefers-reduced-motion: reduce) {
+          .member-apply-widget-modal.is-open .member-apply-widget-modal-box,
+          .member-apply-widget-modal.is-closing .member-apply-widget-modal-box { animation: none; }
+          .member-apply-widget-btn-primary:active,
+          .member-apply-widget-btn-secondary:active,
+          .member-apply-widget-btn-mini:active { transform: none; }
+        }
+
         @media (max-width: 640px) {
+          /* iOS Safari 会把字号 <16px 的输入框自动放大，聚焦时像「放大镜」。
+             手机端统一 16px，避免页面被缩放。 */
+          .member-apply-widget-form-input,
+          .member-apply-widget-select-trigger {
+            font-size: 16px;
+          }
           .member-apply-widget-modal-box {
             max-width: 100%;
           }
@@ -571,6 +938,141 @@
             align-items: stretch;
           }
         }
+
+        /* 手机端也保持「输入框 + 按钮」同一行：basis 0 才不会按内容宽度折行 */
+        .member-apply-widget-qq-row { flex-wrap: nowrap; }
+        .member-apply-widget-captcha-row { flex: 1 1 0; min-width: 0; flex-wrap: nowrap; }
+
+        @media (max-width: 640px) {
+          .member-apply-widget-qq-row { flex-direction: row; }
+          .member-apply-widget-captcha-row { flex-direction: row; align-items: center; }
+          .member-apply-widget-btn-mini { padding: 0 12px; }
+          .member-apply-widget-captcha-btn img { width: 108px; }
+        }
+
+        /* 电脑端：卡片放宽到 520；标签列贴住文字（原来 92px 却只放得下 4 个字，
+           右边空出近 40px，看着像标签和输入框之间断了） */
+        @media (min-width: 641px) {
+          .member-apply-widget-modal { padding: 24px; }
+          .member-apply-widget-modal-box { max-width: 520px; }
+          .member-apply-widget-modal-header { padding: 24px 28px 0; }
+          .member-apply-widget-modal-form { padding: 18px 28px 22px; gap: 14px; }
+          .member-apply-widget-form-label { flex-basis: 72px; }
+          .member-apply-widget-form-hint { margin-left: 84px; }
+          .member-apply-widget-form-req { margin-left: 2px; }
+          .member-apply-widget-captcha-btn img { width: auto; height: 44px; }
+        }
+
+        /* 手机端再收一档：行距、控件高度、标签缩进一起压紧 */
+        @media (max-width: 640px) {
+          .member-apply-widget-modal { padding: 14px; }
+          .member-apply-widget-modal-box { border-radius: 20px; }
+          .member-apply-widget-modal-header { padding: 18px 20px 0; gap: 10px; }
+          .member-apply-widget-modal-icon {
+            width: 40px;
+            height: 40px;
+            border-radius: 13px;
+          }
+          .member-apply-widget-modal-icon svg { width: 19px; height: 19px; }
+          /* 行距 10→8；标签不再用 margin-top 顶下来，改成整行居中对齐，
+             原来每行白多出 12px，六行下来卡片虚高了一截 */
+          .member-apply-widget-modal-form { padding: 13px 20px 15px; gap: 8px; }
+          .member-apply-widget-form-row { column-gap: 8px; align-items: center; }
+          .member-apply-widget-form-input,
+          .member-apply-widget-select-trigger { height: 44px; font-size: 16px; }
+          /* 标签按最长的「申请分组 *」定宽，不再留一大截空白 */
+          .member-apply-widget-form-label { flex-basis: 62px; margin-top: 0; }
+          /* 带说明文字的行会折成两排，标签仍要贴住第一排输入框 */
+          .member-apply-widget-form-row--stacked { align-items: flex-start; }
+          .member-apply-widget-form-row--stacked > .member-apply-widget-form-label { margin-top: 11px; }
+          .member-apply-widget-form-hint { font-size: 11.5px; line-height: 1.45; margin-left: 70px; }
+          .member-apply-widget-btn-mini { min-height: 44px; }
+          .member-apply-widget-modal-footer { margin-top: 4px; }
+          .member-apply-widget-btn-primary,
+          .member-apply-widget-btn-secondary { height: 44px; }
+          /* 验证码行是「输入框 + 图片」，图片比输入框矮，标签按输入框对齐 */
+          .member-apply-widget-captcha-btn img { height: 36px; }
+          .member-apply-widget-code-boxes { gap: 6px; max-width: none; }
+          .member-apply-widget-code-cell { height: 46px; font-size: 20px; border-radius: 11px; }
+          .member-apply-widget-code-ring { border-radius: 11px; }
+        }
+
+        /* ── 暗色模式：跟随主题的 html.dark / data-theme=dark ── */
+        :where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"]) .member-apply-widget-modal-box {
+          background: #17161d;
+          color: #eceaf2;
+          border: 1px solid #2b2833;
+          box-shadow: 0 30px 80px rgba(0, 0, 0, 0.62);
+        }
+        :where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"]) .member-apply-widget-modal-title { color: #f2f0f7; }
+        :where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"]) .member-apply-widget-modal-icon { background: #232129; color: #cfcadb; }
+        :where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"]) .member-apply-widget-modal-close { color: #8f8a99; }
+        :where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"]) .member-apply-widget-modal-close:hover { background: #232129; color: #f2f0f7; }
+        :where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"]) .member-apply-widget-form-label { color: #cfcadb; }
+        :where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"]) .member-apply-widget-form-req { color: #ff9d95; }
+        :where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"]) .member-apply-widget-form-input,
+        :where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"]) .member-apply-widget-select-trigger { background: #232129; color: #eceaf2; }
+        :where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"]) .member-apply-widget-form-input:hover,
+        :where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"]) .member-apply-widget-select-trigger:hover { background: #2a2832; }
+        :where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"]) .member-apply-widget-form-input:focus,
+        :where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"]) .member-apply-widget-select-trigger:focus-visible,
+        :where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"]) .member-apply-widget-select-trigger.is-open {
+          background: #2a2832;
+          border-color: #e9e6f0;
+        }
+        :where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"]) .member-apply-widget-form-input::placeholder { color: #6f6a7a; }
+        :where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"]) .member-apply-widget-form-hint { color: #9a95a4; }
+        :where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"]) .member-apply-widget-form-hint.is-error { color: #ff9d95; }
+        :where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"]) .member-apply-widget-form-tip-error { color: #ff9d95; }
+        :where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"]) .member-apply-widget-form-tip-success { color: #6cd7a5; }
+        :where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"]) .member-apply-widget-select-value.is-placeholder { color: #6f6a7a; }
+        :where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"]) .member-apply-widget-select-menu {
+          background: #1d1b23;
+          border-color: #332f3b;
+          box-shadow: 0 18px 40px rgba(0, 0, 0, 0.5);
+        }
+        :where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"]) .member-apply-widget-select-option { color: #eceaf2; }
+        :where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"]) .member-apply-widget-select-option:hover,
+        :where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"]) .member-apply-widget-select-option.is-selected { background: #262433; color: #fff; }
+        :where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"]) .member-apply-widget-select-group-label { color: #817c8c; }
+        :where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"]) .member-apply-widget-btn-mini,
+        :where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"]) .member-apply-widget-btn-secondary { background: #232129; color: #ded9e6; }
+        :where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"]) .member-apply-widget-btn-mini:hover,
+        :where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"]) .member-apply-widget-btn-secondary:hover { background: #2c2934; }
+        :where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"]) .member-apply-widget-btn-primary {
+          background: #f0eef5;
+          color: #16131a;
+          box-shadow: 0 2px 10px rgba(0, 0, 0, 0.4);
+        }
+        :where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"]) .member-apply-widget-btn-primary:hover { background: #ffffff; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45); }
+        :where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"]) .member-apply-widget-captcha-btn { background: #232129; border-color: #37343f; }
+        /* 图片是浅底深字，暗色下会变成卡片里唯一一块白，太扎眼；
+           反相成深底浅字，和旁边的输入框连成一片，字照样看得清 */
+        :where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"]) .member-apply-widget-captcha-btn img {
+          filter: invert(1) contrast(1.05);
+        }
+        :where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"]) .member-apply-widget-code-cell {
+          background: #232129;
+          color: #eceaf2;
+        }
+        :where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"]) .member-apply-widget-code-cell:focus,
+        :where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"]) .member-apply-widget-code-cell:focus-visible {
+          background: #2a2832 !important;
+        }
+        :where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"]) .member-apply-widget-code-ring { border-color: #e9e6f0; }
+        :where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"]) .member-apply-widget-code-boxes.err .member-apply-widget-code-cell {
+          background: #3a2327;
+          color: #ffb3ac;
+        }
+        :where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"]) .member-apply-widget-code-boxes.err .member-apply-widget-code-cell:focus {
+          background: #2a2832 !important;
+        }
+        :where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"]) .member-apply-widget-code-boxes.err .member-apply-widget-code-ring { border-color: #ff8b82; }
+        :where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"]) .member-apply-widget-verify-sub { color: #a09bab; }
+        :where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"]) .member-apply-widget-verify-sub strong { color: #f2f0f7; }
+        :where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"]) .member-apply-widget-verify-hint { color: #9a95a4; }
+        :where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"]) .member-apply-widget-resend { color: #f0eef5; }
+        :where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"]) .member-apply-widget-resend:disabled { color: #6f6a7a; }
       </style>
     `;
 
@@ -587,12 +1089,31 @@
     groupMenu = document.getElementById('ma-groupName-menu');
     captchaRow = document.getElementById('ma-captchaRow');
     captchaImage = document.getElementById('ma-captchaImage');
-    captchaInput = document.getElementById('ma-captchaCode');
     captchaHint = document.getElementById('ma-captchaHint');
+    captchaInput = document.getElementById('ma-captchaCode');
     var captchaRefresh = document.getElementById('ma-captchaRefresh');
     if (captchaRefresh) {
       captchaRefresh.addEventListener('click', function() { loadCaptcha(true); });
     }
+    verifyView = document.getElementById('ma-verifyView');
+    verifyEmailEl = document.getElementById('ma-verifyEmail');
+    verifyTip = document.getElementById('ma-verifyTip');
+    emailInput = createCodeInput(document.getElementById('ma-emailBoxes'), {
+      numeric: true,
+      // 输满 6 位自动提交，和晚安计划的验证码弹窗同一个手感
+      onComplete: function() { if (!verifying) confirmEmailCode(); }
+    });
+    resendBtn = document.getElementById('ma-resend');
+    confirmBtn = document.getElementById('ma-confirm');
+    backBtn = document.getElementById('ma-back');
+    verifyFooter = document.getElementById('ma-verifyFooter');
+    if (resendBtn) {
+      resendBtn.addEventListener('click', function() {
+        if (!resendBtn.disabled) resendEmailCode();
+      });
+    }
+    if (confirmBtn) confirmBtn.addEventListener('click', function() { confirmEmailCode(); });
+    if (backBtn) backBtn.addEventListener('click', function() { showVerifyView(false); });
     // 手贴链接时也自动识别：change 管粘贴/回车，blur 管慢慢敲完点走
     var linkInput = document.getElementById('ma-qqFriendLink');
     if (linkInput) {
@@ -623,6 +1144,165 @@
   }
 
   // ===== 自定义下拉：展示层，值与隐藏 <select> 同步 =====
+  // ===== 六格验证码：图片码和邮箱码共用同一套 =====
+  // 每格是一个 input，但「框」不是格子自己的边框，而是单独一层 ring 跟着焦点滑过去：
+  // 用 :focus 边框的话每次换格都是闪现，连贯感就没了。
+  function createCodeInput(boxesEl, options) {
+    if (!boxesEl) return null;
+    var opts = options || {};
+    var numeric = opts.numeric !== false;
+    var cells = [].slice.call(boxesEl.querySelectorAll('.member-apply-widget-code-cell'));
+    if (!cells.length) return null;
+    var ring = boxesEl.querySelector('.member-apply-widget-code-ring');
+    var ringPlaced = false;
+    var reduceMotion = window.matchMedia
+      && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+    function moveRing(instant) {
+      if (!ring) return;
+      var cell = document.activeElement;
+      if (cells.indexOf(cell) < 0) return;
+      var w = cell.offsetWidth;
+      var h = cell.offsetHeight;
+      if (!w || !h) return;
+      var jump = instant || !ringPlaced;
+      if (jump) ring.style.transition = 'none';
+      ring.style.transform = 'translate(' + cell.offsetLeft + 'px,' + cell.offsetTop + 'px)';
+      ring.style.width = w + 'px';
+      ring.style.height = h + 'px';
+      boxesEl.classList.add('has-focus');
+      ringPlaced = true;
+      if (jump) { void ring.offsetWidth; ring.style.transition = ''; }
+    }
+
+    function hideRing() {
+      boxesEl.classList.remove('has-focus');
+      ringPlaced = false;
+    }
+
+    function getValue() {
+      return cells.map(function(cell) { return cell.value || ''; }).join('');
+    }
+
+    function setError(on) {
+      boxesEl.classList.remove('err');
+      if (on) { void boxesEl.offsetWidth; boxesEl.classList.add('err'); }
+    }
+
+    function clear() {
+      cells.forEach(function(cell) { cell.value = ''; cell.classList.remove('pop'); });
+      setError(false);
+    }
+
+    function focusFirst() {
+      if (cells[0]) cells[0].focus();
+    }
+
+    /** 只留一个合法字符：数字码只收 0-9，图片码收字母数字并转大写。 */
+    function normalize(raw) {
+      var text = String(raw == null ? '' : raw);
+      return numeric
+        ? text.replace(/\D/g, '')
+        : text.replace(/[^0-9a-zA-Z]/g, '').toUpperCase();
+    }
+
+    function pop(cell, delay) {
+      if (reduceMotion) return;
+      var run = function() {
+        cell.classList.remove('pop');
+        void cell.offsetWidth;
+        cell.classList.add('pop');
+      };
+      if (delay) { setTimeout(run, delay); } else { run(); }
+    }
+
+    cells.forEach(function(cell, index) {
+      function place(value) {
+        cell.value = value;
+        pop(cell);
+        setError(false);
+        if (index < cells.length - 1) cells[index + 1].focus();
+        var full = getValue();
+        if (full.length === cells.length && opts.onComplete) opts.onComplete(full);
+        else if (opts.onChange) opts.onChange(full);
+      }
+
+      cell.addEventListener('input', function() {
+        var value = normalize(cell.value);
+        if (value) { place(value.slice(-1)); return; }
+        cell.value = '';
+        setError(false);
+        if (opts.onChange) opts.onChange(getValue());
+      });
+
+      cell.addEventListener('keydown', function(e) {
+        // maxlength=1 的格子已有内容时浏览器不再插入，数字键在这里手动覆盖
+        if (e.key.length === 1) {
+          var typed = normalize(e.key);
+          if (typed) { e.preventDefault(); place(typed); return; }
+        }
+        if (e.key === 'Backspace' && !cell.value && index > 0) {
+          cells[index - 1].value = '';
+          cells[index - 1].focus();
+          e.preventDefault();
+          if (opts.onChange) opts.onChange(getValue());
+        } else if (e.key === 'ArrowLeft' && index > 0) {
+          cells[index - 1].focus();
+        } else if (e.key === 'ArrowRight' && index < cells.length - 1) {
+          cells[index + 1].focus();
+        } else if (e.key === 'Enter' && opts.onEnter) {
+          opts.onEnter();
+        }
+      });
+
+      cell.addEventListener('paste', function(e) {
+        var text = (e.clipboardData || window.clipboardData).getData('text') || '';
+        var cleaned = normalize(text).slice(0, cells.length);
+        if (!cleaned) return;
+        e.preventDefault();
+        cells.forEach(function(item, i) { item.value = cleaned.charAt(i) || ''; });
+        // 逐格错开 28ms 弹入，像数字依次落格
+        cells.forEach(function(item, i) {
+          if (item.value) pop(item, i * 28);
+        });
+        setError(false);
+        cells[Math.min(cleaned.length, cells.length) - 1].focus();
+        if (cleaned.length === cells.length && opts.onComplete) opts.onComplete(getValue());
+        else if (opts.onChange) opts.onChange(getValue());
+      });
+
+      // 聚焦时不选中文本（会出蓝色选中块），把不可见光标收在末尾
+      cell.addEventListener('focus', function() {
+        try {
+          var n = cell.value.length;
+          cell.setSelectionRange(n, n);
+        } catch (err) {}
+        moveRing();
+      });
+    });
+
+    boxesEl.addEventListener('focusout', function() {
+      setTimeout(function() {
+        if (cells.indexOf(document.activeElement) < 0) hideRing();
+      }, 0);
+    });
+
+    window.addEventListener('resize', function() {
+      if (cells.indexOf(document.activeElement) >= 0) moveRing(true);
+    });
+
+    return {
+      cells: cells,
+      element: boxesEl,
+      getValue: getValue,
+      clear: clear,
+      setError: setError,
+      focusFirst: focusFirst,
+      moveRing: moveRing,
+      hideRing: hideRing
+    };
+  }
+
   function toggleGroupMenu() {
     if (!groupMenu) return;
     if (groupMenu.hidden) openGroupMenu();
@@ -672,7 +1352,7 @@
       if (opt && opt.value === value) text = opt.textContent || opt.value;
     }
     if (groupLabel) {
-      groupLabel.textContent = text || '请选择分组';
+      groupLabel.textContent = text || '';
       groupLabel.classList.toggle('is-placeholder', !text);
     }
     // 同步菜单选中态
@@ -848,8 +1528,14 @@
     };
 
     if (captchaRequired) {
+      var code = captchaInput ? captchaInput.value.trim().toUpperCase() : '';
+      if (code.length < 4) {
+        setCaptchaHint('请填完图片里的 4 位验证码', 'error');
+        if (captchaInput) captchaInput.focus();
+        return;
+      }
       payload.challengeId = captchaChallengeId;
-      payload.captchaCode = captchaInput.value.trim();
+      payload.captchaCode = code;
     }
 
     submitBtn.disabled = true;
@@ -864,19 +1550,150 @@
       body: JSON.stringify(payload)
     })
       .then(parseJsonResponse)
-      .then(function() {
-        showTip('申请提交成功，等待管理员审核。', 'success');
-        setTimeout(function() { window.MemberApplyWidget.close(); }, 1800);
+      .then(function(data) {
+        // 站点开了邮箱验证时，这一步只发码：切到第二步等用户回填
+        if (data && data.applyToken) {
+          openVerifyView(data);
+          return;
+        }
+        showApplied();
       })
       .catch(function(err) {
         showTip('提交失败：' + err.message, 'error');
         if (/invalid-member-application-captcha$/.test(err.problemType || '')) {
+          setCaptchaHint('验证码不正确，换一张再试', 'error');
           loadCaptcha(true);
         }
       })
       .finally(function() {
         submitBtn.disabled = false;
         submitBtn.textContent = '提交申请';
+      });
+  }
+
+  function showApplied() {
+    showTip('申请提交成功，等待管理员审核。', 'success');
+    setTimeout(function() { window.MemberApplyWidget.close(); }, 1800);
+  }
+
+  // ===== 第二步：邮箱验证码 =====
+  function openVerifyView(challenge) {
+    applyToken = challenge.applyToken || '';
+    if (verifyEmailEl) verifyEmailEl.textContent = challenge.email || '你的 QQ 邮箱';
+    if (verifyTip) {
+      verifyTip.className = 'member-apply-widget-form-tip';
+      verifyTip.textContent = '';
+    }
+    if (emailInput) emailInput.clear();
+    // 每次进第二步先把兜底按钮收起来，只有自动提交出问题才露
+    if (verifyFooter) verifyFooter.hidden = true;
+    showVerifyView(true);
+    startResendCountdown(60);
+    if (emailInput) setTimeout(function() { emailInput.focusFirst(); }, 120);
+  }
+
+  function showVerifyView(on) {
+    if (form) form.hidden = !!on;
+    if (verifyView) verifyView.hidden = !on;
+    var title = document.getElementById('memberApplyTitle');
+    if (title) title.textContent = on ? '验证邮箱' : '申请加入成员';
+  }
+
+  function verifyMessage(msg, type) {
+    if (!verifyTip) return;
+    verifyTip.className = 'member-apply-widget-form-tip member-apply-widget-form-tip-' + type;
+    verifyTip.textContent = msg;
+  }
+
+  function startResendCountdown(seconds) {
+    if (!resendBtn) return;
+    if (resendTimer) clearInterval(resendTimer);
+    var left = seconds;
+    resendBtn.disabled = true;
+    // 只留「59s」这种短计数，前面「没收到？」读起来才通顺
+    resendBtn.textContent = left + 's';
+    resendTimer = setInterval(function() {
+      left -= 1;
+      if (left <= 0) {
+        clearInterval(resendTimer);
+        resendTimer = null;
+        resendBtn.disabled = false;
+        resendBtn.textContent = '重新发送';
+        return;
+      }
+      resendBtn.textContent = left + 's';
+    }, 1000);
+  }
+
+  function resendEmailCode() {
+    if (!applyToken) return;
+    resendBtn.disabled = true;
+    resendBtn.textContent = '发送中...';
+    verifyMessage('', 'error');
+    fetch(API_BASE + '/membersubmits/-/submit/resend', {
+      method: 'POST',
+      credentials: 'omit',
+      headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+      body: JSON.stringify({ applyToken: applyToken })
+    })
+      .then(parseJsonResponse)
+      .then(function(data) {
+        if (data && data.email && verifyEmailEl) verifyEmailEl.textContent = data.email;
+        if (emailInput) emailInput.clear();
+        startResendCountdown(60);
+        if (emailInput) emailInput.focusFirst();
+      })
+      .catch(function(err) {
+        verifyMessage(err.message || '重发失败，请稍后再试。', 'error');
+        resendBtn.disabled = false;
+        resendBtn.textContent = '重新发送';
+      });
+  }
+
+  function confirmEmailCode() {
+    if (!applyToken || verifying) return;
+    var code = emailInput ? emailInput.getValue() : '';
+    if (code.length < 6) {
+      if (emailInput) { emailInput.setError(true); emailInput.focusFirst(); }
+      verifyMessage('请填完邮箱里的 6 位验证码', 'error');
+      return;
+    }
+    verifying = true;
+    if (verifyView) verifyView.classList.add('is-busy');
+    if (confirmBtn) { confirmBtn.disabled = true; confirmBtn.textContent = '提交中...'; }
+    verifyMessage('', 'error');
+    fetch(API_BASE + '/membersubmits/-/submit/verify', {
+      method: 'POST',
+      credentials: 'omit',
+      headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+      body: JSON.stringify({ applyToken: applyToken, code: code })
+    })
+      .then(parseJsonResponse)
+      .then(function() {
+        applyToken = '';
+        showVerifyView(false);
+        showApplied();
+      })
+      .catch(function(err) {
+        // 6 位数字 5 分钟有效，错误次数到上限后服务端会作废这份申请，只能重来
+        verifyMessage(err.message || '验证码错误，请重新输入。', 'error');
+        // 自动提交没成功，把「返回修改 / 确认提交」露出来兜底
+        if (verifyFooter) verifyFooter.hidden = false;
+        if (emailInput) {
+          // 先清空再标红：clear() 里会把 err 一起清掉，顺序反了红框根本看不到
+          emailInput.clear();
+          emailInput.setError(true);
+          emailInput.focusFirst();
+        }
+        if (/已过期|重新填写/.test(err.message || '')) {
+          showVerifyView(false);
+          showTip('这次申请已过期，请重新提交申请表。', 'error');
+        }
+      })
+      .finally(function() {
+        verifying = false;
+        if (verifyView) verifyView.classList.remove('is-busy');
+        if (confirmBtn) { confirmBtn.disabled = false; confirmBtn.textContent = '确认提交'; }
       });
   }
 
@@ -1431,6 +2248,20 @@
       captchaChallengeId = '';
       captchaRequired = false;
       showCaptchaRow(false);
+      // 第二步的状态全部清掉：令牌、倒计时、格子里残余的数字
+      applyToken = '';
+      verifying = false;
+      if (resendTimer) {
+        clearInterval(resendTimer);
+        resendTimer = null;
+      }
+      if (emailInput) emailInput.clear();
+      if (verifyFooter) verifyFooter.hidden = true;
+      if (verifyTip) {
+        verifyTip.className = 'member-apply-widget-form-tip';
+        verifyTip.textContent = '';
+      }
+      showVerifyView(false);
       // 上一轮退场还没播完就被重新打开：取消收尾，直接从当前状态重新入场
       if (closeTimer) {
         clearTimeout(closeTimer);
@@ -1452,6 +2283,11 @@
       }
       modal.classList.remove('is-open');
       modal.classList.add('is-closing');
+      // 重发倒计时不能跟着弹窗留在后台空转，关掉就停
+      if (resendTimer) {
+        clearInterval(resendTimer);
+        resendTimer = null;
+      }
       // 先播退场再真正收起；页面滚动锁定也留到这一刻再放开，否则遮罩淡出的同时底页会跟着回弹。
       // 200ms 而不是贴着动画的 160ms：动画是加类后下一帧才开始跑的，
       // 卡 170ms 会在透明度还剩 0.1 时就把元素 display:none，最后一下变成「跳掉」而不是淡完

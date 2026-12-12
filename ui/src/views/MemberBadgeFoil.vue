@@ -158,36 +158,28 @@ async function save() {
   <div class=":uno: space-y-4 p-4">
     <div class=":uno: rounded-lg border border-gray-200 bg-white/90 p-4 text-sm text-gray-600 shadow-sm">
       <div class=":uno: mb-1 font-semibold text-gray-900">控制黑金工作证弹层的飘落金箔（彩带）</div>
-      设置只在打开工作证时生效。系统开启「减少动效」时始终按关闭处理；手机端在弱网/低核设备上即使选视频也会自动降为 Canvas。
-      <div class=":uno: mt-1 text-xs text-gray-500">电脑与手机分开设置：桌面端（≥1024px 且精确指针）走「电脑」，窄屏或触摸设备走「手机」。</div>
+      电脑与手机分开设置：桌面端（≥1024px 且精确指针）走「电脑」，窄屏或触摸设备走「手机」。系统开启「减少动效」时始终按关闭处理。
     </div>
 
     <VLoading v-if="isLoading" />
 
-    <template v-else>
-      <VCard>
-        <template #header>
-          <div class=":uno: flex w-full flex-wrap items-center justify-between gap-2 px-4 py-2">
-            <div class=":uno: font-semibold text-gray-900">黑金工作证 · 电脑</div>
-          </div>
-        </template>
-        <div class=":uno: flex flex-wrap items-center gap-4 px-4 py-4">
-          <ListFilterSelect v-model="desktop" label="播放方式" :items="desktopOptions" />
-          <span class=":uno: text-xs text-gray-500">桌面端（≥1024px 且精确指针）使用这一项</span>
-        </div>
-      </VCard>
+    <VCard v-else>
+      <template #header>
+        <div class=":uno: w-full px-4 py-2 font-semibold text-gray-900">播放方式</div>
+      </template>
 
-      <VCard>
-        <template #header>
-          <div class=":uno: flex w-full flex-wrap items-center justify-between gap-2 px-4 py-2">
-            <div class=":uno: font-semibold text-gray-900">黑金工作证 · 手机</div>
-          </div>
-        </template>
-        <div class=":uno: flex flex-wrap items-center gap-4 px-4 py-4">
-          <ListFilterSelect v-model="mobile" label="播放方式" :items="mobileOptions" />
-          <span class=":uno: text-xs text-gray-500">窄屏（&lt;1024px）或触摸设备走这一项</span>
+      <div class=":uno: grid grid-cols-1 gap-x-10 gap-y-6 px-5 py-5 md:grid-cols-2">
+        <div class=":uno: space-y-2">
+          <div class=":uno: text-sm font-semibold text-gray-900">黑金工作证 · 电脑</div>
+          <div class=":uno: text-xs text-gray-400">桌面端 · ≥1024px 且精确指针</div>
+          <ListFilterSelect v-model="desktop" label="" :items="desktopOptions" />
         </div>
-      </VCard>
-    </template>
+        <div class=":uno: space-y-2">
+          <div class=":uno: text-sm font-semibold text-gray-900">黑金工作证 · 手机</div>
+          <div class=":uno: text-xs text-gray-400">窄屏 &lt;1024px 或触摸设备</div>
+          <ListFilterSelect v-model="mobile" label="" :items="mobileOptions" />
+        </div>
+      </div>
+    </VCard>
   </div>
 </template>

@@ -397,3 +397,38 @@ spec:
           </div>
         </div>
       </div>
+
+---
+
+apiVersion: notification.halo.run/v1alpha1
+kind: NotificationTemplate
+metadata:
+  name: template-user-member-apply-code
+spec:
+  reasonSelector:
+    reasonType: user-member-apply-code
+    language: default
+  template:
+    title: "您的成员申请验证码"
+    rawBody: |
+      [(${displayName})]，您好：
+      您的成员申请验证码为：[(${code})]
+      验证码 5 分钟内有效，请勿向他人透露。
+      如果不是您本人提交的申请，请忽略这封邮件。
+    htmlBody: |
+      <div style="max-width:640px;margin:0 auto;color:#172033;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','Microsoft YaHei',sans-serif;line-height:1.7;">
+        <div style="border:1px solid #e5e7eb;border-radius:8px;overflow:hidden;background:#fff;">
+          <div style="padding:22px 24px;background:#f8fafc;border-bottom:1px solid #e5e7eb;">
+            <div style="font-size:13px;color:#64748b;">成员自助申请</div>
+            <h2 style="margin:4px 0 0;font-size:20px;color:#111827;">验证你的邮箱</h2>
+          </div>
+          <div style="padding:22px 24px;">
+            <p style="margin:0 0 16px;" th:text="|${displayName}，您好：|"></p>
+            <p style="margin:0 0 14px;color:#475569;">下面是你的成员申请验证码，回到申请页面填入即可完成提交。</p>
+            <div style="text-align:center;padding:6px 0 4px;">
+              <div style="display:inline-block;padding:12px 20px;border-radius:8px;background:#f1f5f9;color:#111827;font-size:28px;font-weight:700;letter-spacing:8px;" th:text="${code}"></div>
+            </div>
+            <p style="margin:16px 0 0;color:#64748b;font-size:13px;">验证码 5 分钟内有效，请勿向他人透露。如果不是你本人提交的申请，请忽略这封邮件。</p>
+          </div>
+        </div>
+      </div>

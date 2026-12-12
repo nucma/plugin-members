@@ -102,6 +102,13 @@ const styleOptions = computed(() => [
   { value: "gold", label: "黑金款" },
 ]);
 
+/** 工作证版式：历史数据为空按品牌红处理 */
+const badgeStyleLabel = (value?: string) => (value === "gold" ? "黑金" : "品牌红");
+const badgeStyleOptions = [
+  { value: "red", label: "品牌红（默认）" },
+  { value: "gold", label: "黑金" },
+];
+
 const groupLabelOf = (groupName?: string) => {
   if (!groupName) return "未分组";
   const hit = groups.value?.find((item) => item.metadata.name === groupName);
@@ -133,7 +140,7 @@ const isVisible = (member: Member) =>
 
 /** 「单独设置过」既可能是显示状态，也可能是模板 —— 两个字段任一非空都算。 */
 const isOverridden = (member: Member) =>
-  member.spec.verified != null || member.spec.verifiedStyle != null;
+  member.spec.verified != null || member.spec.verifiedStyle != null || member.spec.badgeStyle != null;
 
 const overriddenCount = computed(
   () => (members.value || []).filter((member) => isOverridden(member)).length
@@ -185,6 +192,26 @@ const handleStyleChange = async (member: Member, value: string) => {
         ? `${member.spec.displayName}：模板已恢复跟随全局默认`
         : `${member.spec.displayName}：模板已设为${styleLabel(next)}`
     );
+  } catch (error: unknown) {
+    Toast.error(errorMessage(error, "保存失败"));
+    void refetch();
+  } finally {
+    savingNames.value = savingNames.value.filter((item) => item !== name);
+  }
+};
+
+/** 逐成员切换工作证版式（黑金 / 品牌红） */
+const handleBadgeStyleChange = async (member: Member, value: string) => {
+  const name = member.metadata.name;
+  if (savingNames.value.includes(name)) return;
+  savingNames.value = [...savingNames.value, name];
+  try {
+    await membersCoreApiClient.member.patch(name, [
+      { op: "add", path: "/spec/badgeStyle", value },
+    ]);
+    member.spec.badgeStyle = value;
+    void invalidateMemberViews(queryClient);
+    Toast.success(`${member.spec.displayName}：工作证版式已设为${badgeStyleLabel(value)}`);
   } catch (error: unknown) {
     Toast.error(errorMessage(error, "保存失败"));
     void refetch();
@@ -325,6 +352,7 @@ const handleApplyAll = (value: boolean) => {
             <th class=":uno: px-4 py-2 font-normal">学校</th>
             <th class=":uno: px-4 py-2 font-normal">分组</th>
             <th class=":uno: px-4 py-2 font-normal">模板</th>
+            <th class=":uno: px-4 py-2 font-normal">工作证版式</th>
             <th class=":uno: px-4 py-2 text-right font-normal">认证标识</th>
           </tr>
         </thead>
@@ -368,6 +396,31 @@ const handleApplyAll = (value: boolean) => {
                     :key="option.value"
                     :selected="(member.spec.verifiedStyle || '') === option.value"
                     @click="handleStyleChange(member, option.value)"
+                  >
+                    <span class=":uno: whitespace-nowrap">{{ option.label }}</span>
+                  </VDropdownItem>
+                </template>
+              </VDropdown>
+            </td>
+            <td class=":uno: px-4 py-2.5">
+              <VDropdown>
+                <button
+                  type="button"
+                  :disabled="savingNames.includes(member.metadata.name)"
+                  class=":uno: inline-flex h-8 w-[7.5rem] cursor-pointer items-center justify-between gap-2 rounded-md border px-2.5 text-sm transition-colors disabled:cursor-default disabled:opacity-60"
+                  :class="member.spec.badgeStyle === 'gold'
+                    ? 'border-[#d8b45c] bg-[#fff8e4] text-[#8a6a1f] hover:bg-[#fff0c9]'
+                    : 'border-[#e0a7a7] bg-[#fff2f2] text-[#a63d3d] hover:bg-[#ffe6e6]'"
+                >
+                  <span class=":uno: truncate">{{ badgeStyleLabel(member.spec.badgeStyle) }}</span>
+                  <IconArrowDown class=":uno: h-3.5 w-3.5 shrink-0 opacity-70" />
+                </button>
+                <template #popper>
+                  <VDropdownItem
+                    v-for="option in badgeStyleOptions"
+                    :key="option.value"
+                    :selected="(member.spec.badgeStyle || 'red') === option.value"
+                    @click="handleBadgeStyleChange(member, option.value)"
                   >
                     <span class=":uno: whitespace-nowrap">{{ option.label }}</span>
                   </VDropdownItem>

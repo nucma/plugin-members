@@ -289,6 +289,7 @@ const groupLabel = (item: { groupName?: string; groupDisplayName?: string }) =>
     </template>
     <template #actions>
       <VSpace>
+        <VButton size="sm" type="secondary" @click="$router.push('/members')">返回成员管理</VButton>
         <VButton size="sm" type="secondary" @click="refreshAll">
           <template #icon>
             <IconRefreshLine />
