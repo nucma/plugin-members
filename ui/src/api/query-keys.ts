@@ -44,3 +44,4 @@ export function invalidateMemberGroupViews(queryClient: QueryClient) {
     queryClient.invalidateQueries({ queryKey: [QK_GROUPED_MEMBERS] }),
   ]);
 }
+export const QK_MAIL_TEMPLATES = "plugin:members:mail-templates";
