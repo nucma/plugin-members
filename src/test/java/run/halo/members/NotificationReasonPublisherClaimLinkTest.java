@@ -43,7 +43,7 @@ class NotificationReasonPublisherClaimLinkTest {
     private ClaimLinkNoticeReasonPublisher claimLinkNoticeReasonPublisher;
 
     private NotificationReasonPublisher publisher() {
-        return new NotificationReasonPublisher(client, settingConfigMember, notificationCenter,
+        return new NotificationReasonPublisher(client, mock(run.halo.members.service.MemberDirectMailService.class), settingConfigMember, notificationCenter,
             mock(NotificationReasonPublisher.AdminMemberSubmitNoticeReasonPublisher.class),
             mock(NotificationReasonPublisher.UserMemberSubmitNoticeReasonPublisher.class),
             mock(NotificationReasonPublisher.ReviewMemberSubmitNoticeReasonPublisher.class),
@@ -70,7 +70,7 @@ class NotificationReasonPublisherClaimLinkTest {
     void fallsBackToQqMailbox() {
         var publisher = publisher();
         var member = memberWithEmail(null);
-        when(notificationCenter.subscribe(any(Subscription.Subscriber.class),
+        org.mockito.Mockito.lenient().when(notificationCenter.subscribe(any(Subscription.Subscriber.class),
             any(Subscription.InterestReason.class))).thenReturn(Mono.empty());
         when(claimLinkNoticeReasonPublisher.publishReasonBy(eq(member), eq("12345678@qq.com"),
             eq("https://site/claim?token=t"))).thenReturn(Mono.empty());
@@ -103,7 +103,7 @@ class NotificationReasonPublisherClaimLinkTest {
     void sendsWithoutBlockingTheEventLoop() {
         var publisher = publisher();
         var member = memberWithEmail("zhangsan@example.com");
-        when(notificationCenter.subscribe(any(Subscription.Subscriber.class),
+        org.mockito.Mockito.lenient().when(notificationCenter.subscribe(any(Subscription.Subscriber.class),
             any(Subscription.InterestReason.class))).thenReturn(Mono.empty());
         when(claimLinkNoticeReasonPublisher.publishReasonBy(eq(member),
             eq("zhangsan@example.com"), eq("https://site/claim?token=t")))
@@ -125,7 +125,7 @@ class NotificationReasonPublisherClaimLinkTest {
     void subscriptionFailureDoesNotSwallowTheNotice() {
         var publisher = publisher();
         var member = memberWithEmail("zhangsan@example.com");
-        when(notificationCenter.subscribe(any(Subscription.Subscriber.class),
+        org.mockito.Mockito.lenient().when(notificationCenter.subscribe(any(Subscription.Subscriber.class),
             any(Subscription.InterestReason.class)))
             .thenReturn(Mono.error(new IllegalStateException("订阅失败")));
         when(claimLinkNoticeReasonPublisher.publishReasonBy(any(), any(), any()))

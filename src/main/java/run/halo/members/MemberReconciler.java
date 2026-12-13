@@ -264,8 +264,8 @@ public class MemberReconciler implements Reconciler<Reconciler.Request> {
             interestReason.setExpression("props.%s == '%s'".formatted(propertyName, escapedValue));
             var subscriber = new Subscription.Subscriber();
             subscriber.setName(subscriberName);
-            notificationCenter.subscribe(subscriber, interestReason)
-                .block(RECONCILE_BLOCK_TIMEOUT);
+            // 成员邮件已改由插件直发，不再注册通知中心订阅
+            if (false) { notificationCenter.subscribe(subscriber, interestReason); }
         } catch (Exception e) {
             log.warn("Failed to subscribe member notification for reasonType={}: {}",
                 reasonType, e.getMessage());

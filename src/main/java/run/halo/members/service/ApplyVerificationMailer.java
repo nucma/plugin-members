@@ -40,6 +40,7 @@ public class ApplyVerificationMailer {
 
     private final NotificationReasonEmitter notificationReasonEmitter;
     private final NotificationCenter notificationCenter;
+    private final MemberDirectMailService memberDirectMailService;
     private final ExternalLinkProcessor externalLinkProcessor;
 
     /**
@@ -66,17 +67,7 @@ public class ApplyVerificationMailer {
         attrs.put("email", email);
         attrs.put("displayName", StringUtils.defaultIfBlank(displayName, "同学"));
         attrs.put("code", code);
-        var interestReason = new Subscription.InterestReason();
-        interestReason.setReasonType(MemberConstant.USER_MEMBER_APPLY_CODE);
-        interestReason.setExpression("props.email == '%s'".formatted(escape(email)));
-        var subscriber = new Subscription.Subscriber();
-        subscriber.setName(UserIdentity.anonymousWithEmail(email).name());
-        return notificationCenter.subscribe(subscriber, interestReason)
-            .then(notificationReasonEmitter.emit(MemberConstant.USER_MEMBER_APPLY_CODE,
-                builder -> builder.attributes(attrs)
-                    .author(UserIdentity.anonymousWithEmail(email))
-                    .subject(subject)
-            ))
+        return memberDirectMailService.send(MemberConstant.USER_MEMBER_APPLY_CODE, attrs, email)
             .timeout(NOTIFY_TIMEOUT);
     }
 
