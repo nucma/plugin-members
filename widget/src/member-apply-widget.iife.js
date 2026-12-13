@@ -64,7 +64,14 @@
   let verifyEmailEl = null;
   let verifyTip = null;
   let emailInput = null;
+  // main 后端改成「先 send-apply-code 发码，再 submit 带邮箱码提交」，没有 applyToken；
+  // 这里用 applyToken 暂存刚填的 QQ 号，pendingPayload 暂存表单内容。
   let applyToken = '';
+  let pendingPayload = null;
+  let verifyCaptchaRow = null;
+  let verifyCaptchaInput = null;
+  let verifyCaptchaImg = null;
+  let verifyCaptchaId = '';
   let resendBtn = null;
   let confirmBtn = null;
   let backBtn = null;
@@ -160,6 +167,13 @@
               <input class="member-apply-widget-code-cell" id="ma-emailCode3" type="text" inputmode="numeric" maxlength="1" autocomplete="off" spellcheck="false" aria-label="验证码第 4 位" />
               <input class="member-apply-widget-code-cell" id="ma-emailCode4" type="text" inputmode="numeric" maxlength="1" autocomplete="off" spellcheck="false" aria-label="验证码第 5 位" />
               <input class="member-apply-widget-code-cell" id="ma-emailCode5" type="text" inputmode="numeric" maxlength="1" autocomplete="off" spellcheck="false" aria-label="验证码第 6 位" />
+            </div>
+            <!-- 重发要用新的一张图形码（发一次就作废），点「重新发送」时才展开 -->
+            <div class="member-apply-widget-verify-captcha" id="ma-verifyCaptcha" hidden>
+              <input class="member-apply-widget-form-input" id="ma-verifyCaptchaCode" type="text" maxlength="4" autocomplete="off" spellcheck="false" autocapitalize="characters" placeholder="图片里的 4 位" aria-label="重发用的图形验证码" />
+              <button type="button" class="member-apply-widget-captcha-btn" id="ma-verifyCaptchaRefresh" aria-label="换一张验证码" title="换一张验证码">
+                <img id="ma-verifyCaptchaImg" alt="验证码" width="114" height="44" />
+              </button>
             </div>
             <div class="member-apply-widget-verify-hint">
               填满 6 位自动提交 · 没收到？<button type="button" class="member-apply-widget-resend" id="ma-resend">重新发送</button>
@@ -734,6 +748,8 @@
           outline: none;
           border-color: #16131a;
           background: #fff;
+          /* 主题给 input:focus-visible 挂了朱红外发光，跟这套近黑描边冲突，统一清掉 */
+          box-shadow: none !important;
         }
         .member-apply-widget-select-value.is-placeholder { color: #a9a3ae; }
         .member-apply-widget-select-menu {
@@ -859,6 +875,10 @@
         }
         .member-apply-widget-verify-sub strong { color: #16131a; font-weight: 600; }
         .member-apply-widget-verify .member-apply-widget-code-boxes { max-width: none; margin-top: 0; }
+        .member-apply-widget-verify-captcha { display: flex; align-items: center; gap: 8px; }
+        .member-apply-widget-verify-captcha[hidden] { display: none; }
+        .member-apply-widget-verify-captcha .member-apply-widget-form-input { flex: 1 1 0; min-width: 0; }
+        .member-apply-widget-verify-captcha .member-apply-widget-captcha-btn { flex: 0 0 auto; overflow: hidden; }
         .member-apply-widget-verify-hint { font-size: 12.5px; color: #8b8691; }
         .member-apply-widget-resend {
           margin-left: 4px;
@@ -1019,6 +1039,7 @@
         :where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"]) .member-apply-widget-select-trigger.is-open {
           background: #2a2832;
           border-color: #e9e6f0;
+          box-shadow: none !important;
         }
         :where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"]) .member-apply-widget-form-input::placeholder { color: #6f6a7a; }
         :where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"]) .member-apply-widget-form-hint { color: #9a95a4; }
@@ -1103,6 +1124,13 @@
       // 输满 6 位自动提交，和晚安计划的验证码弹窗同一个手感
       onComplete: function() { if (!verifying) confirmEmailCode(); }
     });
+    verifyCaptchaRow = document.getElementById('ma-verifyCaptcha');
+    verifyCaptchaInput = document.getElementById('ma-verifyCaptchaCode');
+    verifyCaptchaImg = document.getElementById('ma-verifyCaptchaImg');
+    var verifyCaptchaRefresh = document.getElementById('ma-verifyCaptchaRefresh');
+    if (verifyCaptchaRefresh) {
+      verifyCaptchaRefresh.addEventListener('click', function() { loadVerifyCaptcha(); });
+    }
     resendBtn = document.getElementById('ma-resend');
     confirmBtn = document.getElementById('ma-confirm');
     backBtn = document.getElementById('ma-back');
@@ -1482,6 +1510,28 @@
       });
   }
 
+  /** 重发邮箱码要先过一张新的图形码：发一次就作废，不能复用第一步那张。 */
+  function loadVerifyCaptcha() {
+    if (!verifyCaptchaImg || !verifyCaptchaRow) return;
+    if (verifyCaptchaInput) verifyCaptchaInput.value = '';
+    verifyCaptchaId = '';
+    fetch(API_BASE + '/membersubmits/-/captcha', {
+      method: 'POST',
+      credentials: 'omit',
+      headers: { 'Accept': 'application/json' },
+      cache: 'no-store'
+    })
+      .then(parseJsonResponse)
+      .then(function(data) {
+        verifyCaptchaId = (data && data.challengeId) || '';
+        verifyCaptchaImg.src = data.image;
+        verifyCaptchaRow.hidden = false;
+      })
+      .catch(function(err) {
+        verifyMessage('图形验证码加载失败：' + err.message, 'error');
+      });
+  }
+
   function showTip(msg, type) {
     if (!tip) return;
     tip.className = 'member-apply-widget-form-tip member-apply-widget-form-tip-' + type;
@@ -1527,6 +1577,7 @@
       groupName: form.groupName.value
     };
 
+    var codePayload = { qq: qq };
     if (captchaRequired) {
       var code = captchaInput ? captchaInput.value.trim().toUpperCase() : '';
       if (code.length < 4) {
@@ -1534,32 +1585,29 @@
         if (captchaInput) captchaInput.focus();
         return;
       }
-      payload.challengeId = captchaChallengeId;
-      payload.captchaCode = code;
+      codePayload.captchaChallengeId = captchaChallengeId;
+      codePayload.captchaCode = code;
     }
+    pendingPayload = payload;
 
     submitBtn.disabled = true;
     submitBtn.textContent = '提交中...';
     tip.className = 'member-apply-widget-form-tip';
     tip.textContent = '';
 
-    fetch(API_BASE + '/membersubmits/-/submit', {
+    // main 后端：图形码在这一步校验并发邮箱码，真正的入库在第二步带 code 提交
+    fetch(API_BASE + '/membersubmits/-/send-apply-code', {
       method: 'POST',
       credentials: 'omit',
       headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
-      body: JSON.stringify(payload)
+      body: JSON.stringify(codePayload)
     })
       .then(parseJsonResponse)
-      .then(function(data) {
-        // 站点开了邮箱验证时，这一步只发码：切到第二步等用户回填
-        if (data && data.applyToken) {
-          openVerifyView(data);
-          return;
-        }
-        showApplied();
+      .then(function() {
+        openVerifyView({ email: qq + '@qq.com' });
       })
       .catch(function(err) {
-        showTip('提交失败：' + err.message, 'error');
+        showTip('发送验证码失败：' + err.message, 'error');
         if (/invalid-member-application-captcha$/.test(err.problemType || '')) {
           setCaptchaHint('验证码不正确，换一张再试', 'error');
           loadCaptcha(true);
@@ -1578,8 +1626,12 @@
 
   // ===== 第二步：邮箱验证码 =====
   function openVerifyView(challenge) {
-    applyToken = challenge.applyToken || '';
+    // 没有 applyToken 了，用 QQ 号当「这一份申请」的标记
+    applyToken = (pendingPayload && pendingPayload.qq) || '';
     if (verifyEmailEl) verifyEmailEl.textContent = challenge.email || '你的 QQ 邮箱';
+    if (verifyCaptchaRow) verifyCaptchaRow.hidden = true;
+    verifyCaptchaId = '';
+    if (verifyCaptchaInput) verifyCaptchaInput.value = '';
     if (verifyTip) {
       verifyTip.className = 'member-apply-widget-form-tip';
       verifyTip.textContent = '';
@@ -1627,24 +1679,39 @@
 
   function resendEmailCode() {
     if (!applyToken) return;
+    verifyMessage('', 'error');
+    var codePayload = { qq: applyToken };
+    if (captchaRequired) {
+      var graphic = verifyCaptchaInput ? verifyCaptchaInput.value.trim().toUpperCase() : '';
+      if (graphic.length < 4 || !verifyCaptchaId) {
+        loadVerifyCaptcha();
+        verifyMessage('重发要重新填一次图形验证码，填好后点「重新发送」。');
+        if (verifyCaptchaInput) verifyCaptchaInput.focus();
+        return;
+      }
+      codePayload.captchaChallengeId = verifyCaptchaId;
+      codePayload.captchaCode = graphic;
+    }
     resendBtn.disabled = true;
     resendBtn.textContent = '发送中...';
-    verifyMessage('', 'error');
-    fetch(API_BASE + '/membersubmits/-/submit/resend', {
+    fetch(API_BASE + '/membersubmits/-/send-apply-code', {
       method: 'POST',
       credentials: 'omit',
       headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
-      body: JSON.stringify({ applyToken: applyToken })
+      body: JSON.stringify(codePayload)
     })
       .then(parseJsonResponse)
-      .then(function(data) {
-        if (data && data.email && verifyEmailEl) verifyEmailEl.textContent = data.email;
+      .then(function() {
+        if (verifyCaptchaRow) verifyCaptchaRow.hidden = true;
+        verifyCaptchaId = '';
+        if (verifyCaptchaInput) verifyCaptchaInput.value = '';
         if (emailInput) emailInput.clear();
         startResendCountdown(60);
         if (emailInput) emailInput.focusFirst();
       })
       .catch(function(err) {
         verifyMessage(err.message || '重发失败，请稍后再试。', 'error');
+        if (captchaRequired) loadVerifyCaptcha();
         resendBtn.disabled = false;
         resendBtn.textContent = '重新发送';
       });
@@ -1662,15 +1729,17 @@
     if (verifyView) verifyView.classList.add('is-busy');
     if (confirmBtn) { confirmBtn.disabled = true; confirmBtn.textContent = '提交中...'; }
     verifyMessage('', 'error');
-    fetch(API_BASE + '/membersubmits/-/submit/verify', {
+    var submitPayload = Object.assign({}, pendingPayload || {}, { code: code });
+    fetch(API_BASE + '/membersubmits/-/submit', {
       method: 'POST',
       credentials: 'omit',
       headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
-      body: JSON.stringify({ applyToken: applyToken, code: code })
+      body: JSON.stringify(submitPayload)
     })
       .then(parseJsonResponse)
       .then(function() {
         applyToken = '';
+        pendingPayload = null;
         showVerifyView(false);
         showApplied();
       })
@@ -2250,6 +2319,9 @@
       showCaptchaRow(false);
       // 第二步的状态全部清掉：令牌、倒计时、格子里残余的数字
       applyToken = '';
+      pendingPayload = null;
+      verifyCaptchaId = '';
+      if (verifyCaptchaRow) verifyCaptchaRow.hidden = true;
       verifying = false;
       if (resendTimer) {
         clearInterval(resendTimer);

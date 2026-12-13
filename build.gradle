@@ -6,7 +6,7 @@ plugins {
 }
 
 group 'run.halo.members'
-version '0.0.55'
+version '0.0.70'
 
 repositories {
     maven { url 'https://maven.aliyun.com/repository/public' }
@@ -23,6 +23,9 @@ dependencies {
     // AI Foundation SDK 同样只做编译期依赖：运行时由 ai-foundation 插件提供。
     // 站点未安装 AI Foundation 时，引用它的 Bean 由 @ConditionalOnClass 跳过注册。
     compileOnly 'run.halo.aifoundation:api:1.0.0'
+
+    // main 合入：在校生数联网检索解析 HTML（随包分发）
+    implementation 'org.jsoup:jsoup:1.22.1'
 
     testImplementation 'run.halo.app:api'
     testImplementation 'org.springframework.boot:spring-boot-starter-test'
@@ -149,8 +152,9 @@ tasks.register('verifySecurityContracts') {
         def roleTemplate = layout.projectDirectory
             .file('src/main/resources/extensions/roleTemplate.yaml').asFile.getText('UTF-8')
         ['console.api.member.plugin.halo.run', 'resources: [ "members" ]',
-         'resources: [ "membersubmits/submit", "membersubmits/captcha" ]',
+         'resources: [ "membersubmits/submit", "membersubmits/captcha", "membersubmits/send-apply-code" ]',
          'resources: [ "plugins/membersubmits" ]', 'resourceNames: [ "PluginMembers" ]',
+         'resources: [ "plugins/submit" ]',
          'resources: [ "members/statistics" ]',
          'resources: [ "members/withdraw-requests" ]',
          'resources: [ "members/withdraw-approve", "members/withdraw-reject" ]',

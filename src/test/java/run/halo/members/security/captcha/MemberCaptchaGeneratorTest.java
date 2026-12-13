@@ -19,12 +19,12 @@ class MemberCaptchaGeneratorTest {
         var image = ImageIO.read(new ByteArrayInputStream(captcha.png()));
 
         assertThat(captcha.answer()).isEqualTo("AAAA");
-        assertThat(captcha.answer()).hasSize(4);
+        assertThat(captcha.answer()).hasSize(MemberCaptchaGenerator.ANSWER_LENGTH);
         assertThat(captcha.answer().chars())
             .allMatch(character -> MemberCaptchaGenerator.ALPHABET.indexOf(character) >= 0);
         assertThat(MemberCaptchaGenerator.ALPHABET)
             .doesNotContain("0", "O", "1", "I", "l");
-        assertThat(image.getWidth()).isEqualTo(124);
+        assertThat(image.getWidth()).isEqualTo(160);
         assertThat(image.getHeight()).isEqualTo(48);
     }
 

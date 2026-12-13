@@ -2,6 +2,7 @@ package run.halo.members.endpoint;
 
 import static org.springdoc.webflux.core.fn.SpringdocRouteBuilder.route;
 
+import java.security.Principal;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -20,9 +21,11 @@ import reactor.core.publisher.Mono;
 import run.halo.app.core.extension.endpoint.CustomEndpoint;
 import run.halo.app.extension.GroupVersion;
 import run.halo.members.service.AffinityCacheStore;
+import run.halo.members.service.AffinityIncrementalService;
 import run.halo.members.service.AffinityRefresher;
 import run.halo.members.service.ManualLinkStore;
 import run.halo.members.service.SchoolAffinityService;
+import run.halo.members.service.SchoolGroupStore;
 import run.halo.members.service.SchoolDictRefresher;
 import run.halo.members.service.SettingConfigMember;
 
@@ -53,8 +56,10 @@ public class SchoolAffinityEndpoint implements CustomEndpoint {
     private final ObjectProvider<SchoolAffinityService> affinityService;
     private final SettingConfigMember settingConfigMember;
     private final AffinityRefresher refresher;
+    private final AffinityIncrementalService incremental;
     private final SchoolDictRefresher schoolDict;
     private final ManualLinkStore manualLinks;
+    private final SchoolGroupStore schoolGroups;
 
     @Override
     public RouterFunction<ServerResponse> endpoint() {
@@ -66,7 +71,15 @@ public class SchoolAffinityEndpoint implements CustomEndpoint {
                     .tag(tag))
             .POST("/plugins/PluginMembers/school-affinity/refresh", this::refresh,
                 builder -> builder.operationId("RefreshSchoolAffinity")
-                    .description("管理员手动触发一次分析（成员变化时会自动触发，一般不需要调用）")
+                    .description("管理员手动全量重算一次（会清空增量层）")
+                    .tag(tag))
+            .POST("/plugins/PluginMembers/school-affinity/refresh-member", this::refreshMember,
+                builder -> builder.operationId("RefreshMemberSchoolAffinity")
+                    .description("管理员手动重算某个成员与其他成员的关系")
+                    .tag(tag))
+            .GET("/plugins/PluginMembers/school-affinity/tasks", this::tasks,
+                builder -> builder.operationId("ListSchoolAffinityTasks")
+                    .description("读取增量任务状态（待算 / 跑中 / 成功 / 失败）")
                     .tag(tag))
             .build();
     }
@@ -91,14 +104,18 @@ public class SchoolAffinityEndpoint implements CustomEndpoint {
                 // 读缓存的路上顺手比对一次指纹：学校集合变了就在后台补算，
                 // 但这次请求照旧返回手上这份（陈旧一点也比让访客干等 30 秒 AI 强）。
                 return refresher.snapshotOrSchedule(aspects, maxLinks)
-                    .flatMap(snapshot -> schoolsOf(snapshot.schools()).map(entries -> {
-                        var meta = AffinityCacheStore.metaOf(snapshot,
-                            snapshot.schools().size(), aspects, maxLinks);
-                        if (snapshot.links() == null) {
-                            return body(true, reasonOf(), List.of(), meta, entries);
-                        }
-                        return body(true, null, snapshot.links(), meta, entries);
-                    }));
+                    .flatMap(incremental::merge)
+                    .flatMap(snapshot -> Mono.zip(schoolsOf(snapshot.schools()),
+                            incremental.summary())
+                        .map(pair -> {
+                            var meta = AffinityCacheStore.metaOf(snapshot,
+                                snapshot.schools().size(), aspects, maxLinks);
+                            meta.put("incremental", pair.getT2());
+                            if (snapshot.links() == null || snapshot.links().isEmpty()) {
+                                return body(true, reasonOf(), List.of(), meta, pair.getT1());
+                            }
+                            return body(true, null, snapshot.links(), meta, pair.getT1());
+                        }));
             })
             .onErrorResume(e -> {
                 log.warn("[affinity] 读取关联缓存失败: {}", e.toString());
@@ -108,18 +125,21 @@ public class SchoolAffinityEndpoint implements CustomEndpoint {
             .flatMap(this::json);
     }
 
-    /** 把后台手动关联并进响应：前台一次请求就能同时拿到 AI 结果和人工名单。 */
+    /** 把后台手动关联与人工集团归属并进响应：前台一次请求就能同时拿到 AI 结果和人工名单。 */
     private Mono<Map<String, Object>> withManualLinks(Map<String, Object> body) {
         return manualLinks.load()
-            .map(links -> {
+            .flatMap(links -> {
                 body.put("manualLinks", links);
-                return body;
+                return schoolGroups.load().map(groups -> {
+                    body.put("manualGroups", groups);
+                    return body;
+                });
             });
     }
 
     /** 手动刷新：仅登录用户可用（后台按钮 / MCP）。匿名请求一律 403。 */
     private Mono<ServerResponse> refresh(ServerRequest request) {
-        return request.principal()
+        return authenticated(request)
             .flatMap(principal -> settingConfigMember.getBasicConfig())
             .flatMap(config -> {
                 if (!config.isAffinityEnabled()) {
@@ -143,6 +163,47 @@ public class SchoolAffinityEndpoint implements CustomEndpoint {
                     .flatMap(this::json);
             })
             .switchIfEmpty(json(body(false, "auth-required", List.of(), null, List.of())));
+    }
+
+    /** 管理员单人重算：按成员资源名取学校，也允许直接传学校名。 */
+    private Mono<ServerResponse> refreshMember(ServerRequest request) {
+        return authenticated(request)
+            .flatMap(principal -> request.bodyToMono(Map.class)
+                .defaultIfEmpty(Map.of())
+                .flatMap(bodyMap -> incremental.refreshNow(
+                    text(bodyMap.get("member")), text(bodyMap.get("school")))))
+            .flatMap(this::json)
+            .switchIfEmpty(json(forbidden()));
+    }
+
+    /** 管理员看增量任务列表；匿名请求 403 口径与全量刷新一致。 */
+    private Mono<ServerResponse> tasks(ServerRequest request) {
+        return authenticated(request)
+            .flatMap(principal -> incremental.tasks())
+            .flatMap(this::json)
+            .switchIfEmpty(json(forbidden()));
+    }
+
+    /**
+     * Halo 在匿名请求上也会放一个 principal，直接判非空等于没判。
+     * 这里只按名字排除 anonymousUser：已登录用户的权威里可能同时带着匿名角色，
+     * 按 ROLE_ANONYMOUS 过滤会把管理员一起挡掉。
+     */
+    private static Mono<? extends Principal> authenticated(ServerRequest request) {
+        return request.principal()
+            .filter(principal -> !"anonymousUser".equals(principal.getName()));
+    }
+
+    private static Map<String, Object> forbidden() {
+        var map = new LinkedHashMap<String, Object>();
+        map.put("enabled", false);
+        map.put("reason", "auth-required");
+        map.put("links", List.of());
+        return map;
+    }
+
+    private static String text(Object value) {
+        return value == null ? "" : String.valueOf(value).trim();
     }
 
     /** 规范 §四 的 {@code schools[]}：本次参与分析的学校档案（后台字典，读不到就是空数组）。 */

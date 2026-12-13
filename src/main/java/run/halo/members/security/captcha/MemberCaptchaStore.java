@@ -76,7 +76,6 @@ public class MemberCaptchaStore {
             return false;
         }
         String normalized = submittedAnswer == null ? "" : submittedAnswer.trim();
-        // 长度必须和生成器一致：图形码从 5 位改成 6 位后，这里再按 5 位判就直接全判失败
         if (normalized.length() != MemberCaptchaGenerator.ANSWER_LENGTH
             || !normalized.chars().allMatch(character -> character < 128)) {
             return false;

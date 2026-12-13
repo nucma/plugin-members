@@ -112,7 +112,7 @@ rules:
   # Halo 的 RBAC 把 /apis/{group}/{version}/{resource}/-/{sub} 解析成 resource/{sub} 子资源，
   # 并把 HTTP 方法映射为动词（POST→create），所以必须按子资源授权，nonResourceURLs 不会命中。
   - apiGroups: [ "api.member.plugin.halo.run" ]
-    resources: [ "membersubmits/submit", "membersubmits/captcha" ]
+    resources: [ "membersubmits/submit", "membersubmits/captcha", "membersubmits/send-apply-code" ]
     resourceNames: [ "-" ]
     verbs: [ "create" ]
   # 申请表的「传二维码 / 贴链接自动识别 QQ 号」：
@@ -150,11 +150,28 @@ rules:
     resources: [ "plugins/withdraw" ]
     resourceNames: [ "PluginMembers" ]
     verbs: [ "create" ]
+  # 加入申请免登录审核页的「通过 / 驳回」表单。
+  # 路径 /apis/api.plugin.halo.run/v1alpha1/plugins/PluginMembers/submit/review
+  # 同上：resource=plugins、name=PluginMembers、subresource=submit，POST→create。
+  - apiGroups: [ "api.plugin.halo.run" ]
+    resources: [ "plugins/submit" ]
+    resourceNames: [ "PluginMembers" ]
+    verbs: [ "create" ]
   # 认领页要读回令牌对应的成员信息与验证方式。
   # 注：这一条其实是冗余的——Halo 核心 role-template-public-apis 已给
   # api.plugin.halo.run 授了 resources:["*"] + get/list，匿名读该分组本来就是通的。
   # 显式留下这条是为了核心哪天收窄通配时认领页不至于突然 403。
   - apiGroups: [ "api.plugin.halo.run" ]
     resources: [ "plugins/claim" ]
+    resourceNames: [ "PluginMembers" ]
+    verbs: [ "get" ]
+  # 三条自助表单共用的验证策略开关，匿名可读，否则前台不知道要不要显示邮箱码。
+  - apiGroups: [ "api.plugin.halo.run" ]
+    resources: [ "plugins/verification-config" ]
+    resourceNames: [ "PluginMembers" ]
+    verbs: [ "get" ]
+  # 首屏「覆盖在校生」只读统计，匿名可读。
+  - apiGroups: [ "api.plugin.halo.run" ]
+    resources: [ "plugins/student-stats" ]
     resourceNames: [ "PluginMembers" ]
     verbs: [ "get" ]

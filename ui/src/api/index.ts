@@ -23,9 +23,27 @@ export const manualLinksApiClient: ManualLinksApi = {
   save: (links: ManualLink[]) => axiosInstance.post(`${publicBaseURL}/manual-links`, { links }),
 };
 
+/** 集团归属：人工维护的可信来源，前台据此画实线；AI 字典推断的只画疑似标签。 */
+export interface SchoolGroup {
+  school: string;
+  host: string;
+  kind: string;
+  note?: string;
+}
+
+interface SchoolGroupsApi {
+  list: () => ApiResponse<{ groups: SchoolGroup[] }>;
+  save: (groups: SchoolGroup[]) => ApiResponse<{ groups: SchoolGroup[] }>;
+}
+
+export const schoolGroupsApiClient: SchoolGroupsApi = {
+  list: () => axiosInstance.get(`${publicBaseURL}/school-groups`),
+  save: (groups: SchoolGroup[]) => axiosInstance.post(`${publicBaseURL}/school-groups`, { groups }),
+};
+
 /**
- * 学校关联分析：AI 平时只在成员审批通过约 10 分钟后跑一轮，
- * 「重新分析」按钮走 POST refresh 立刻算一次（仅登录用户可用）。
+ * 学校关联分析：AI 默认增量计算（新成员 / 学校变更后 3 分钟），
+ * 「重新分析」按钮走 POST refresh 全量重算，单人重算 / 任务列表走下面两个接口。
  */
 export interface AffinityRefreshResult {
   enabled: boolean;
@@ -36,12 +54,104 @@ export interface AffinityRefreshResult {
   meta?: { maxLinks?: number; schoolCount?: number } & Record<string, unknown>;
 }
 
+export interface AffinityTask {
+  school: string;
+  status: "PENDING" | "RUNNING" | "DONE" | "FAILED";
+  attempts: number;
+  nextRunAt: string;
+  updatedAt: string;
+  error: string;
+  linkCount: number;
+}
+
+export interface AffinityTasksResult {
+  enabled: boolean;
+  retryAt: string;
+  counts: { pending: number; running: number; done: number; failed: number };
+  items: AffinityTask[];
+}
+
+export interface AffinityMemberRefreshResult {
+  school: string;
+  accepted: boolean;
+  status: string;
+  message: string;
+}
+
 interface SchoolAffinityApi {
   refresh: () => ApiResponse<AffinityRefreshResult>;
+  refreshMember: (member: string, school?: string) => ApiResponse<AffinityMemberRefreshResult>;
+  tasks: () => ApiResponse<AffinityTasksResult>;
 }
 
 export const schoolAffinityApiClient: SchoolAffinityApi = {
   refresh: () => axiosInstance.post(`${publicBaseURL}/school-affinity/refresh`),
+  refreshMember: (member: string, school?: string) =>
+    axiosInstance.post(`${publicBaseURL}/school-affinity/refresh-member`, { member, school }),
+  tasks: () => axiosInstance.get(`${publicBaseURL}/school-affinity/tasks`),
+};
+
+/**
+ * 学校在校生数：按学校存储，前台首屏「覆盖在校生」按校去重累加。
+ * mode=manual 人工锁定（AI 永不覆盖）；mode=ai 允许按月排队重算。
+ */
+export interface StudentCountItem {
+  school: string;
+  count: number;
+  mode: "ai" | "manual";
+  status: "PENDING" | "RUNNING" | "DONE" | "ESTIMATED" | "FAILED" | "NEEDS_MANUAL";
+  sourceTitle?: string;
+  sourceUrl?: string;
+  sourceDate?: string;
+  basis?: string;
+  estimated?: boolean;
+  attempts?: number;
+  nextRunAt?: string;
+  updatedAt?: string;
+  error?: string;
+}
+
+export interface StudentStatsResult {
+  total: number;
+  previousTotal: number;
+  schoolCount: number;
+  computedAt: string;
+  items: StudentCountItem[];
+}
+
+export interface StudentTasksResult {
+  enabled: boolean;
+  retryAt: string;
+  counts: { pending: number; running: number; done: number; failed: number; manualNeeded: number };
+  items: StudentCountItem[];
+}
+
+export interface StudentRefreshResult {
+  school: string;
+  accepted: boolean;
+  status: string;
+  message: string;
+}
+
+interface StudentCountApi {
+  stats: () => ApiResponse<StudentStatsResult>;
+  tasks: () => ApiResponse<StudentTasksResult>;
+  refresh: (school?: string) => ApiResponse<StudentRefreshResult>;
+  update: (payload: {
+    school: string;
+    count: number;
+    mode: "ai" | "manual";
+    sourceTitle?: string;
+    sourceUrl?: string;
+    sourceDate?: string;
+  }) => ApiResponse<StudentRefreshResult>;
+}
+
+export const studentCountApiClient: StudentCountApi = {
+  stats: () => axiosInstance.get(`${publicBaseURL}/student-stats`),
+  tasks: () => axiosInstance.get(`${publicBaseURL}/student-tasks`),
+  refresh: (school?: string) => axiosInstance.post(`${publicBaseURL}/student-refresh`, { school: school || "" }),
+  update: (payload) => axiosInstance.post(`${publicBaseURL}/student-update`, payload),
 };
 
 export interface ListResult<T> {

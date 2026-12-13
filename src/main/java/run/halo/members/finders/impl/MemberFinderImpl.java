@@ -42,7 +42,6 @@ public class MemberFinderImpl implements MemberFinder {
 
     private final ReactiveExtensionClient client;
     private final CacheService cacheService;
-    private final run.halo.members.cache.PageCacheInvalidator pageCacheInvalidator;
 
     /**
      * 缓存里这些成员的「可见状态」快照（资源名 → status|groupName）。
@@ -246,8 +245,6 @@ public class MemberFinderImpl implements MemberFinder {
         cacheService.evictByPattern(CACHE_PREFIX_GROUPS + "*");
         cacheService.evictByPattern(CACHE_PREFIX_MEMBERS + "*");
         cacheService.evictByPattern(CACHE_PREFIX_APPROVED + "*");
-        // 页面缓存插件只监听文章变更，成员数据改了它不会刷新；访客会一直看到旧列表。
-        pageCacheInvalidator.invalidate();
         log.debug("已清除成员相关缓存");
     }
 

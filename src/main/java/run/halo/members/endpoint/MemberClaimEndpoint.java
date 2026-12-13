@@ -130,7 +130,6 @@ public class MemberClaimEndpoint implements CustomEndpoint {
                     return errorResponse(400, "QQ 号不能为空");
                 }
                 String qq = body.qq().trim();
-                String manualEmail = body.email() == null ? "" : body.email().trim();
                 String clientIP = RequestUtils.getClientIP(request);
 
                 // 限流键不带 QQ 号：带上的效果是「换一个号换一个计数桶」，可以拿它逐号探测
@@ -142,15 +141,47 @@ public class MemberClaimEndpoint implements CustomEndpoint {
                     return errorResponse(429, "验证码发送过于频繁，请稍后再试");
                 }
 
-                return mailDeliveryGuard.unavailabilityReason()
-                    .flatMap(reason -> reason.isPresent()
-                        ? errorResponse(409, reason.get())
-                        : sendClaimCodeNow(qq, manualEmail));
+                return settingConfigMember.getBasicConfig()
+                    .flatMap(config -> {
+                        if (!config.isClaimEmailRequired()) {
+                            return errorResponse(409, "当前站点不需要认领邮箱验证码");
+                        }
+                        // 图形验证码只挡「发码」这一步：认领凭据始终是邮箱验证码，
+                        // 这里拦的是把发码接口当免费邮件发送器刷的行为。校验即消费。
+                        String captchaError = config.isClaimSendCaptcha()
+                            ? verifySendCaptcha(body) : null;
+                        if (captchaError != null) {
+                            return errorResponse(400, captchaError);
+                        }
+                        return mailDeliveryGuard.unavailabilityReason()
+                            .flatMap(reason -> reason.isPresent()
+                                ? errorResponse(409, reason.get())
+                                : sendClaimCodeNow(qq));
+                    });
             })
             .onErrorResume(error -> {
                 log.error("发送认领验证码失败", error);
                 return errorResponse(500, "发送验证码失败，请稍后重试");
             });
+    }
+
+    /**
+     * 发码前的图形验证码校验。
+     *
+     * <p>本方法只服务于「限制发码频率」：验证码消费掉就作废，发信失败要重取一张。
+     * 认领本身的身份验证是邮箱验证码，与这里无关。
+     *
+     * @return 通过返回 {@code null}；否则返回可直接回给前端的错误文案
+     */
+    private String verifySendCaptcha(SendClaimCodeRequest body) {
+        String challengeId = body.captchaChallengeId() == null
+            ? "" : body.captchaChallengeId().trim();
+        String code = body.captchaCode() == null ? "" : body.captchaCode().trim();
+        if (challengeId.isEmpty() || code.isEmpty()) {
+            return "请输入图形验证码";
+        }
+        return captchaService.verifyChallenge(challengeId, code)
+            ? null : "图形验证码错误或已过期，请刷新后重试";
     }
 
     /**
@@ -162,8 +193,8 @@ public class MemberClaimEndpoint implements CustomEndpoint {
      * 霸占一个 worker 直到邮件发完。boundedElastic 是全 JVM 共享的默认 10×CPU 个线程，
      * 并发发码时会被互相等满，连带的通知都发不出去。
      */
-    private Mono<ServerResponse> sendClaimCodeNow(String qq, String manualEmail) {
-        return Mono.fromCallable(() -> prepareClaimCode(qq, manualEmail))
+    private Mono<ServerResponse> sendClaimCodeNow(String qq) {
+        return Mono.fromCallable(() -> prepareClaimCode(qq))
             .subscribeOn(Schedulers.boundedElastic())
             .flatMap(prepared -> {
                 if (prepared.member() == null) {
@@ -188,7 +219,7 @@ public class MemberClaimEndpoint implements CustomEndpoint {
      *
      * <p>这里全是阻塞调用，只能跑在 boundedElastic 上，因此越短越好——不碰通知中心。
      */
-    private PreparedClaimCode prepareClaimCode(String qq, String manualEmail) {
+    private PreparedClaimCode prepareClaimCode(String qq) {
         Member member = findMemberByQqSync(qq);
         if (member == null) {
             // 不能回 404：404 就是在告诉调用方「这个 QQ 号没登记」，可以逐号试出
@@ -197,8 +228,8 @@ public class MemberClaimEndpoint implements CustomEndpoint {
             return PreparedClaimCode.rejected(claimCodeAccepted());
         }
 
-        // 收件地址必须是成员登记邮箱或该 QQ 号自带的 QQ 邮箱，见 claimVerificationEmail
-        String resolvedEmail = claimVerificationEmail(member, manualEmail, qq);
+        // 收件地址一律取该 QQ 号的 QQ 邮箱，见 claimVerificationEmail
+        String resolvedEmail = claimVerificationEmail(member, qq);
         if (resolvedEmail == null || resolvedEmail.isEmpty()) {
             // 同上：邮箱不合规 / 未登记也不单独报错，否则又是一条存在性旁路
             log.info("认领验证码收件地址不可用, QQ: {}", qq);
@@ -234,11 +265,25 @@ public class MemberClaimEndpoint implements CustomEndpoint {
             ));
     }
 
+    /**
+     * 认领表单需要知道的两件事：验证方式（固定邮箱验证码）与「发码前要不要图形验证码」。
+     *
+     * <p>保留 {@code mode} 字段是为了让旧版主题（会读 mode / emailMode / avatarSource）
+     * 在插件升级后不至于报错：它的判定都是「等于 custom/captcha 才开」，这里返回 email
+     * 会让它落到「只发 QQ 邮箱、不显示上传按钮」的默认态，与新版行为一致。
+     */
     private Mono<ServerResponse> getClaimVerificationMode(ServerRequest request) {
         return settingConfigMember.getBasicConfig()
             .flatMap(config -> ServerResponse.ok()
                 .contentType(MediaType.APPLICATION_JSON)
-                .bodyValue(Map.of("mode", config.effectiveClaimVerifyMode())));
+                .bodyValue(Map.of(
+                    "mode", config.effectiveClaimVerifyMode(),
+                    // 邮箱与头像都不开放自定义，固定值让老前端也能落到同一分支
+                    "emailMode", config.effectiveClaimEmailMode(),
+                    "avatarSource", config.allowsCustomAvatar() ? "custom" : "qq",
+                    "emailRequired", config.isClaimEmailRequired(),
+                    "sendCaptcha", config.isClaimSendCaptcha()
+                )));
     }
 
     private Mono<ServerResponse> claimByQq(ServerRequest request) {
@@ -268,33 +313,14 @@ public class MemberClaimEndpoint implements CustomEndpoint {
                 }
 
                 return settingConfigMember.getBasicConfig()
-                    .flatMap(config -> {
-                        String verifyMode = config.effectiveClaimVerifyMode();
-                        // 图形验证码校验（按设置）
-                        if ("captcha".equals(verifyMode)) {
-                            String cid = body.captchaChallengeId() == null ? "" : body.captchaChallengeId().trim();
-                            String cc = body.captchaCode() == null ? "" : body.captchaCode().trim();
-                            if (!cid.isBlank() && !cc.isBlank()) {
-                                if (!captchaService.verifyChallenge(cid, cc)) {
-                                    return errorResponse(400, "验证码错误或已过期，请刷新后重试");
-                                }
-                            } else {
-                                return errorResponse(400, "请输入图形验证码");
-                            }
-                        }
-
-                        // 邮箱验证码校验（可选）
-                        return findMemberByQq(qq)
+                    .flatMap(config ->
+                        findMemberByQq(qq)
                             .flatMap(member -> {
-                                if ("email".equals(verifyMode)) {
-                                    String manualEmail = body.email() == null ? "" : body.email().trim();
-                                    String verificationEmail = claimVerificationEmail(member, manualEmail, qq);
-                                    if (verificationEmail == null) {
-                                        return errorResponse(400,
-                                            "验证码只能发往该成员登记邮箱或 QQ 邮箱，请使用发送验证码时的邮箱");
-                                    }
+                                // 邮箱验证码开启时它仍是唯一凭据；图形验证码只挡发码限流。
+                                // 管理员显式关闭后，直接按 QQ 号完成资料补全。
+                                if (config.isClaimEmailRequired()) {
+                                    String verificationEmail = claimVerificationEmail(member, qq);
                                     if (verificationEmail.isEmpty()) {
-                                        // 以前这里「邮箱为空 → 跳过校验」，等于对无邮箱成员完全放开认领
                                         return errorResponse(400,
                                             "该成员未登记验证邮箱，无法完成邮箱校验，请联系管理员");
                                     }
@@ -344,13 +370,9 @@ public class MemberClaimEndpoint implements CustomEndpoint {
                                         "message", "QQ 链接已更新"
                                     )));
                             })
-                            // 未命中必须与「命中但后续校验失败」返回完全相同的状态码与措辞：
+                            // 未命中必须与「命中但验证码错误」返回完全相同的状态码与措辞：
                             // 404 等于直接告诉调用方「该 QQ 号没登记」，可以逐号试出本站成员。
-                            .switchIfEmpty(Mono.defer(() -> "email".equals(verifyMode)
-                                ? errorResponse(400,
-                                    "验证码只能发往该成员登记邮箱或 QQ 邮箱，请使用发送验证码时的邮箱")
-                                : errorResponse(409, "该成员的 QQ 链接已设置，无法重复认领")));
-                    });
+                            .switchIfEmpty(errorResponse(400, "验证码错误或已过期")));
             })
             .onErrorResume(error -> {
                 log.error("自助认领失败", error);
@@ -400,28 +422,8 @@ public class MemberClaimEndpoint implements CustomEndpoint {
                     return errorResponse(429, "请求过于频繁，请稍后再试");
                 }
                 return claimTokenService.validateToken(token)
-                    .flatMap(member -> {
-                        var spec = member.getSpec();
-                        if (spec.getQqFriendLink() != null && !spec.getQqFriendLink().isBlank()) {
-                            return errorResponse(409, "该成员的 QQ 链接已设置，无法重复认领");
-                        }
-                        String profileError = applyProfile(member, body.displayName(),
-                            body.school());
-                        if (profileError != null) {
-                            return errorResponse(400, profileError);
-                        }
-                        spec.setQqFriendLink(friendLink);
-                        return client.update(member)
-                            // 同上：链接一落库就让列表缓存失效，否则前台最长 5 分钟还显示「补全链接」
-                            .doOnNext(updated -> memberFinder.evictCache())
-                            .flatMap(updated ->
-                                claimTokenService.invalidateToken(member.getMetadata().getName())
-                                    .then(ServerResponse.ok().bodyValue(Map.of(
-                                        "success", true,
-                                        "message", "QQ 链接已更新，认领链接已失效"
-                                    )))
-                            );
-                    })
+                    .flatMap(member -> settingConfigMember.getBasicConfig()
+                        .flatMap(config -> handleTokenClaim(member, body, friendLink, config)))
                     .switchIfEmpty(errorResponse(404, "认领链接无效或已过期"));
             })
             .onErrorResume(error -> {
@@ -431,15 +433,35 @@ public class MemberClaimEndpoint implements CustomEndpoint {
     }
 
     /**
-     * 认领时同步可编辑资料：null 表示不改动，空字符串表示清空（头像清空后回到默认 QQ 头像）。
-     *
-     * @return 校验错误信息；成功时返回 null
+     * token 认领的落库部分：拆成独立方法，是为了在拿到配置之后再执行
+     * （自动通过开关要先读到配置，才能决定落 PENDING 还是直接生效）。
      */
+    private Mono<ServerResponse> handleTokenClaim(Member member, ClaimByTokenRequest body,
+        String friendLink, SettingConfigMember.BasicConfig config) {
+        var spec = member.getSpec();
+        if (spec.getQqFriendLink() != null && !spec.getQqFriendLink().isBlank()) {
+            return errorResponse(409, "该成员的 QQ 链接已设置，无法重复认领");
+        }
+        String profileError = applyProfile(member, body.displayName(), body.school());
+        if (profileError != null) {
+            return errorResponse(400, profileError);
+        }
+        spec.setQqFriendLink(friendLink);
+        return client.update(member)
+            // 同上：链接一落库就让列表缓存失效，否则前台最长 5 分钟还显示「补全链接」
+            .doOnNext(updated -> memberFinder.evictCache())
+            .flatMap(updated -> claimTokenService.invalidateToken(member.getMetadata().getName())
+                .then(ServerResponse.ok().bodyValue(Map.of(
+                    "success", true,
+                    "message", "QQ 链接已更新，认领链接已失效"
+                ))));
+    }
+
     /**
-     * 写入认领时允许访客修改的资料。
+     * 写入认领时允许访客修改的资料：只有账号名称与学校，头像与邮箱都不开放。
      *
-     * <p>头像不再由访客提供：自定义头像功能已关闭，统一使用 QQ 头像，
-     * 因此这里忽略任何客户端传来的头像内容（也不再校验数据 URL）。
+     * <p>头像固定回填该 QQ 号的官方头像——既补齐老成员缺失的头像，也覆盖历史上存过的
+     * 自定义头像脏值；访客传什么都忽略。
      */
     private String applyProfile(Member member, String displayName, String school) {
         var spec = member.getSpec();
@@ -466,7 +488,6 @@ public class MemberClaimEndpoint implements CustomEndpoint {
             }
             spec.setSchool(value.isEmpty() ? null : value);
         }
-        // 头像固定为 QQ 头像：既补齐老成员缺失的头像，也覆盖历史上存过的自定义头像
         spec.setAvatar(AvatarUtils.defaultQqAvatar(spec.getQq()));
         return null;
     }
@@ -498,36 +519,20 @@ public class MemberClaimEndpoint implements CustomEndpoint {
     }
 
     /**
-     * 认领验证码只允许发往「成员登记邮箱」或「该 QQ 号自带的 QQ 邮箱」。
+     * 认领验证码的收件地址：一律是该 QQ 号自带的 QQ 邮箱（QQ号@qq.com）。
      *
-     * <p>发码与校验原本都把匿名请求方自填的邮箱当作 key：任何人只要知道成员公开的 QQ 号，
-     * 就能把验证码发到自己信箱、通过校验，随后改写该成员的昵称、学校、头像和 QQ 链接。
-     * 手填邮箱因此必须与成员记录一致才接受；两者都取不到时返回空串，由调用方直接拒绝，
-     * 不能再像以前那样「邮箱为空 → 跳过校验」。
+     * <p>这里不再接受任何请求方自填的邮箱。此前允许手填时，任何人只要知道成员公开的
+     * QQ 号，就能把验证码发到自己信箱、通过校验，随后改写该成员的昵称、学校与 QQ 链接。
+     * 收件地址只能由服务端从 QQ 号推导，才不存在这个旁路。
      *
-     * @return 可用于收码的规范化邮箱；空串表示成员无可用邮箱；{@code null} 表示不接受该手填邮箱
+     * <p>QQ 号异常拼不出邮箱时回退到成员登记邮箱，否则这批老成员会永久无法完成认领。
      */
-    /**
-     * 认领验证码的收件地址。
-     *
-     * <p>自定义邮箱同样关闭：只发 QQ 邮箱（QQ号@qq.com）。
-     * QQ 号异常无法拼出邮箱时，才回退到成员资料里登记的邮箱，
-     * 否则这批老成员会永久无法完成认领。
-     */
-    static String claimVerificationEmail(Member member, String manualEmail, String qq) {
+    static String claimVerificationEmail(Member member, String qq) {
         String qqMail = EmailUtils.normalize(EmailUtils.resolveEmail(null, qq));
-        String registered = EmailUtils.normalize(member.getSpec().getEmail());
-        String manual = EmailUtils.normalize(manualEmail);
         if (!qqMail.isEmpty()) {
-            if (manual.isEmpty() || manual.equals(qqMail)) {
-                return qqMail;
-            }
-            return null;
+            return qqMail;
         }
-        if (manual.isEmpty()) {
-            return registered;
-        }
-        return manual.equals(registered) ? registered : null;
+        return EmailUtils.normalize(member.getSpec().getEmail());
     }
 
     /**
@@ -628,9 +633,14 @@ public class MemberClaimEndpoint implements CustomEndpoint {
         };
     }
 
+    /**
+     * 发码请求。{@code captchaChallengeId}/{@code captchaCode} 只在后台开启
+     * 「发码前校验图形验证码」时必填——它限制的是发码频率，与认领凭据无关。
+     */
     public record SendClaimCodeRequest(
         String qq,
-        String email
+        String captchaChallengeId,
+        String captchaCode
     ) {}
 
     public record ClaimByQqRequest(
@@ -638,18 +648,13 @@ public class MemberClaimEndpoint implements CustomEndpoint {
         String qqFriendLink,
         String code,
         String displayName,
-        String school,
-        String avatar,
-        String email,
-        String captchaChallengeId,
-        String captchaCode
+        String school
     ) {}
 
     public record ClaimByTokenRequest(
         String qqFriendLink,
         String displayName,
-        String school,
-        String avatar
+        String school
     ) {}
 
 }

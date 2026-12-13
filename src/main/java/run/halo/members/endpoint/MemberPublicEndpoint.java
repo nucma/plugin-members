@@ -70,8 +70,7 @@ public class MemberPublicEndpoint implements CustomEndpoint {
     }
 
     /**
-     * 前台主题读取的展示配置（黑金工作证金箔）。公开 API，不暴露任何成员隐私或审核字段。
-     * 返回结构：{"display":{"badgeFoilDesktop":"video","badgeFoilMobile":"canvas"}}
+     * 前台主题读取的展示配置（黑金工作证金箔）。公开 API，不暴露成员隐私。
      */
     private Mono<ServerResponse> getPublicConfig(ServerRequest request) {
         return settingConfigMember.getBasicConfig()

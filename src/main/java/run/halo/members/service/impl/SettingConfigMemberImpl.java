@@ -14,6 +14,8 @@ import run.halo.members.service.SettingConfigMember.ClaimGroupConfig;
 import run.halo.members.service.SettingConfigMember.DisplayGroupConfig;
 import run.halo.members.service.SettingConfigMember.NotificationGroupConfig;
 import run.halo.members.service.SettingConfigMember.SecurityGroupConfig;
+import run.halo.members.service.SettingConfigMember.StudentCountGroupConfig;
+import run.halo.members.service.SettingConfigMember.VerificationGroupConfig;
 
 /**
  * 成员管理插件配置服务实现
@@ -34,10 +36,12 @@ public class SettingConfigMemberImpl implements SettingConfigMember {
                 optionalGroup(SecurityGroupConfig.GROUP, SecurityGroupConfig.class),
                 optionalGroup(AffinityGroupConfig.GROUP, AffinityGroupConfig.class),
                 optionalGroup(ClaimGroupConfig.GROUP, ClaimGroupConfig.class),
-                optionalGroup(DisplayGroupConfig.GROUP, DisplayGroupConfig.class)
+                optionalGroup(DisplayGroupConfig.GROUP, DisplayGroupConfig.class),
+                optionalGroup(VerificationGroupConfig.GROUP, VerificationGroupConfig.class),
+                optionalGroup(StudentCountGroupConfig.GROUP, StudentCountGroupConfig.class)
             )
             .map(tuple -> merge(tuple.getT1(), tuple.getT2(), tuple.getT3(), tuple.getT4(),
-                tuple.getT5(), tuple.getT6()));
+                tuple.getT5(), tuple.getT6(), tuple.getT7(), tuple.getT8()));
     }
 
     private <T> Mono<Optional<T>> optionalGroup(String group, Class<T> type) {
@@ -46,12 +50,15 @@ public class SettingConfigMemberImpl implements SettingConfigMember {
             .defaultIfEmpty(Optional.empty());
     }
 
-    private BasicConfig merge(BasicGroupConfig basic,
+    /** 包内可见供配置迁移回归测试直接调用；生产只从 {@link #getBasicConfig()} 进来。 */
+    static BasicConfig merge(BasicGroupConfig basic,
                               Optional<NotificationGroupConfig> notification,
                               Optional<SecurityGroupConfig> security,
                               Optional<AffinityGroupConfig> affinity,
                               Optional<ClaimGroupConfig> claim,
-                              Optional<DisplayGroupConfig> display) {
+                              Optional<DisplayGroupConfig> display,
+                              Optional<VerificationGroupConfig> verification,
+                              Optional<StudentCountGroupConfig> studentCount) {
         var config = new BasicConfig();
         config.setAutoApprove(basic.isAutoApprove());
         config.setAutoApproveWithdraw(basic.isAutoApproveWithdraw());
@@ -68,6 +75,9 @@ public class SettingConfigMemberImpl implements SettingConfigMember {
             ? notificationConfig.isSendEmail() : basic.isSendEmail());
         config.setAdminEmail(notificationConfig != null
             ? notificationConfig.getAdminEmail() : basic.getAdminEmail());
+        // supportEmail 的设置项在 notification 组，必须从这里读；老配置没有这个键时留空。
+        config.setSupportEmail(notificationConfig != null
+            ? notificationConfig.getSupportEmail() : "");
 
         var securityConfig = security.orElse(null);
         config.setEnableRateLimit(securityConfig != null
@@ -88,14 +98,22 @@ public class SettingConfigMemberImpl implements SettingConfigMember {
         var claimConfig = claim.orElse(null);
         config.setAutoApproveClaim(claimConfig != null
             ? claimConfig.isAutoApproveClaim() : basic.isAutoApproveClaim());
-        var claimMode = claimConfig == null ? null : claimConfig.getClaimVerifyMode();
-        if (claimMode == null || claimMode.isBlank()) {
-            claimMode = basic.getClaimVerifyMode();
-        }
-        // 验证方式必须显式透传，否则 effectiveClaimVerifyMode() 只能走旧字段迁移分支
-        config.setClaimVerifyMode(claimMode);
-        config.setEnableClaimCaptcha(basic.isEnableClaimCaptcha());
-        config.setEnableClaimEmail(basic.isEnableClaimEmail());
+        // 验证策略：新组优先；老站点没有新组时按「现状全开」回退，配置零丢失。
+        var verificationConfig = verification.orElse(null);
+        config.setApplyEmailRequired(verificationConfig == null
+            || verificationConfig.isApplyEmailRequired());
+        config.setApplySendCaptcha(verificationConfig == null
+            || verificationConfig.isApplySendCaptcha());
+        config.setClaimEmailRequired(verificationConfig == null
+            || verificationConfig.isClaimEmailRequired());
+        config.setWithdrawEmailRequired(verificationConfig == null
+            || verificationConfig.isWithdrawEmailRequired());
+        config.setWithdrawSendCaptcha(verificationConfig == null
+            || verificationConfig.isWithdrawSendCaptcha());
+        // 认领发码图码：verification -> claim -> basic，逐级回退
+        config.setClaimSendCaptcha(verificationConfig != null
+            ? verificationConfig.isClaimSendCaptcha()
+            : (claimConfig != null ? claimConfig.isClaimSendCaptcha() : basic.isClaimSendCaptcha()));
 
         // 学校关联分析：独立设置组，缺省为关闭
         var affinityConfig = affinity.orElse(null);
@@ -103,6 +121,14 @@ public class SettingConfigMemberImpl implements SettingConfigMember {
         config.setAffinityAspects(affinityConfig == null ? null : affinityConfig.getAffinityAspects());
         config.setAffinityMaxLinks(affinityConfig == null
             ? 12 : affinityConfig.getAffinityMaxLinks());
+        config.setAffinityIncrementalEnabled(affinityConfig == null
+            || affinityConfig.isAffinityIncrementalEnabled());
+        config.setAffinityIncrementalDelayMinutes(affinityConfig == null
+            ? 3 : affinityConfig.getAffinityIncrementalDelayMinutes());
+        config.setAffinityRetryHour(affinityConfig == null
+            ? 3 : affinityConfig.getAffinityRetryHour());
+        config.setAffinityRetryMinute(affinityConfig == null
+            ? 30 : affinityConfig.getAffinityRetryMinute());
 
         // 前台展示：学校显示方式 + 卡片列数 + 已认证徽标，独立设置组，缺省用 effective 方法回退默认值
         var displayConfig = display.orElse(null);
@@ -117,6 +143,17 @@ public class SettingConfigMemberImpl implements SettingConfigMember {
             ? null : displayConfig.getBadgeFoilDesktop());
         config.setBadgeFoilMobile(displayConfig == null
             ? null : displayConfig.getBadgeFoilMobile());
+
+        // 覆盖在校生：独立设置组，缺省全开，未配置组时沿用 BasicConfig 默认值
+        var studentCountConfig = studentCount.orElse(null);
+        if (studentCountConfig != null) {
+            config.setStudentCountEnabled(studentCountConfig.isStudentCountEnabled());
+            config.setStudentCountAiEnabled(studentCountConfig.isStudentCountAiEnabled());
+            config.setStudentCountDelayMinutes(studentCountConfig.getStudentCountDelayMinutes());
+            config.setStudentCountRetryHour(studentCountConfig.getStudentCountRetryHour());
+            config.setStudentCountRetryMinute(studentCountConfig.getStudentCountRetryMinute());
+            config.setStudentCountMonthlyDay(studentCountConfig.getStudentCountMonthlyDay());
+        }
 
         return config;
     }

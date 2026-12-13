@@ -28,13 +28,6 @@ public interface SettingConfigMember {
         private boolean sendEmail;
         private String adminEmail;
         /**
-         * 申请是否需要邮箱验证码。
-         *
-         * <p>只对开启了 {@link #sendEmail} 的站点生效：没配发信服务时开启它等于让所有申请都失败，
-         * 所以默认值与「能否真的发信」绑定，而不是单独信任页面上的勾选。
-         */
-        private Boolean enableSubmitEmailVerify = true;
-        /**
          * 下架/撤回申请的处理邮件抄送地址（如 support@…）。
          *
          * <p>与 adminEmail 是两个独立收件人：admin 负责决策，support 负责兜底与留档，
@@ -51,20 +44,24 @@ public interface SettingConfigMember {
         private String blockedUserAgentKeywords;
         private boolean rejectMissingUserAgent;
         private boolean autoApproveClaim = false;
-        private String claimVerifyMode;
-        // 旧字段仅用于配置迁移，新配置请使用 claimVerifyMode
-        private boolean enableClaimCaptcha = true;
-        private boolean enableClaimEmail = true;
-
         /**
-         * 申请是否走「先发邮箱验证码、回填后才入库」两步。
+         * 发送认领验证码前是否先校验图形验证码。
          *
-         * <p>发信能力没开时自动降级成一步直接提交：站点没配 SMTP 的情况下强行要验证码，
-         * 只会让所有申请卡在「验证码发送失败」上。
+         * <p>图形验证码不是「另一种验证方式」，认领本身始终要求邮箱验证码；
+         * 它只挡在「发码」这一步前面，用来限制发码频率、防止被当作免费邮件发送器。
          */
-        public boolean requiresSubmitEmailVerify() {
-            return sendEmail && !Boolean.FALSE.equals(enableSubmitEmailVerify);
-        }
+        private boolean claimSendCaptcha = true;
+
+        /** 自助申请是否必须邮箱验证码；关闭后表单不出现邮箱码与发码图码。 */
+        private boolean applyEmailRequired = true;
+        /** 自助申请发码前是否先过图形验证码；仅在邮箱验证码开启时生效。 */
+        private boolean applySendCaptcha = true;
+        /** 自助认领是否必须邮箱验证码；关闭后表单不出现邮箱码与发码图码。 */
+        private boolean claimEmailRequired = true;
+        /** 自助下架是否必须邮箱验证码；关闭后表单不出现邮箱码与发码图码。 */
+        private boolean withdrawEmailRequired = true;
+        /** 自助下架发码前是否先过图形验证码；仅在邮箱验证码开启时生效。 */
+        private boolean withdrawSendCaptcha = true;
 
         /** 学校关联分析：总开关。关闭时不调用任何大模型。 */
         private boolean affinityEnabled = false;
@@ -72,6 +69,27 @@ public interface SettingConfigMember {
         private String[] affinityAspects;
         /** 返回给前端的最大连线数。 */
         private Integer affinityMaxLinks = 12;
+        /** 新成员/学校变更是否走3分钟增量计算；关闭时退回全量防抖。 */
+        private boolean affinityIncrementalEnabled = true;
+        /** 增量计算的延迟分钟数。 */
+        private Integer affinityIncrementalDelayMinutes = 3;
+        /** 失败后每日重试时间（小时）。 */
+        private Integer affinityRetryHour = 3;
+        /** 失败后每日重试时间（分钟）。 */
+        private Integer affinityRetryMinute = 30;
+
+        /** 覆盖在校生统计：总开关。 */
+        private boolean studentCountEnabled = true;
+        /** 默认勾选：允许 AI 联网检索更新在校生数；关闭时只保留人工填报。 */
+        private boolean studentCountAiEnabled = true;
+        /** 新成员通过后多少分钟开始检索在校生数。 */
+        private Integer studentCountDelayMinutes = 5;
+        /** 失败后每日重试时间（小时）。 */
+        private Integer studentCountRetryHour = 4;
+        /** 失败后每日重试时间（分钟）。 */
+        private Integer studentCountRetryMinute = 0;
+        /** 每月哪一天排队重算 AI 模式的在校生数（1-28）。 */
+        private Integer studentCountMonthlyDay = 1;
 
         /** 成员卡学校显示方式：school=全名 / alias=简名 / name_school=名称+全称 / name_alias=名称+简称。 */
         private String schoolDisplayMode;
@@ -116,19 +134,79 @@ public interface SettingConfigMember {
             return Math.min(affinityMaxLinks, 40);
         }
 
+        public int effectiveIncrementalDelayMinutes() {
+            if (affinityIncrementalDelayMinutes == null || affinityIncrementalDelayMinutes < 1) {
+                return 3;
+            }
+            return Math.min(affinityIncrementalDelayMinutes, 1440);
+        }
+
+        public int effectiveRetryHour() {
+            if (affinityRetryHour == null || affinityRetryHour < 0 || affinityRetryHour > 23) {
+                return 3;
+            }
+            return affinityRetryHour;
+        }
+
+        public int effectiveRetryMinute() {
+            if (affinityRetryMinute == null || affinityRetryMinute < 0 || affinityRetryMinute > 59) {
+                return 30;
+            }
+            return affinityRetryMinute;
+        }
+
+        public int effectiveStudentCountDelayMinutes() {
+            if (studentCountDelayMinutes == null || studentCountDelayMinutes < 1) {
+                return 5;
+            }
+            return Math.min(studentCountDelayMinutes, 1440);
+        }
+
+        public int effectiveStudentCountRetryHour() {
+            if (studentCountRetryHour == null || studentCountRetryHour < 0 || studentCountRetryHour > 23) {
+                return 4;
+            }
+            return studentCountRetryHour;
+        }
+
+        public int effectiveStudentCountRetryMinute() {
+            if (studentCountRetryMinute == null || studentCountRetryMinute < 0 || studentCountRetryMinute > 59) {
+                return 0;
+            }
+            return studentCountRetryMinute;
+        }
+
+        public int effectiveStudentCountMonthlyDay() {
+            if (studentCountMonthlyDay == null || studentCountMonthlyDay < 1 || studentCountMonthlyDay > 28) {
+                return 1;
+            }
+            return studentCountMonthlyDay;
+        }
+
         /**
-         * 认领验证方式：captcha / email / none。
-         * 优先使用新配置；旧配置按此前认领前端仅实现邮箱验证码的实际情况迁移，
-         * 避免升级后既有站点突然要求无法完成的图形验证码。
+         * 认领验证方式固定为「邮箱验证码」。
+         *
+         * <p>此前提供过 captcha / none 两个选项：图形验证码被当成「不用收邮件也能认领」的
+         * 替代方案，等于把「证明你是这个 QQ 的主人」降级成「能做题」。现在图形验证码
+         * 只负责限流（见 {@link #isClaimSendCaptcha()}），认领本身一律要求邮箱验证码。
          */
         public String effectiveClaimVerifyMode() {
-            if (claimVerifyMode != null && !claimVerifyMode.isBlank()) {
-                return claimVerifyMode;
-            }
-            if (!enableClaimCaptcha && !enableClaimEmail) {
-                return "none";
-            }
             return "email";
+        }
+
+        /** 邮箱一律由 QQ 号推导（QQ号@qq.com），不接受成员自定义填写。 */
+        public String effectiveClaimEmailMode() {
+            return "qq";
+        }
+
+        /** 成员不能自定义邮箱：公开表单不出现邮箱输入框。 */
+        public boolean allowsCustomEmail() {
+            return false;
+        }
+
+        /** 成员不能上传头像：一律使用 QQ 官方头像。 */
+        public boolean allowsCustomAvatar() {
+            return false;
         }
 
         public int normalizedMaxRequestsPerMinute() {
@@ -217,9 +295,7 @@ public interface SettingConfigMember {
         private String blockedUserAgentKeywords;
         private boolean rejectMissingUserAgent;
         private boolean autoApproveClaim = false;
-        private String claimVerifyMode;
-        private boolean enableClaimCaptcha = true;
-        private boolean enableClaimEmail = true;
+        private boolean claimSendCaptcha = true;
     }
 
     @Data
@@ -229,6 +305,8 @@ public interface SettingConfigMember {
         private String adminUsername = "admin";
         private boolean sendEmail;
         private String adminEmail = "";
+        /** 下架申请抄送邮箱，设置页就在这个组里；不声明会永远读到默认值。 */
+        private String supportEmail = "";
     }
 
     @Data
@@ -259,7 +337,19 @@ public interface SettingConfigMember {
     class ClaimGroupConfig {
         public static final String GROUP = "claim";
         private boolean autoApproveClaim = false;
-        private String claimVerifyMode;
+        /** 是否在发码前校验图形验证码；与 {@code BasicConfig.claimSendCaptcha} 同源。 */
+        private boolean claimSendCaptcha = true;
+    }
+
+    @Data
+    class VerificationGroupConfig {
+        public static final String GROUP = "verification";
+        private boolean applyEmailRequired = true;
+        private boolean applySendCaptcha = true;
+        private boolean claimEmailRequired = true;
+        private boolean claimSendCaptcha = true;
+        private boolean withdrawEmailRequired = true;
+        private boolean withdrawSendCaptcha = true;
     }
 
     @Data
@@ -268,6 +358,22 @@ public interface SettingConfigMember {
         private boolean affinityEnabled = false;
         private String[] affinityAspects;
         private Integer affinityMaxLinks = 12;
+        private boolean affinityIncrementalEnabled = true;
+        private Integer affinityIncrementalDelayMinutes = 3;
+        private Integer affinityRetryHour = 3;
+        private Integer affinityRetryMinute = 30;
+    }
+
+    /** 覆盖在校生统计（联网检索 + AI 提取 + 人工覆盖）的独立设置组。 */
+    @Data
+    class StudentCountGroupConfig {
+        public static final String GROUP = "studentCount";
+        private boolean studentCountEnabled = true;
+        private boolean studentCountAiEnabled = true;
+        private Integer studentCountDelayMinutes = 5;
+        private Integer studentCountRetryHour = 4;
+        private Integer studentCountRetryMinute = 0;
+        private Integer studentCountMonthlyDay = 1;
     }
 
     /**

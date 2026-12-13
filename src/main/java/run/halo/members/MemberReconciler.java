@@ -1,6 +1,7 @@
 package run.halo.members;
 
 import java.time.Duration;
+import java.time.Instant;
 import java.util.Set;
 
 import org.apache.commons.lang3.StringUtils;
@@ -22,6 +23,7 @@ import run.halo.app.notification.NotificationCenter;
 import run.halo.app.notification.UserIdentity;
 import static run.halo.members.MemberConstant.ADMIN_MEMBER_SUBMIT;
 import static run.halo.members.MemberConstant.FINALIZER_NAME;
+import static run.halo.members.MemberConstant.AFFINITY_SCHOOL;
 import static run.halo.members.MemberConstant.REVIEW_MEMBER_SUBMIT;
 import static run.halo.members.MemberConstant.REVIEW_MEMBER_REJECT;
 import static run.halo.members.MemberConstant.REVIEW_MEMBER_OFFLINE;
@@ -36,7 +38,10 @@ import static run.halo.members.MemberConstant.SUBMISSION_NOTIFICATION_SENT;
 import static run.halo.members.MemberConstant.REVIEW_NOTIFICATION;
 import static run.halo.members.MemberConstant.REVIEW_NOTIFICATION_PENDING;
 import static run.halo.members.MemberConstant.REVIEW_NOTIFICATION_SENT;
+import static run.halo.members.MemberConstant.SUBMIT_REVIEW_TOKEN;
+import static run.halo.members.MemberConstant.SUBMIT_REVIEW_TOKEN_AT;
 import run.halo.members.finders.impl.MemberFinderImpl;
+import run.halo.members.utils.ReviewTokenUtil;
 import run.halo.members.service.SettingConfigMember;
 
 /**
@@ -89,7 +94,26 @@ public class MemberReconciler implements Reconciler<Reconciler.Request> {
 
                 log.debug("Member {} status: {}", request.name(), status);
 
-                if (addFinalizers(member.getMetadata(), Set.of(FINALIZER_NAME))) {
+                /* 学校变更只影响这一所学校与其他学校的关系，不能把整张关系网推翻重算。
+                   注解记着上次落库的学校；APPROVED 且值不同才发增量事件。
+                   审核中的成员不发——审批通过那条路径自己会走 ReviewMemberEvent。 */
+                String school = spec.getSchool() == null ? "" : spec.getSchool().trim();
+                var annotations = MetadataUtil.nullSafeAnnotations(member);
+                String trackedSchool = annotations.get(AFFINITY_SCHOOL);
+                boolean hadTrackedSchool = annotations.containsKey(AFFINITY_SCHOOL);
+                // 老数据没有注解时只补记，不当成「学校变更」：否则插件升级会把全部已通过成员
+                // 一次性塞进增量队列。真正的变更是「原来有值、现在不同」。
+                boolean schoolChanged = "APPROVED".equals(status) && hadTrackedSchool
+                    && !school.equals(trackedSchool == null ? "" : trackedSchool);
+                if ("APPROVED".equals(status) && !hadTrackedSchool) {
+                    annotations.put(AFFINITY_SCHOOL, school);
+                }
+                if (schoolChanged) {
+                    annotations.put(AFFINITY_SCHOOL, school);
+                }
+                boolean finalizerAdded = addFinalizers(member.getMetadata(), Set.of(FINALIZER_NAME));
+
+                if (finalizerAdded) {
                     log.debug("Adding finalizers for member: {}", request.name());
                     var basicConfig = basicConfigOrNull();
                     boolean sendEmail = basicConfig != null && basicConfig.isSendEmail();
@@ -114,10 +138,38 @@ public class MemberReconciler implements Reconciler<Reconciler.Request> {
 
                     // 提交通知标记只改注解，不影响前台可见集合，无需清列表缓存。
                     boolean publishSubmission = tryMarkSubmissionAsNotified(member);
+                    // 审核 token 必须与通知标记在同一次 update 落库：之前放在 MemberEvent
+                    // 监听器里再写，会和这次 update 撞乐观锁，或随后被旧对象覆盖，链接静默消失。
+                    String reviewToken = "";
+                    if (publishSubmission && "PENDING".equals(status)) {
+                        try {
+                            reviewToken = ReviewTokenUtil.newToken(request.name());
+                            annotations.put(SUBMIT_REVIEW_TOKEN, ReviewTokenUtil.sha256(reviewToken));
+                            annotations.put(SUBMIT_REVIEW_TOKEN_AT, Instant.now().toString());
+                        } catch (Exception error) {
+                            log.warn("加入申请审核 token 生成失败（管理员仍可登录后台审核）: {}",
+                                error.toString());
+                            reviewToken = "";
+                        }
+                    }
                     client.update(member);
+                    if (schoolChanged && !school.isEmpty()) {
+                        eventPublisher.publishEvent(new MemberSchoolChangedEvent(this, member));
+                    }
                     if (publishSubmission) {
                         log.debug("Publishing MemberEvent for: {}", request.name());
-                        eventPublisher.publishEvent(new MemberEvent(this, member));
+                        eventPublisher.publishEvent(new MemberEvent(this, member, reviewToken));
+                    }
+                    return;
+                }
+
+                /* 审核路径下面还要消费通知标记并再 update 一次；学校变更若撞上同一轮审核，
+                   注解由那次 update 一起落库，事件也由 ReviewMemberEvent 统一安排，避免重复。 */
+                if (schoolChanged
+                    && !REVIEW_NOTIFICATION_PENDING.equals(annotations.get(REVIEW_NOTIFICATION))) {
+                    client.update(member);
+                    if (!school.isEmpty()) {
+                        eventPublisher.publishEvent(new MemberSchoolChangedEvent(this, member));
                     }
                     return;
                 }

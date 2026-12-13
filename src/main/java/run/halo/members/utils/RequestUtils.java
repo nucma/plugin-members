@@ -2,6 +2,7 @@ package run.halo.members.utils;
 
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
+import java.net.SocketAddress;
 import java.util.Locale;
 
 import org.springframework.web.reactive.function.server.ServerRequest;
@@ -27,20 +28,52 @@ public class RequestUtils {
      * @return 客户端IP地址
      */
     public static String getClientIP(ServerRequest request) {
-        return resolve(request.remoteAddress()
-            .orElseGet(() -> request.exchange().getRequest().getRemoteAddress()),
-            request.headers()::firstHeader);
+        InetSocketAddress peer = null;
+        try {
+            peer = connectionRemoteAddress(request.exchange().getRequest());
+        } catch (Throwable ignored) {
+            // MockServerRequest 等没有 exchange，回落到 ServerRequest 自带地址。
+        }
+        if (peer == null) {
+            peer = request.remoteAddress().orElse(null);
+        }
+        return resolveForTest(peer, request.headers()::firstHeader);
     }
 
     /**
      * 面向 {@code @RestController} 风格的控制器：它们拿到的是底层请求对象。
+     *
+     * <p>Halo 2.27 的 forward-headers-strategy=native 会把 Spring remoteAddress 改写成
+     * XFF 最左值（客户端可伪造），所以这里取 Reactor Netty 的 TCP 层真实对端判断代理是否可信。
      */
     public static String getClientIP(org.springframework.http.server.reactive.ServerHttpRequest request) {
-        return resolve(request.getRemoteAddress(),
+        return resolveForTest(connectionRemoteAddress(request),
             name -> request.getHeaders().getFirst(name));
     }
 
-    private static String resolve(InetSocketAddress remoteAddress,
+    private static InetSocketAddress connectionRemoteAddress(
+        org.springframework.http.server.reactive.ServerHttpRequest request) {
+        // Spring 官方静态解包：递归穿过 mutate/decorator 包装（Halo native 转发头策略会
+        // mutate 请求改写 remoteAddress），拿到最底层 Reactor Netty 原生请求。
+        // 手写反射拿不到被包装的真实请求，信任边界会错用被改写的 remoteAddress。
+        Object nativeRequest = null;
+        try {
+            nativeRequest = org.springframework.http.server.reactive.ServerHttpRequestDecorator
+                .getNativeRequest(request);
+        } catch (Throwable ignored) {
+            // MockServerHttpRequest 等测试替身不是 Reactor 请求，回落到 Spring 地址。
+        }
+        if (nativeRequest instanceof reactor.netty.http.server.HttpServerRequest nettyRequest) {
+            SocketAddress address = nettyRequest.connectionRemoteAddress();
+            if (address instanceof InetSocketAddress inetSocketAddress
+                && inetSocketAddress.getAddress() != null) {
+                return inetSocketAddress;
+            }
+        }
+        return request.getRemoteAddress();
+    }
+
+    static String resolveForTest(InetSocketAddress remoteAddress,
         java.util.function.Function<String, String> firstHeader) {
         if (remoteAddress != null && remoteAddress.getAddress() != null) {
             // 只有来自本机/内网反向代理的请求才读取转发头，避免公网调用方伪造 IP。

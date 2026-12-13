@@ -4,8 +4,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.time.Duration;
@@ -21,20 +19,23 @@ import org.springframework.test.web.reactive.server.WebTestClient;
 import org.springframework.web.reactive.function.server.ServerResponse;
 
 import reactor.core.publisher.Mono;
+import run.halo.app.core.extension.notification.Reason;
+import run.halo.app.core.extension.notification.Subscription;
 import run.halo.app.extension.Metadata;
+import run.halo.app.infra.ExternalLinkProcessor;
+import run.halo.app.notification.NotificationCenter;
+import run.halo.app.notification.NotificationReasonEmitter;
 import run.halo.members.Member;
-import run.halo.members.cache.PendingApplicationStore;
+import run.halo.members.cache.VerificationCodeService;
 import run.halo.members.exception.DuplicateMemberException;
 import run.halo.members.exception.PendingCapacityExceededException;
 import run.halo.members.finders.MemberFinder;
 import run.halo.members.security.RateLimitService;
 import run.halo.members.security.SecurityService;
 import run.halo.members.security.captcha.MemberCaptchaService;
-import run.halo.members.service.ApplyVerificationMailer;
 import run.halo.members.service.MailDeliveryGuard;
 import run.halo.members.service.MemberService;
 import run.halo.members.service.SettingConfigMember;
-import run.halo.members.validation.MemberSubmitRequestValidator;
 
 /**
  * 匿名提交接口的状态码契约测试。
@@ -52,21 +53,21 @@ class MemberSubmitContractTest {
     private final RateLimitService rateLimitService = mock(RateLimitService.class);
     private final SecurityService securityService = mock(SecurityService.class);
     private final MemberCaptchaService captchaService = mock(MemberCaptchaService.class);
-    private final ApplyVerificationMailer applyVerificationMailer =
-        mock(ApplyVerificationMailer.class);
+    private final VerificationCodeService codeService = mock(VerificationCodeService.class);
     private final MailDeliveryGuard mailDeliveryGuard = mock(MailDeliveryGuard.class);
-    private PendingApplicationStore pendingApplicationStore;
+    private final NotificationCenter notificationCenter = mock(NotificationCenter.class);
+    private final NotificationReasonEmitter notificationReasonEmitter =
+        mock(NotificationReasonEmitter.class);
+    private final ExternalLinkProcessor externalLinkProcessor = mock(ExternalLinkProcessor.class);
 
     private WebTestClient client;
 
     @BeforeEach
     void setUp() {
-        // 每次新建：验证码与暂存是内存态，跨用例复用会让「错码」用例命中上一条的令牌
-        pendingApplicationStore = new PendingApplicationStore();
         MemberEndpoint endpoint = new MemberEndpoint(memberFinder, memberService,
             settingConfigMember, rateLimitService, securityService, captchaService,
-            new MemberSubmitRequestValidator(securityService), pendingApplicationStore,
-            applyVerificationMailer, mailDeliveryGuard);
+            codeService, mailDeliveryGuard, notificationCenter, notificationReasonEmitter,
+            externalLinkProcessor);
         // Halo 核心用 path 前缀组合 CustomEndpoint 的相对路由，这里复用同样的组合方式。
         RouterFunction<ServerResponse> router = RouterFunctions.route()
             .path(BASE, () -> endpoint.endpoint())
@@ -79,17 +80,30 @@ class MemberSubmitContractTest {
         when(rateLimitService.isRequestAllowed(any(), anyInt(), any(Duration.class)))
             .thenReturn(true);
         when(captchaService.verifyChallenge(any(), any())).thenReturn(true);
+        when(codeService.verifyCode(any(), any())).thenReturn(true);
     }
 
     @Test
-    @DisplayName("验证码无效返回 400 problem+json")
-    void invalidCaptchaIsBadRequest() {
-        when(captchaService.verifyChallenge(any(), any())).thenReturn(false);
+    @DisplayName("邮箱验证码无效返回 400 problem+json")
+    void invalidApplyCodeIsBadRequest() {
+        // 0.0.58 起图形验证码只作发码闸门，提交阶段唯一的凭据是邮箱码。
+        when(codeService.verifyCode(any(), any())).thenReturn(false);
 
         submit()
             .expectStatus().isBadRequest()
             .expectBody().jsonPath("$.type").isEqualTo(
-                "https://halo.run/probs/invalid-member-application-captcha");
+                "https://halo.run/probs/invalid-member-application");
+    }
+
+    @Test
+    @DisplayName("图形验证码无效不再阻塞提交（只作发码闸门）")
+    void invalidCaptchaDoesNotBlockSubmit() {
+        // widget 提交不回传图码且图码已在发码步骤消费；提交端不得再校验它，
+        // 否则开启 enableSubmitCaptcha 的站点所有申请都会被 400 拒绝。
+        when(captchaService.verifyChallenge(any(), any())).thenReturn(false);
+        when(memberService.submitMember(any())).thenReturn(Mono.empty());
+
+        submit().expectStatus().is2xxSuccessful();
     }
 
     @Test
@@ -170,53 +184,9 @@ class MemberSubmitContractTest {
     }
 
     @Test
-    @DisplayName("开启邮箱验证后提交只发码，不建申请")
-    void emailVerificationDefersCreation() {
-        stubEmailVerificationReady();
-
-        submit()
-            .expectStatus().isOk()
-            .expectBody()
-            .jsonPath("$.applyToken").isNotEmpty()
-            .jsonPath("$.email").isEqualTo("member@example.com")
-            .jsonPath("$.expiresInSeconds").isEqualTo(300);
-
-        verify(memberService, never()).submitMember(any());
-    }
-
-    @Test
-    @DisplayName("邮箱验证码错误返回 400，仍不建申请")
-    void wrongEmailCodeIsBadRequest() {
-        stubEmailVerificationReady();
-        String token = submitToken();
-
-        client.post().uri(SUBMIT + "/verify")
-            .contentType(MediaType.APPLICATION_JSON)
-            .bodyValue("{\"applyToken\":\"" + token + "\",\"code\":\"000000\"}")
-            .exchange()
-            .expectStatus().isBadRequest()
-            .expectBody().jsonPath("$.type")
-            .isEqualTo("https://halo.run/probs/invalid-member-application-captcha");
-
-        verify(memberService, never()).submitMember(any());
-    }
-
-    @Test
-    @DisplayName("令牌不存在时校验验证码返回 400")
-    void unknownApplyTokenIsBadRequest() {
-        stubEmailVerificationReady();
-
-        client.post().uri(SUBMIT + "/verify")
-            .contentType(MediaType.APPLICATION_JSON)
-            .bodyValue("{\"applyToken\":\"not-a-token\",\"code\":\"123456\"}")
-            .exchange()
-            .expectStatus().isBadRequest();
-    }
-
-    @Test
     @DisplayName("错误响应使用 application/problem+json")
     void errorUsesProblemJsonContentType() {
-        when(captchaService.verifyChallenge(any(), any())).thenReturn(false);
+        when(codeService.verifyCode(any(), any())).thenReturn(false);
 
         submit().expectHeader().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON);
     }
@@ -262,29 +232,6 @@ class MemberSubmitContractTest {
             .exchange();
     }
 
-    /** 把站点切成「开了发信 + 要求申请验证码」，并让发信与自检都成功。 */
-    private void stubEmailVerificationReady() {
-        var config = new SettingConfigMember.BasicConfig();
-        config.setSendEmail(true);
-        config.setEnableSubmitEmailVerify(true);
-        when(settingConfigMember.getBasicConfig()).thenReturn(Mono.just(config));
-        // 预提交阶段会真的跑一遍字段校验，学校白名单与 QQ 号规则都来自 SecurityService
-        when(securityService.isValidSchoolName(any())).thenReturn(true);
-        when(securityService.isValidQq(any())).thenReturn(true);
-        when(securityService.isValidEmail(any())).thenReturn(true);
-        when(mailDeliveryGuard.unavailabilityReason())
-            .thenReturn(Mono.just(java.util.Optional.<String>empty()));
-        when(applyVerificationMailer.send(any(), any(), any(), any())).thenReturn(Mono.empty());
-    }
-
-    @SuppressWarnings("unchecked")
-    private String submitToken() {
-        var body = submit().expectStatus().isOk()
-            .expectBody(java.util.Map.class)
-            .returnResult().getResponseBody();
-        return String.valueOf(body.get("applyToken"));
-    }
-
     private static MemberCaptchaService.IssueResult captchaIssue(
         MemberCaptchaService.IssueStatus status) {
         return new MemberCaptchaService.IssueResult(status, null, null, 0,
@@ -300,7 +247,8 @@ class MemberSubmitContractTest {
               "qq": "12345678",
               "groupName": "default-group",
               "challengeId": "challenge-1",
-              "captchaCode": "AB234"
+              "captchaCode": "AB23",
+              "code": "123456"
             }
             """;
     }

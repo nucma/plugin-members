@@ -24,8 +24,7 @@ class MemberFinderImplSortTest {
 
     private final ReactiveExtensionClient client = mock(ReactiveExtensionClient.class);
     private final CacheService cacheService = mock(CacheService.class);
-    private final MemberFinderImpl finder = new MemberFinderImpl(client, cacheService,
-            mock(run.halo.members.cache.PageCacheInvalidator.class));
+    private final MemberFinderImpl finder = new MemberFinderImpl(client, cacheService);
 
     @Test
     @DisplayName("按加入时间升序；同一时间再按名称，最后按资源名")

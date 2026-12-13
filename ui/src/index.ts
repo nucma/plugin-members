@@ -65,16 +65,6 @@ export default definePlugin({
       },
     },
     {
-      // 黑金工作证金箔（飘落彩带）设置页：电脑 / 手机各自的播放方式。
-      parentName: "Root",
-      route: {
-        path: "/members/badge-foil",
-        name: "MemberBadgeFoil",
-        component: () => import("@/views/MemberBadgeFoil.vue"),
-        meta: { permissions: ["plugin:members:manage"], title: "工作证金箔" },
-      },
-    },
-    {
       // 手动关联配置：维护成员之间的关系，校墙联相关关系以这里为准。
       parentName: "Root",
       route: {
@@ -82,6 +72,16 @@ export default definePlugin({
         name: "ManualLinks",
         component: () => import("@/views/ManualLinks.vue"),
         meta: { permissions: ["plugin:members:manage"], title: "关联配置" },
+      },
+    },
+    {
+      // 黑金工作证金箔（飘落彩带）设置：电脑 / 手机各自播放方式。
+      parentName: "Root",
+      route: {
+        path: "/members/badge-foil",
+        name: "MemberBadgeFoil",
+        component: () => import("@/views/MemberBadgeFoil.vue"),
+        meta: { permissions: ["plugin:members:manage"], title: "工作证金箔" },
       },
     },
   ],

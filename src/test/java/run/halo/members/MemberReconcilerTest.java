@@ -2,6 +2,7 @@ package run.halo.members;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
@@ -14,6 +15,8 @@ import static run.halo.members.MemberConstant.SUBMISSION_NOTIFICATION_SENT;
 import static run.halo.members.MemberConstant.REVIEW_NOTIFICATION;
 import static run.halo.members.MemberConstant.REVIEW_NOTIFICATION_PENDING;
 import static run.halo.members.MemberConstant.REVIEW_NOTIFICATION_SENT;
+import static run.halo.members.MemberConstant.SUBMIT_REVIEW_TOKEN;
+import static run.halo.members.MemberConstant.SUBMIT_REVIEW_TOKEN_AT;
 
 import java.util.HashMap;
 import java.util.List;
@@ -82,6 +85,44 @@ class MemberReconcilerTest {
             reasonCaptor.getAllValues().get(1).getExpression());
     }
 
+
+    @Test
+    void pendingSubmissionGetsReviewTokenInSameUpdateAsNotificationMarker() {
+        var annotations = new HashMap<String, String>();
+        annotations.put(SUBMISSION_NOTIFICATION, SUBMISSION_NOTIFICATION_PENDING);
+        var member = memberWithAnnotations(annotations);
+        member.getMetadata().setName("member-new");
+        var spec = new Member.MemberSpec();
+        spec.setStatus("PENDING");
+        spec.setQq("12345678");
+        member.setSpec(spec);
+
+        var client = mock(run.halo.app.extension.ExtensionClient.class);
+        when(client.fetch(Member.class, "member-new")).thenReturn(Optional.of(member));
+        var notificationCenter = mock(NotificationCenter.class);
+        when(notificationCenter.subscribe(any(), any())).thenReturn(Mono.just(new Subscription()));
+        var settings = mock(run.halo.members.service.SettingConfigMember.class);
+        var config = new run.halo.members.service.SettingConfigMember.BasicConfig();
+        config.setSendEmail(true);
+        config.setEnableAdminNotification(true);
+        config.setAdminUsername("admin");
+        config.setAdminEmail("admin@nucma.cn");
+        when(settings.getBasicConfig()).thenReturn(Mono.just(config));
+        var events = mock(org.springframework.context.ApplicationEventPublisher.class);
+
+        new MemberReconciler(client, events, notificationCenter, settings,
+            mock(MemberFinderImpl.class))
+            .reconcile(new run.halo.app.extension.controller.Reconciler.Request("member-new"));
+
+        String digest = annotations.get(SUBMIT_REVIEW_TOKEN);
+        assertNotNull(digest);
+        assertTrue(digest.matches("[0-9a-f]{64}"));
+        assertNotNull(annotations.get(SUBMIT_REVIEW_TOKEN_AT));
+        var eventCaptor = ArgumentCaptor.forClass(MemberEvent.class);
+        org.mockito.Mockito.verify(events).publishEvent(eventCaptor.capture());
+        assertTrue(eventCaptor.getValue().getReviewToken().startsWith("member-new."));
+        verify(client).update(member);
+    }
 
     /**
      * F12：撤回审核完成后的状态恢复原本写在 addFinalizers 成功分支里，

@@ -34,6 +34,12 @@ public enum MemberConstant {
     public static final String REVIEW_MEMBER_OFFLINE = "review-member-offline";
     
     public static final String FINALIZER_NAME = "member.plugin.halo.run/finalizer";
+
+    /**
+     * 上次参与关系网增量计算的学校。学校变更时用它算出「哪所学校要重算」，
+     * 不把整张关系网推翻。
+     */
+    public static final String AFFINITY_SCHOOL = "member.plugin.halo.run/affinity-school";
     
     public static final String REVIEW_DESCRIPTION = "member.plugin.halo.run/review-description";
 
@@ -75,6 +81,21 @@ public enum MemberConstant {
     /** token 生成时间（ISO-8601），用于判断 14 天有效期。 */
     public static final String WITHDRAW_TOKEN_AT = "member.plugin.halo.run/withdraw-token-at";
 
+    /**
+     * 加入申请免登录审核 token 的 SHA-256 摘要与生成时间。
+     * 与下架审核同样只在注解里存摘要，明文仅存在于管理员通知邮件。
+     */
+    public static final String SUBMIT_REVIEW_TOKEN = "member.plugin.halo.run/submit-review-token";
+
+    public static final String SUBMIT_REVIEW_TOKEN_AT = "member.plugin.halo.run/submit-review-token-at";
+
+    /** 免登录审核结果注解：通过/驳回都会记一笔，后台能看到来源。 */
+    public static final String SUBMIT_REVIEW_ACTION = "member.plugin.halo.run/submit-review-action";
+
+    public static final String SUBMIT_REVIEWED_AT = "member.plugin.halo.run/submit-reviewed-at";
+
+    public static final String SUBMIT_REJECT_REASON = "member.plugin.halo.run/submit-reject-reason";
+
     /** 驳回理由：只出现在结果邮件与后台详情里，申请人一定会看到。 */
     public static final String WITHDRAW_REJECT_REASON =
         "member.plugin.halo.run/withdraw-reject-reason";
@@ -109,10 +130,10 @@ public enum MemberConstant {
     public static final String USER_MEMBER_CLAIM_CODE = "user-member-claim-code";
 
     /**
-     * 通知：成员申请邮箱验证码。
+     * 通知：新成员申请加入时的邮箱验证码（发往填写的 QQ 邮箱）。
      *
-     * <p>申请表提交后先发这一封，用户回填 6 位数字才真正入库，
-     * 用来确认填的 QQ 邮箱确实属于本人。
+     * <p>与下架验证码分开命名空间：一个是已登记成员证明身份、一个是新成员验证邮箱，
+     * 邮件模板文案不同，不能复用同一个 reason。
      */
     public static final String USER_MEMBER_APPLY_CODE = "user-member-apply-code";
 

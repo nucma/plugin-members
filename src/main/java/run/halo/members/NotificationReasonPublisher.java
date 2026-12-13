@@ -83,9 +83,13 @@ public class NotificationReasonPublisher {
             && StringUtils.isNotBlank(config.getAdminUsername());
         boolean emailAdmin = config.isSendEmail() && StringUtils.isNotBlank(config.getAdminEmail());
         if (notifyAdmin || emailAdmin) {
-            adminMemberSubmitNoticeReasonPublisher.publishReasonBy(member,
-                StringUtils.defaultString(config.getAdminUsername()),
-                StringUtils.defaultString(config.getAdminEmail()));
+            // token 明文由 MemberReconciler 随事件传入，只写进邮件；库里只有摘要。
+            // 自动通过的申请没有 token，管理员通知照常发出。
+            String reviewToken = event.getReviewToken();
+            publishQuietly("管理员提交通知", member.getMetadata().getName(), () ->
+                adminMemberSubmitNoticeReasonPublisher.publishReasonBy(member,
+                    StringUtils.defaultString(config.getAdminUsername()),
+                    StringUtils.defaultString(config.getAdminEmail()), reviewToken));
         }
 
         var status = member.getSpec().getStatus();
@@ -93,7 +97,17 @@ public class NotificationReasonPublisher {
         String email = EmailUtils.resolveEmail(member.getSpec().getEmail(),
             member.getSpec().getQq());
         if (config.isSendEmail() && StringUtils.isNotEmpty(email) && "PENDING".equals(status)) {
-            userMemberSubmitNoticeReasonPublisher.publishReasonBy(member, email);
+            publishQuietly("用户提交通知", member.getMetadata().getName(), () ->
+                userMemberSubmitNoticeReasonPublisher.publishReasonBy(member, email));
+        }
+    }
+
+    /** 管理员与用户是两封独立邮件，任何一封失败都不能挡住另一封。 */
+    private void publishQuietly(String label, String memberName, Runnable publish) {
+        try {
+            publish.run();
+        } catch (Exception error) {
+            log.warn("{}投递失败（member={}）: {}", label, memberName, error.toString());
         }
     }
 
@@ -124,13 +138,34 @@ public class NotificationReasonPublisher {
 
         String status = member.getSpec().getStatus();
         var annotations = MetadataUtil.nullSafeAnnotations(markedMember.get());
-        if ("REJECTED".equals(status)
-            && REVIEW_ACTION_OFFLINE.equals(annotations.get(REVIEW_ACTION))) {
-            reviewMemberOfflineNoticeReasonPublisher.publishReasonBy(markedMember.get(), email);
-        } else if ("REJECTED".equals(status)) {
-            reviewMemberRejectNoticeReasonPublisher.publishReasonBy(markedMember.get(), email);
-        } else {
-            reviewMemberSubmitNoticeReasonPublisher.publishReasonBy(markedMember.get(), email);
+        try {
+            if ("REJECTED".equals(status)
+                && REVIEW_ACTION_OFFLINE.equals(annotations.get(REVIEW_ACTION))) {
+                reviewMemberOfflineNoticeReasonPublisher.publishReasonBy(markedMember.get(), email);
+            } else if ("REJECTED".equals(status)) {
+                reviewMemberRejectNoticeReasonPublisher.publishReasonBy(markedMember.get(), email);
+            } else {
+                reviewMemberSubmitNoticeReasonPublisher.publishReasonBy(markedMember.get(), email);
+            }
+        } catch (Exception error) {
+            // 标记是发信前置的防重闸门；投递失败必须回滚，否则这次通知永远不会被重试。
+            rollbackReviewNotified(member.getMetadata().getName());
+            throw error;
+        }
+    }
+
+    /** 发信失败时撤销已通知标记，让下一次审核事件能够重试投递。 */
+    private void rollbackReviewNotified(String name) {
+        var current = client.fetch(Member.class, name);
+        if (current.isEmpty()) {
+            return;
+        }
+        var member = current.get();
+        var annotations = MetadataUtil.nullSafeAnnotations(member);
+        if (reviewNotificationMarker(member).equals(annotations.get(MARK_AS_NOTIFIED))) {
+            annotations.remove(MARK_AS_NOTIFIED);
+            client.update(member);
+            log.info("审核通知投递失败，已回滚已通知标记: {}", name);
         }
     }
 
@@ -207,9 +242,22 @@ public class NotificationReasonPublisher {
         private final ExternalLinkProcessor externalLinkProcessor;
 
         public void publishReasonBy(Member member, String adminUsername, String adminEmail) {
+            publishReasonBy(member, adminUsername, adminEmail, "");
+        }
+
+        public void publishReasonBy(Member member, String adminUsername, String adminEmail, String reviewToken) {
             String url = externalLinkProcessor.processLink("/console/members");
             var spec = member.getSpec();
             String memberEmail = EmailUtils.resolveEmail(spec.getEmail(), spec.getQq());
+            String reviewBase = "";
+            if (StringUtils.isNotBlank(reviewToken)) {
+                reviewBase = "/apis/api.plugin.halo.run/v1alpha1/plugins/PluginMembers/submit/review?token="
+                    + java.net.URLEncoder.encode(reviewToken, java.nio.charset.StandardCharsets.UTF_8);
+            }
+            final String approveUrl = StringUtils.isBlank(reviewBase)
+                ? "" : externalLinkProcessor.processLink(reviewBase + "&action=approve");
+            final String rejectUrl = StringUtils.isBlank(reviewBase)
+                ? "" : externalLinkProcessor.processLink(reviewBase + "&action=reject");
 
             var reasonSubject = Reason.Subject.builder()
                 .apiVersion(member.getApiVersion())
@@ -231,6 +279,8 @@ public class NotificationReasonPublisher {
                         .groupName(spec.getGroupName())
                         .autoApproved("APPROVED".equals(spec.getStatus()))
                         .reviewUrl(url)
+                        .approveUrl(approveUrl)
+                        .rejectUrl(rejectUrl)
                         .website(spec.getWebsite() != null ? spec.getWebsite() : "")
                         .description(spec.getDescription() != null ? spec.getDescription() : "")
                         .build();
@@ -243,7 +293,7 @@ public class NotificationReasonPublisher {
         @Builder
         record AdminReasonData(String adminUsername, String adminEmail, String email, String displayName, String school,
                           String qq, String groupName, Boolean autoApproved,
-                          String reviewUrl, String website, String description) {
+                          String reviewUrl, String approveUrl, String rejectUrl, String website, String description) {
         }
     }
 
