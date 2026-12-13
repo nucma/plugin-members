@@ -175,10 +175,10 @@
                 <img id="ma-verifyCaptchaImg" alt="验证码" width="114" height="44" />
               </button>
             </div>
+            <div class="member-apply-widget-form-tip" id="ma-verifyTip"></div>
             <div class="member-apply-widget-verify-hint">
               填满 6 位自动提交 · 没收到？<button type="button" class="member-apply-widget-resend" id="ma-resend">重新发送</button>
             </div>
-            <div class="member-apply-widget-form-tip" id="ma-verifyTip"></div>
             <!-- 默认藏起来：6 位填满就自动提交，用不着按钮；万一自动提交失败
                  （网络断了、被限流），再把这排按钮露出来当兜底 -->
             <div class="member-apply-widget-modal-footer" id="ma-verifyFooter" hidden>
@@ -875,6 +875,8 @@
         }
         .member-apply-widget-verify-sub strong { color: #16131a; font-weight: 600; }
         .member-apply-widget-verify .member-apply-widget-code-boxes { max-width: none; margin-top: 0; }
+        .member-apply-widget-verify .member-apply-widget-form-tip { margin: 14px 0 0; }
+        .member-apply-widget-verify .member-apply-widget-form-tip:empty { margin: 0; }
         .member-apply-widget-verify-captcha { display: flex; align-items: center; gap: 8px; }
         .member-apply-widget-verify-captcha[hidden] { display: none; }
         .member-apply-widget-verify-captcha .member-apply-widget-form-input { flex: 1 1 0; min-width: 0; }

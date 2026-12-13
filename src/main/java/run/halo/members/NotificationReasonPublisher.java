@@ -102,6 +102,26 @@ public class NotificationReasonPublisher {
         }
     }
 
+    /**
+     * 邮件里的「申请分组」要给人看，不能露内部 ID（member-group-xxx）。
+     * 查不到分组或没配显示名时回退原值，避免通知因展示问题失败。
+     */
+    static String displayGroupName(ExtensionClient client, String groupId) {
+        if (StringUtils.isBlank(groupId)) {
+            return "";
+        }
+        try {
+            var group = client.fetch(MemberGroup.class, groupId);
+            if (group.isEmpty() || group.get().getSpec() == null) {
+                return groupId;
+            }
+            return StringUtils.defaultIfBlank(group.get().getSpec().getDisplayName(), groupId);
+        } catch (Exception error) {
+            log.debug("分组显示名解析失败，回退原值 {}: {}", groupId, error.toString());
+            return groupId;
+        }
+    }
+
     /** 管理员与用户是两封独立邮件，任何一封失败都不能挡住另一封。 */
     private void publishQuietly(String label, String memberName, Runnable publish) {
         try {
@@ -238,6 +258,7 @@ public class NotificationReasonPublisher {
     @RequiredArgsConstructor
     @SuppressWarnings("deprecation")
     static class AdminMemberSubmitNoticeReasonPublisher {
+        private final ExtensionClient client;
         private final NotificationReasonEmitter notificationReasonEmitter;
         private final ExternalLinkProcessor externalLinkProcessor;
 
@@ -276,7 +297,7 @@ public class NotificationReasonPublisher {
                         .displayName(spec.getDisplayName())
                         .school(spec.getSchool())
                         .qq(spec.getQq())
-                        .groupName(spec.getGroupName())
+                        .groupName(displayGroupName(client, spec.getGroupName()))
                         .autoApproved("APPROVED".equals(spec.getStatus()))
                         .reviewUrl(url)
                         .approveUrl(approveUrl)
@@ -301,6 +322,7 @@ public class NotificationReasonPublisher {
     @RequiredArgsConstructor
     @SuppressWarnings("deprecation")
     static class UserMemberSubmitNoticeReasonPublisher {
+        private final ExtensionClient client;
         private final NotificationReasonEmitter notificationReasonEmitter;
         private final ExternalLinkProcessor externalLinkProcessor;
 
@@ -323,7 +345,7 @@ public class NotificationReasonPublisher {
                         .displayName(spec.getDisplayName())
                         .school(spec.getSchool())
                         .qq(spec.getQq())
-                        .groupName(spec.getGroupName())
+                        .groupName(displayGroupName(client, spec.getGroupName()))
                         .memberUrl(url)
                         .build();
                     builder.attributes(ReasonDataConverter.toAttributeMap(attributes))
@@ -342,6 +364,7 @@ public class NotificationReasonPublisher {
     @RequiredArgsConstructor
     @SuppressWarnings("deprecation")
     static class ReviewMemberSubmitNoticeReasonPublisher {
+        private final ExtensionClient client;
         private final NotificationReasonEmitter notificationReasonEmitter;
         private final ExternalLinkProcessor externalLinkProcessor;
 
@@ -366,7 +389,7 @@ public class NotificationReasonPublisher {
                         .displayName(spec.getDisplayName())
                         .school(spec.getSchool())
                         .qq(spec.getQq())
-                        .groupName(spec.getGroupName())
+                        .groupName(displayGroupName(client, spec.getGroupName()))
                         .reviewDescription(reviewDescription)
                         .approved("APPROVED".equals(spec.getStatus()))
                         .memberUrl(url)
@@ -408,6 +431,7 @@ public class NotificationReasonPublisher {
     @RequiredArgsConstructor
     @SuppressWarnings("deprecation")
     static class ReviewMemberRejectNoticeReasonPublisher {
+        private final ExtensionClient client;
         private final NotificationReasonEmitter notificationReasonEmitter;
         private final ExternalLinkProcessor externalLinkProcessor;
 
@@ -432,7 +456,7 @@ public class NotificationReasonPublisher {
                         .displayName(spec.getDisplayName())
                         .school(spec.getSchool())
                         .qq(spec.getQq())
-                        .groupName(spec.getGroupName())
+                        .groupName(displayGroupName(client, spec.getGroupName()))
                         .reviewDescription(reviewDescription != null ? reviewDescription : "无")
                         .memberUrl(url)
                         .build();
@@ -452,6 +476,7 @@ public class NotificationReasonPublisher {
     @RequiredArgsConstructor
     @SuppressWarnings("deprecation")
     static class ReviewMemberOfflineNoticeReasonPublisher {
+        private final ExtensionClient client;
         private final NotificationReasonEmitter notificationReasonEmitter;
         private final ExternalLinkProcessor externalLinkProcessor;
 
@@ -477,7 +502,7 @@ public class NotificationReasonPublisher {
                         .displayName(spec.getDisplayName())
                         .school(spec.getSchool())
                         .qq(spec.getQq())
-                        .groupName(spec.getGroupName())
+                        .groupName(displayGroupName(client, spec.getGroupName()))
                         .offlineReason(offlineReason)
                         .memberUrl(url)
                         .build();
