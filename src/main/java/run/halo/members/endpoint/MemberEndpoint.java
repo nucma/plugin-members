@@ -286,7 +286,7 @@ public class MemberEndpoint implements CustomEndpoint {
         attrs.put("displayName", EmailUtils.mask(email));
         attrs.put("code", code);
         return memberDirectMailService.send(USER_MEMBER_APPLY_CODE, attrs, email)
-            .timeout(Duration.ofSeconds(10));
+            .timeout(Duration.ofSeconds(35)); // > 内层 SMTP 的 25s
     }
 
     private static String applyCodeKey(String qq) {

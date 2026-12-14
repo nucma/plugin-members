@@ -55,7 +55,7 @@ public class NotificationReasonPublisher {
      * 通知发布超时上限。通知中心卡住时不能让异步线程无限 pending，
      * 与 {@code MemberWithdrawEndpoint#NOTIFY_TIMEOUT} 保持同一口径。
      */
-    private static final Duration NOTIFY_TIMEOUT = Duration.ofSeconds(10);
+    private static final Duration NOTIFY_TIMEOUT = Duration.ofSeconds(35); // 必须 > 内层 SMTP 的 25s，否则发信没完成就被外层掐断
 
     private final ExtensionClient client;
     private final MemberDirectMailService memberDirectMailService;
@@ -298,7 +298,9 @@ public class NotificationReasonPublisher {
                 .description(spec.getDescription() != null ? spec.getDescription() : "")
                 .build();
             memberDirectMailService.send(ADMIN_MEMBER_SUBMIT, ReasonDataConverter.toAttributeMap(attributes), adminEmail)
-                .timeout(NOTIFY_TIMEOUT).block();
+                .timeout(NOTIFY_TIMEOUT)
+                .doOnError(err -> log.warn("成员邮件发送失败（异步，不影响主流程）: {}", err.toString()))
+                .subscribe();
         }
 
         @Builder
@@ -338,7 +340,9 @@ public class NotificationReasonPublisher {
                 .memberUrl(url)
                 .build();
             memberDirectMailService.send(USER_MEMBER_SUBMIT, ReasonDataConverter.toAttributeMap(attributes), email)
-                .timeout(NOTIFY_TIMEOUT).block();
+                .timeout(NOTIFY_TIMEOUT)
+                .doOnError(err -> log.warn("成员邮件发送失败（异步，不影响主流程）: {}", err.toString()))
+                .subscribe();
         }
 
         @Builder
@@ -387,7 +391,9 @@ public class NotificationReasonPublisher {
                 .joinedAt(joinedDate(member))
                 .build();
             memberDirectMailService.send(REVIEW_MEMBER_SUBMIT, ReasonDataConverter.toAttributeMap(attributes), email)
-                .timeout(NOTIFY_TIMEOUT).block();
+                .timeout(NOTIFY_TIMEOUT)
+                .doOnError(err -> log.warn("成员邮件发送失败（异步，不影响主流程）: {}", err.toString()))
+                .subscribe();
         }
 
         /** 加入时间：优先成员自己的 joinedAt，没有就退回创建时间，统一按北京时日收起 */
@@ -444,7 +450,9 @@ public class NotificationReasonPublisher {
                 .memberUrl(url)
                 .build();
             memberDirectMailService.send(REVIEW_MEMBER_REJECT, ReasonDataConverter.toAttributeMap(attributes), email)
-                .timeout(NOTIFY_TIMEOUT).block();
+                .timeout(NOTIFY_TIMEOUT)
+                .doOnError(err -> log.warn("成员邮件发送失败（异步，不影响主流程）: {}", err.toString()))
+                .subscribe();
         }
 
         @Builder
@@ -487,7 +495,9 @@ public class NotificationReasonPublisher {
                 .memberUrl(url)
                 .build();
             memberDirectMailService.send(REVIEW_MEMBER_OFFLINE, ReasonDataConverter.toAttributeMap(attributes), email)
-                .timeout(NOTIFY_TIMEOUT).block();
+                .timeout(NOTIFY_TIMEOUT)
+                .doOnError(err -> log.warn("成员邮件发送失败（异步，不影响主流程）: {}", err.toString()))
+                .subscribe();
         }
 
         @Builder

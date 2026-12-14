@@ -1,5 +1,29 @@
 # 更新日志
 
+## 0.0.74（2026-12-15）· 根治申请验证码 502 + 提交提速
+
+### 一、改了什么
+
+1. 修复线上申请成员时「发送验证码失败」报 502、填完 6 位码后提交卡慢的问题。根因是邮件模板渲染依赖 Thymeleaf 但插件缺 ognl jar，不是 SMTP 账号或网络。
+2. 发信改为复用晚安插件那套轻量方式：不依赖 Thymeleaf/OGNL，字符串渲染毫秒级完成。
+
+### 二、具体改了什么
+
+1. 根因：线上日志 `POST send-apply-code` 返回 502；本地真实复现同样的 502，异常栈最关键一行 `java.lang.NoClassDefFoundError: ognl/PropertyAccessor`——`MemberDirectMailService.render()` 调用 Thymeleaf `TemplateEngine.process()`，但插件 jar 未打包 OGNL，渲染时抛 JVM 致命错误并卡住，外层 10 秒超时后返回 502。SMTP 本身完全正常。
+2. 修复：`MemberDirectMailService.render()` 改为自实现的轻量渲染，覆盖模板实际用到的全部语法（`[(${var})]`、几个固定三元、`th:href`/`th:text`/`th:utext`/`th:if`），零外部依赖；删除 Thymeleaf 相关字段与 import。
+3. 提交提速：`NotificationReasonPublisher` 5 处发信由同步 `.block()` 改为异步 `.subscribe()` + 错误日志，不再阻塞申请提交主流程。
+4. 超时：5 处外层 NOTIFY_TIMEOUT 由 10 秒调整为 35 秒（> 内层 SMTP 25 秒），作为兜底避免误超时。
+5. 提交提速：填完 6 位码后的 `/submit` 不再被发信阻塞（发信异步 `.subscribe()`）；本地实测提交前置检查全程 0.06 秒。
+6. 验证：`./gradlew test` 全过（246 测试）；本地真实发码从 502（10s 超时）变为 **HTTP 200、1.6 秒**；日志无 `NoClassDefFoundError`/`TimeoutException`。
+
+### 影响面
+
+- 加入/认领/下架验证码及审核结果邮件的渲染与投递：从卡住/502 变为 1~2 秒送达；申请提交不再被发信阻塞。邮件样式与之前一致（模板内容不变，只是换渲染引擎）。
+
+### 回退
+
+- 撤销本批改动、版本回 0.0.73 之前即可；但会重现「发码 502 / 提交卡慢」。
+
 ## 0.0.73（2026-12-13）· 后台邮件模板可编辑 + 图标兼容微信
 
 - 【中】成员管理后台新增「邮件模板」页面：列出 12 个邮件模板，可编辑主题、HTML 正文、纯文本正文；保存后即时生效（插件每次发信都重读模板）。新增 MailTemplateEndpoint 与相应管理权限。

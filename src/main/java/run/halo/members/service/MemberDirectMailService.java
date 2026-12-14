@@ -19,10 +19,6 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.stereotype.Component;
-import org.thymeleaf.TemplateEngine;
-import org.thymeleaf.context.Context;
-import org.thymeleaf.templatemode.TemplateMode;
-import org.thymeleaf.templateresolver.StringTemplateResolver;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 import run.halo.app.core.extension.notification.NotificationTemplate;
@@ -49,16 +45,6 @@ public class MemberDirectMailService {
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
     private final ReactiveExtensionClient client;
-    private static final TemplateEngine TEMPLATE_ENGINE = buildEngine();
-
-    private static TemplateEngine buildEngine() {
-        var resolver = new StringTemplateResolver();
-        resolver.setTemplateMode(TemplateMode.HTML);
-        resolver.setCacheable(false);
-        var engine = new TemplateEngine();
-        engine.setTemplateResolver(resolver);
-        return engine;
-    }
 
     /**
      * 直发一封邮件。
@@ -134,24 +120,82 @@ public class MemberDirectMailService {
             .switchIfEmpty(Mono.error(new IllegalStateException("站点未配置邮件通知器")));
     }
 
+    /**
+     * 轻量模板渲染：只处理本项目模板用到的几种语法（[(${var})]、简单三元、th:href/text），
+     * 不依赖 Thymeleaf/OGNL——插件运行时缺 ognl jar 会让 TemplateEngine.process 抛
+     * NoClassDefFoundError 并卡住发信（线上 502 的根因）。
+     */
     static String render(String template, Map<String, Object> attributes) {
         if (template == null) {
             return null;
         }
-        var context = new Context(Locale.CHINA);
-        Map<String, Object> safe = new HashMap<>(attributes == null ? Map.of() : attributes);
-        safe.entrySet().removeIf(entry -> entry.getValue() == null);
-        safe.forEach(context::setVariable);
-        // 后台模板历史上用 subscriber.displayName 表示收件人；直发没有订阅关系，补一个等价对象
-        // （用 displayName / email 兜底），避免模板报 SpEL 空指针。
-        if (!(safe.get("subscriber") instanceof Map)) {
-            Map<String, Object> subscriber = new HashMap<>();
-            subscriber.put("displayName", StringUtils.defaultString(
-                String.valueOf(safe.getOrDefault("displayName", safe.getOrDefault("email", "")))));
-            subscriber.put("email", String.valueOf(safe.getOrDefault("email", "")));
-            context.setVariable("subscriber", subscriber);
+        Map<String, Object> vars = new HashMap<>(attributes == null ? Map.of() : attributes);
+        vars.entrySet().removeIf(e -> e.getValue() == null);
+        // subscriber.displayName 兼容旧模板
+        vars.putIfAbsent("subscriber", Map.of(
+            "displayName", String.valueOf(vars.getOrDefault("displayName", vars.getOrDefault("email", "")))));
+
+        String out = template;
+        // 1) 内联三元表达式：显式列举模板里出现的全部三元，先替换掉
+        out = out.replace("[(${autoApproved ? '已自动通过' : '待审核'})]",
+            bool(vars, "autoApproved") ? "已自动通过" : "待审核");
+        out = out.replace("[(${reviewResult == 'APPROVED' ? '已通过' : '未通过'})]",
+            "APPROVED".equals(vars.get("reviewResult")) ? "已通过" : "未通过");
+        out = out.replace("[(${reviewResult == 'APPROVED' ? '已通过，成员已下架' : '未通过'})]",
+            "APPROVED".equals(vars.get("reviewResult")) ? "已通过，成员已下架" : "未通过");
+        out = out.replace("[(${reviewResult == 'APPROVED' ? '您的下架申请已通过，成员信息已下架。' : '您的下架申请未通过，成员信息保持不变。')})]",
+            "APPROVED".equals(vars.get("reviewResult"))
+                ? "您的下架申请已通过，成员信息已下架。" : "您的下架申请未通过，成员信息保持不变。");
+        out = out.replace("[(${reviewResult == 'APPROVED' ? '' : '驳回理由：' + rejectReason})]",
+            "APPROVED".equals(vars.get("reviewResult")) ? "" : "驳回理由：" + str(vars.get("rejectReason")));
+        String approve = str(vars.get("approveUrl"));
+        out = out.replace("[(${approveUrl != null and approveUrl != '' ? '通过申请（免登录）：' + approveUrl : ''})]",
+            approve.isEmpty() ? "" : "通过申请（免登录）：" + approve);
+        String reject = str(vars.get("rejectUrl"));
+        out = out.replace("[(${rejectUrl != null and rejectUrl != '' ? '驳回申请（免登录）：' + rejectUrl : ''})]",
+            reject.isEmpty() ? "" : "驳回申请（免登录）：" + reject);
+        // 2) 简单内联变量：[(${var})] / [($var)]
+        out = replaceVars(out, vars);
+        // 3) th:href / th:text / th:utext 属性 -> 原生属性
+        for (Map.Entry<String, Object> e : vars.entrySet()) {
+            out = out.replace("th:href=\"${" + e.getKey() + "}\"", "href=\"" + str(e.getValue()) + "\"");
         }
-        return TEMPLATE_ENGINE.process(template, context);
+        // th:text="${var}" -> 去掉属性并把变量值写进元素文本
+        for (Map.Entry<String, Object> e : vars.entrySet()) {
+            String attr = "th:text=\"${" + e.getKey() + "}\"";
+            int idx;
+            while ((idx = out.indexOf(attr)) >= 0) {
+                int gt = out.indexOf('>', idx);
+                int lt = out.indexOf('<', gt + 1);
+                if (gt < 0 || lt < 0) { out = out.replace(attr, ""); break; }
+                String val = str(e.getValue()).replace("$", "\\$").replace("\\", "\\\\");
+                out = out.substring(0, idx) + out.substring(idx + attr.length(), gt + 1)
+                    + val + out.substring(lt);
+            }
+        }
+        out = out.replaceAll("\\s+th:text=\"[^\"]*\"", "");
+        out = out.replaceAll("\\s+th:utext=\"[^\"]*\"", "");
+        out = out.replaceAll("\\s+th:if=\"[^\"]*\"", "");
+        return out;
+    }
+
+    private static boolean bool(Map<String, Object> vars, String key) {
+        Object v = vars.get(key);
+        return v instanceof Boolean b ? b : "true".equalsIgnoreCase(str(v));
+    }
+
+    private static String str(Object v) {
+        return v == null ? "" : String.valueOf(v);
+    }
+
+    /** 把 [(${name})] / [($name)] 替换为变量值（保留已处理过的三元结果）。 */
+    private static String replaceVars(String text, Map<String, Object> vars) {
+        for (Map.Entry<String, Object> e : vars.entrySet()) {
+            String val = str(e.getValue()).replace("$", "\\$").replace("\\", "\\\\");
+            text = text.replace("[(${" + e.getKey() + "})]", val);
+            text = text.replace("[($" + e.getKey() + ")]", val);
+        }
+        return text;
     }
 
     private static String rawConfig(Secret secret) {

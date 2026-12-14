@@ -36,7 +36,7 @@ public class ApplyVerificationMailer {
      * 通知中心是外部依赖，卡住时无上限等待会占满共享的 boundedElastic 线程，
      * 给一个固定上限：超时就放弃这封信，由调用方回滚验证码。
      */
-    static final Duration NOTIFY_TIMEOUT = Duration.ofSeconds(10);
+    static final Duration NOTIFY_TIMEOUT = Duration.ofSeconds(35); // 必须 > 内层 SMTP 的 25s，否则发信没完成就被外层掐断
 
     private final NotificationReasonEmitter notificationReasonEmitter;
     private final NotificationCenter notificationCenter;
