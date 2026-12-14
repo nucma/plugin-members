@@ -59,7 +59,7 @@ public class MemberReconciler implements Reconciler<Reconciler.Request> {
 
     private final ExtensionClient client;
     private final ApplicationEventPublisher eventPublisher;
-    private final NotificationCenter notificationCenter;
+    private final run.halo.app.notification.NotificationCenter notificationCenter;
     private final SettingConfigMember settingConfigMember;
     private final MemberFinderImpl memberFinder;
 
@@ -257,19 +257,7 @@ public class MemberReconciler implements Reconciler<Reconciler.Request> {
 
     private void subscribeNotification(String subscriberName, String value,
         String reasonType, String propertyName) {
-        try {
-            var interestReason = new Subscription.InterestReason();
-            interestReason.setReasonType(reasonType);
-            String escapedValue = value.replace("'", "''");
-            interestReason.setExpression("props.%s == '%s'".formatted(propertyName, escapedValue));
-            var subscriber = new Subscription.Subscriber();
-            subscriber.setName(subscriberName);
-            notificationCenter.subscribe(subscriber, interestReason)
-                .block(RECONCILE_BLOCK_TIMEOUT);
-        } catch (Exception e) {
-            log.warn("Failed to subscribe member notification for reasonType={}: {}",
-                reasonType, e.getMessage());
-        }
+        // 成员邮件已改由插件直发，不再注册通知中心订阅；保留方法签名供 reconcile 流程调用
     }
 
     /**

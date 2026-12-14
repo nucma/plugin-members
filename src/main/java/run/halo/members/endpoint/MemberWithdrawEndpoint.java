@@ -38,6 +38,7 @@ import run.halo.members.cache.VerificationCodeService;
 import run.halo.members.security.RateLimitService;
 import run.halo.members.security.captcha.MemberCaptchaService;
 import run.halo.members.service.MailDeliveryGuard;
+import run.halo.members.service.MemberDirectMailService;
 import run.halo.members.service.SettingConfigMember;
 import run.halo.members.finders.impl.MemberFinderImpl;
 import reactor.core.publisher.Mono;
@@ -86,6 +87,7 @@ public class MemberWithdrawEndpoint {
     private final MemberFinderImpl memberFinder;
     private final NotificationReasonEmitter notificationReasonEmitter;
     private final NotificationCenter notificationCenter;
+    private final MemberDirectMailService memberDirectMailService;
     private final ExternalLinkProcessor externalLinkProcessor;
     private final RateLimitService rateLimitService;
     private final MemberCaptchaService captchaService;
@@ -554,19 +556,7 @@ public class MemberWithdrawEndpoint {
         attrs.put("email", email);
         attrs.put("displayName", member.getSpec().getDisplayName());
         attrs.put("code", code);
-        var interestReason = new run.halo.app.core.extension.notification.Subscription.InterestReason();
-        interestReason.setReasonType(USER_MEMBER_WITHDRAW_CODE);
-        interestReason.setExpression("props.email == '%s'".formatted(escapeExpressionValue(email)));
-        var subscriber = new run.halo.app.core.extension.notification.Subscription.Subscriber();
-        subscriber.setName(UserIdentity.anonymousWithEmail(email).name());
-        // 先 subscribe 再 emit：通知中心按订阅关系投递，顺序反了邮件发不出去。
-        // 整链一个超时，不再逐步 block 占住 boundedElastic 线程
-        return notificationCenter.subscribe(subscriber, interestReason)
-            .then(notificationReasonEmitter.emit(USER_MEMBER_WITHDRAW_CODE,
-                builder -> builder.attributes(attrs)
-                    .author(UserIdentity.anonymousWithEmail(email))
-                    .subject(subject)
-            ))
+        return memberDirectMailService.send(USER_MEMBER_WITHDRAW_CODE, attrs, email)
             .timeout(NOTIFY_TIMEOUT);
     }
 
@@ -620,28 +610,13 @@ public class MemberWithdrawEndpoint {
         attrs.put("rejectUrl", rejectUrl);
 
         Mono<Void> chain = Mono.empty();
-        if (notifyAdmin) {
-            chain = chain.then(subscribeNotification(UserIdentity.of(adminUsername).name(),
-                ADMIN_MEMBER_WITHDRAW, "adminUsername", adminUsername));
-        }
         if (emailAdmin) {
-            chain = chain.then(subscribeNotification(
-                UserIdentity.anonymousWithEmail(adminEmail).name(),
-                ADMIN_MEMBER_WITHDRAW, "adminEmail", adminEmail));
+            chain = chain.then(memberDirectMailService.send(ADMIN_MEMBER_WITHDRAW, attrs, adminEmail));
         }
-        // support 与 admin 是两张独立订阅：模板按 props.adminEmail / props.supportEmail 匹配
         if (emailSupport) {
-            chain = chain.then(subscribeNotification(
-                UserIdentity.anonymousWithEmail(supportEmail).name(),
-                ADMIN_MEMBER_WITHDRAW, "supportEmail", supportEmail));
+            chain = chain.then(memberDirectMailService.send(ADMIN_MEMBER_WITHDRAW, attrs, supportEmail));
         }
-
-        return chain.then(notificationReasonEmitter.emit(ADMIN_MEMBER_WITHDRAW,
-                builder -> builder.attributes(attrs)
-                    .author(UserIdentity.anonymousWithEmail(email))
-                    .subject(reasonSubject)
-            ))
-            .timeout(NOTIFY_TIMEOUT);
+        return chain.timeout(NOTIFY_TIMEOUT);
     }
 
     /**
@@ -673,17 +648,7 @@ public class MemberWithdrawEndpoint {
         attrs.put("submittedAt", Instant.now().toString());
         attrs.put("reviewUrl", url);
 
-        var interestReason = new run.halo.app.core.extension.notification.Subscription.InterestReason();
-        interestReason.setReasonType(USER_MEMBER_WITHDRAW_RECEIPT);
-        interestReason.setExpression("props.email == '%s'".formatted(escapeExpressionValue(email)));
-        var subscriber = new run.halo.app.core.extension.notification.Subscription.Subscriber();
-        subscriber.setName(UserIdentity.anonymousWithEmail(email).name());
-        return notificationCenter.subscribe(subscriber, interestReason)
-            .then(notificationReasonEmitter.emit(USER_MEMBER_WITHDRAW_RECEIPT,
-                builder -> builder.attributes(attrs)
-                    .author(UserIdentity.anonymousWithEmail(email))
-                    .subject(subject)
-            ))
+        return memberDirectMailService.send(USER_MEMBER_WITHDRAW_RECEIPT, attrs, email)
             .timeout(NOTIFY_TIMEOUT);
     }
 
@@ -716,18 +681,7 @@ public class MemberWithdrawEndpoint {
         attrs.put("rejectReason", StringUtils.defaultString(rejectReason));
         attrs.put("reviewUrl", url);
         
-        // 注册订阅：让 plugin-mail-template 能匹配到这个 reason
-        var interestReason = new run.halo.app.core.extension.notification.Subscription.InterestReason();
-        interestReason.setReasonType(USER_MEMBER_WITHDRAW_REVIEW);
-        interestReason.setExpression("props.email == '%s'".formatted(escapeExpressionValue(email)));
-        var subscriber = new run.halo.app.core.extension.notification.Subscription.Subscriber();
-        subscriber.setName(UserIdentity.anonymousWithEmail(email).name());
-        return notificationCenter.subscribe(subscriber, interestReason)
-            .then(notificationReasonEmitter.emit(USER_MEMBER_WITHDRAW_REVIEW,
-                builder -> builder.attributes(attrs)
-                    .author(UserIdentity.anonymousWithEmail(email))
-                    .subject(reasonSubject)
-            ))
+        return memberDirectMailService.send(USER_MEMBER_WITHDRAW_REVIEW, attrs, email)
             .timeout(NOTIFY_TIMEOUT);
     }
 
@@ -743,8 +697,8 @@ public class MemberWithdrawEndpoint {
             escapeExpressionValue(value)));
         var subscriber = new run.halo.app.core.extension.notification.Subscription.Subscriber();
         subscriber.setName(subscriberName);
-        // 单步不做超时：整条通知链在调用方统一 timeout(NOTIFY_TIMEOUT)
-        return notificationCenter.subscribe(subscriber, interestReason).then();
+        // 成员邮件已改由插件直发，不再注册通知中心订阅
+        return Mono.empty();
     }
 
     private String verificationKey(String identity) {

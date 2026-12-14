@@ -56,7 +56,7 @@ class NotificationReasonPublisherReviewTest {
     private ClaimLinkNoticeReasonPublisher claimLinkPublisher;
 
     private NotificationReasonPublisher publisher() {
-        return new NotificationReasonPublisher(client, settingConfigMember, notificationCenter,
+        return new NotificationReasonPublisher(client, mock(run.halo.members.service.MemberDirectMailService.class), settingConfigMember, notificationCenter,
             adminPublisher, userPublisher, reviewSubmitPublisher, reviewRejectPublisher,
             reviewOfflinePublisher, claimLinkPublisher);
     }

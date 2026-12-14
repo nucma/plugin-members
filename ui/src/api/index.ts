@@ -316,3 +316,21 @@ export async function approveWithdraw(memberName: string): Promise<any> {
 export async function rejectWithdraw(memberName: string): Promise<any> {
   return axiosInstance.post(`/apis/console.api.member.plugin.halo.run/v1alpha1/members/-/withdraw-reject/${memberName}`)
 }
+
+/** 邮件模板：成员管理后台可编辑 Halo NotificationTemplate，插件发信时实时读取。 */
+export interface MailTemplate {
+  name: string;
+  title: string;
+  htmlBody: string;
+  rawBody: string;
+}
+
+interface MailTemplatesApi {
+  list: () => ApiResponse<Record<string, MailTemplate>>;
+  update: (name: string, body: Pick<MailTemplate, "title" | "htmlBody" | "rawBody">) => ApiResponse<MailTemplate>;
+}
+
+export const mailTemplatesApiClient: MailTemplatesApi = {
+  list: () => axiosInstance.get(`${batchBaseURL}/mail-templates`),
+  update: (name, body) => axiosInstance.put(`${batchBaseURL}/mail-templates/${name}`, body),
+};

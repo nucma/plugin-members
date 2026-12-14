@@ -24,6 +24,7 @@ import run.halo.app.notification.NotificationReasonEmitter;
 import run.halo.app.notification.UserIdentity;
 import run.halo.members.Member;
 import run.halo.members.finders.impl.MemberFinderImpl;
+import run.halo.members.service.MemberDirectMailService;
 import run.halo.members.service.MemberWithdrawReviewService;
 import run.halo.members.service.SettingConfigMember;
 
@@ -65,6 +66,7 @@ public class MemberWithdrawReviewServiceImpl implements MemberWithdrawReviewServ
      * <p>只覆盖本进程；多实例部署时仍由资源 version 冲突兜底（见 update 的 onErrorMap）。
      */
     private final Map<String, Sinks.Empty<Void>> reviewLocks = new ConcurrentHashMap<>();
+    private final MemberDirectMailService memberDirectMailService;
 
     private final ReactiveExtensionClient client;
     private final SettingConfigMember settingConfigMember;
@@ -180,19 +182,7 @@ public class MemberWithdrawReviewServiceImpl implements MemberWithdrawReviewServ
                 attrs.put("withdrawReason", withdrawReason);
                 attrs.put("reviewUrl", url);
 
-                // 注册订阅：让 plugin-mail-template 能匹配到这个 reason
-                var interestReason = new Subscription.InterestReason();
-                interestReason.setReasonType(USER_MEMBER_WITHDRAW_REVIEW);
-                interestReason.setExpression(
-                    "props.email == '%s'".formatted(email.replace("'", "''")));
-                var subscriber = new Subscription.Subscriber();
-                subscriber.setName(UserIdentity.anonymousWithEmail(email).name());
-
-                return notificationCenter.subscribe(subscriber, interestReason)
-                    .then(notificationReasonEmitter.emit(USER_MEMBER_WITHDRAW_REVIEW,
-                        builder -> builder.attributes(attrs)
-                            .author(UserIdentity.anonymousWithEmail(email))
-                            .subject(subject)));
+                return memberDirectMailService.send(USER_MEMBER_WITHDRAW_REVIEW, attrs, email);
             })
             .then();
     }
