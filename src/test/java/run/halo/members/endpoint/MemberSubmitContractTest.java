@@ -66,8 +66,9 @@ class MemberSubmitContractTest {
     void setUp() {
         MemberEndpoint endpoint = new MemberEndpoint(memberFinder, memberService,
             settingConfigMember, rateLimitService, securityService, captchaService,
-            codeService, mailDeliveryGuard, notificationCenter, notificationReasonEmitter,
-            externalLinkProcessor);
+            codeService, mailDeliveryGuard, notificationCenter,
+            mock(run.halo.members.service.MemberDirectMailService.class),
+            notificationReasonEmitter, externalLinkProcessor);
         // Halo 核心用 path 前缀组合 CustomEndpoint 的相对路由，这里复用同样的组合方式。
         RouterFunction<ServerResponse> router = RouterFunctions.route()
             .path(BASE, () -> endpoint.endpoint())

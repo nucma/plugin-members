@@ -37,6 +37,7 @@ import run.halo.members.security.SecurityService;
 import run.halo.members.security.captcha.MemberCaptchaService;
 import run.halo.members.service.ClaimTokenService;
 import run.halo.members.service.MailDeliveryGuard;
+import run.halo.members.service.MemberDirectMailService;
 import run.halo.members.service.SettingConfigMember;
 import run.halo.members.utils.AvatarUtils;
 import run.halo.members.utils.EmailUtils;
@@ -76,6 +77,7 @@ public class MemberClaimEndpoint implements CustomEndpoint {
     private final NotificationReasonPublisher notificationReasonPublisher;
     private final NotificationReasonEmitter notificationReasonEmitter;
     private final NotificationCenter notificationCenter;
+    private final MemberDirectMailService memberDirectMailService;
     private final ExternalLinkProcessor externalLinkProcessor;
     private final MailDeliveryGuard mailDeliveryGuard;
     private final MemberCaptchaService captchaService;
@@ -553,19 +555,8 @@ public class MemberClaimEndpoint implements CustomEndpoint {
         attrs.put("email", email);
         attrs.put("displayName", member.getSpec().getDisplayName());
         attrs.put("code", code);
-        var interestReason = new Subscription.InterestReason();
-        interestReason.setReasonType(USER_MEMBER_CLAIM_CODE);
-        interestReason.setExpression("props.email == '%s'".formatted(escapeExpressionValue(email)));
-        var subscriber = new Subscription.Subscriber();
-        subscriber.setName(UserIdentity.anonymousWithEmail(email).name());
-        return notificationCenter.subscribe(subscriber, interestReason)
-            .then(notificationReasonEmitter.emit(USER_MEMBER_CLAIM_CODE,
-                builder -> builder.attributes(attrs)
-                    .author(UserIdentity.anonymousWithEmail(email))
-                    .subject(subject)
-            ))
-            // 通知中心卡住时不能让请求无限 pending，超时后由调用方的
-            // onErrorResume 回滚验证码并回 502
+        // 直发邮件；超时后由调用方回滚验证码并回错误
+        return memberDirectMailService.send(USER_MEMBER_CLAIM_CODE, attrs, email)
             .timeout(MemberWithdrawEndpoint.NOTIFY_TIMEOUT);
     }
 

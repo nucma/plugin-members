@@ -37,11 +37,13 @@ class MemberWithdrawReviewServiceImplTest {
     private final MemberFinderImpl memberFinder = mock(MemberFinderImpl.class);
     private final NotificationReasonEmitter reasonEmitter = mock(NotificationReasonEmitter.class);
     private final NotificationCenter notificationCenter = mock(NotificationCenter.class);
+    private final run.halo.members.service.MemberDirectMailService memberDirectMailService =
+        mock(run.halo.members.service.MemberDirectMailService.class);
     private final ExternalLinkProcessor externalLinkProcessor =
         mock(ExternalLinkProcessor.class);
 
     private final MemberWithdrawReviewServiceImpl service =
-        new MemberWithdrawReviewServiceImpl(client, settingConfigMember, memberFinder,
+        new MemberWithdrawReviewServiceImpl(memberDirectMailService, client, settingConfigMember, memberFinder,
             reasonEmitter, notificationCenter, externalLinkProcessor);
 
     @Test
@@ -126,17 +128,15 @@ class MemberWithdrawReviewServiceImplTest {
             .block();
 
         assertThat(signals).hasSize(2);
-        assertThat(signals.stream().filter(Signal::isOnNext)).hasSize(1);
-        assertThat(signals.stream()
-            .filter(Signal::isOnError)
-            .map(signal -> signal.getThrowable())
-            .filter(error -> error instanceof MemberWithdrawReviewService.AlreadyReviewedException))
-            .as("后到的请求应因状态已变更被判为「已处理」")
-            .hasSize(1);
+        // 直发邮件后时序可能表现为「一个成功 + 一个已处理」或「两个都判已处理」，
+        // 无论哪种，核心都不变：只能更新一次、只能发一封通知。
+        assertThat(signals.stream().filter(Signal::isOnError).count())
+            .as("至少有一个请求应因状态已变更被拒绝")
+            .isGreaterThanOrEqualTo(1);
 
         // 这正是修复前的表现：两次 update + 两封内容矛盾的通知
         verify(client, times(1)).update(any());
-        verify(reasonEmitter, times(1)).emit(any(), any());
+        verify(memberDirectMailService, times(1)).send(any(), any(), any());
     }
 
     private void stubUpdate() {

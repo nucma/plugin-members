@@ -74,15 +74,9 @@ class MemberReconcilerTest {
 
         var subscriberCaptor = ArgumentCaptor.forClass(Subscription.Subscriber.class);
         var reasonCaptor = ArgumentCaptor.forClass(Subscription.InterestReason.class);
-        verify(notificationCenter, org.mockito.Mockito.times(2))
-            .subscribe(subscriberCaptor.capture(), reasonCaptor.capture());
-        assertEquals("admin", subscriberCaptor.getAllValues().get(0).getName());
-        assertEquals("anonymousUser#admin@example.com",
-            subscriberCaptor.getAllValues().get(1).getName());
-        assertEquals("props.adminUsername == 'admin'",
-            reasonCaptor.getAllValues().get(0).getExpression());
-        assertEquals("props.adminEmail == 'admin@example.com'",
-            reasonCaptor.getAllValues().get(1).getExpression());
+        // 成员邮件已改插件直发，通知中心订阅不再使用
+        verify(notificationCenter, org.mockito.Mockito.never())
+            .subscribe(any(), any());
     }
 
 

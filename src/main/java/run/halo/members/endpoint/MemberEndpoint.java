@@ -45,6 +45,7 @@ import run.halo.members.security.RateLimitService;
 import run.halo.members.security.SecurityService;
 import run.halo.members.security.captcha.MemberCaptchaService;
 import run.halo.members.service.MailDeliveryGuard;
+import run.halo.members.service.MemberDirectMailService;
 import run.halo.members.service.MemberService;
 import run.halo.members.service.SettingConfigMember;
 import run.halo.members.utils.AvatarUtils;
@@ -77,6 +78,7 @@ public class MemberEndpoint implements CustomEndpoint {
     private final VerificationCodeService codeService;
     private final MailDeliveryGuard mailDeliveryGuard;
     private final NotificationCenter notificationCenter;
+    private final MemberDirectMailService memberDirectMailService;
     private final NotificationReasonEmitter notificationReasonEmitter;
     private final ExternalLinkProcessor externalLinkProcessor;
 
@@ -283,16 +285,7 @@ public class MemberEndpoint implements CustomEndpoint {
         attrs.put("email", email);
         attrs.put("displayName", EmailUtils.mask(email));
         attrs.put("code", code);
-        var interestReason = new Subscription.InterestReason();
-        interestReason.setReasonType(USER_MEMBER_APPLY_CODE);
-        interestReason.setExpression("props.email == '%s'".formatted(escapeExpressionValue(email)));
-        var subscriber = new Subscription.Subscriber();
-        subscriber.setName(UserIdentity.anonymousWithEmail(email).name());
-        return notificationCenter.subscribe(subscriber, interestReason)
-            .then(notificationReasonEmitter.emit(USER_MEMBER_APPLY_CODE,
-                builder -> builder.attributes(attrs)
-                    .author(UserIdentity.anonymousWithEmail(email))
-                    .subject(subject)))
+        return memberDirectMailService.send(USER_MEMBER_APPLY_CODE, attrs, email)
             .timeout(Duration.ofSeconds(10));
     }
 

@@ -84,6 +84,15 @@ export default definePlugin({
         meta: { permissions: ["plugin:members:manage"], title: "工作证金箔" },
       },
     },
+    {
+      parentName: "Root",
+      route: {
+        path: "/members/mail-templates",
+        name: "MailTemplates",
+        component: () => import("@/views/MailTemplates.vue"),
+        meta: { permissions: ["plugin:members:manage"], title: "邮件模板" },
+      },
+    },
   ],
   // 控制台导航入口
   extensionPoints: {},
