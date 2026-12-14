@@ -10,6 +10,10 @@ metadata:
     rbac.authorization.halo.run/ui-permissions: |
       ["plugin:members:view"]
 rules:
+  # 邮件模板管理：成员管理角色可读写本插件的 12 个 NotificationTemplate
+  - apiGroups: [ "api.member.plugin.halo.run" ]
+    resources: [ "mail-templates" ]
+    verbs: [ "get", "list", "create", "update", "patch" ]
   - apiGroups: [ "member.plugin.halo.run" ]
     resources: [ "members", "membergroups", "cronmembersubmits" ]
     verbs: [ "get", "list" ]

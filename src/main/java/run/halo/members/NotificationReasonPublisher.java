@@ -29,6 +29,7 @@ import run.halo.app.notification.NotificationCenter;
 import run.halo.app.notification.NotificationReasonEmitter;
 import run.halo.app.notification.UserIdentity;
 import run.halo.members.service.SettingConfigMember;
+import run.halo.members.service.MemberDirectMailService;
 import run.halo.members.utils.EmailUtils;
 import static run.halo.members.MemberConstant.ADMIN_MEMBER_SUBMIT;
 import static run.halo.members.MemberConstant.MARK_AS_NOTIFIED;
@@ -57,6 +58,7 @@ public class NotificationReasonPublisher {
     private static final Duration NOTIFY_TIMEOUT = Duration.ofSeconds(10);
 
     private final ExtensionClient client;
+    private final MemberDirectMailService memberDirectMailService;
     private final SettingConfigMember settingConfigMember;
     private final NotificationCenter notificationCenter;
     private final AdminMemberSubmitNoticeReasonPublisher adminMemberSubmitNoticeReasonPublisher;
@@ -99,6 +101,26 @@ public class NotificationReasonPublisher {
         if (config.isSendEmail() && StringUtils.isNotEmpty(email) && "PENDING".equals(status)) {
             publishQuietly("用户提交通知", member.getMetadata().getName(), () ->
                 userMemberSubmitNoticeReasonPublisher.publishReasonBy(member, email));
+        }
+    }
+
+    /**
+     * 邮件里的「申请分组」要给人看，不能露内部 ID（member-group-xxx）。
+     * 查不到分组或没配显示名时回退原值，避免通知因展示问题失败。
+     */
+    static String displayGroupName(ExtensionClient client, String groupId) {
+        if (StringUtils.isBlank(groupId)) {
+            return "";
+        }
+        try {
+            var group = client.fetch(MemberGroup.class, groupId);
+            if (group.isEmpty() || group.get().getSpec() == null) {
+                return groupId;
+            }
+            return StringUtils.defaultIfBlank(group.get().getSpec().getDisplayName(), groupId);
+        } catch (Exception error) {
+            log.debug("分组显示名解析失败，回退原值 {}: {}", groupId, error.toString());
+            return groupId;
         }
     }
 
@@ -213,16 +235,7 @@ public class NotificationReasonPublisher {
         if (StringUtils.isEmpty(email)) {
             return Mono.error(new NoMemberEmailException(member.getMetadata().getName()));
         }
-        var subscriber = new Subscription.Subscriber();
-        subscriber.setName(UserIdentity.anonymousWithEmail(email).name());
-        var interestReason = new Subscription.InterestReason();
-        interestReason.setReasonType(USER_MEMBER_CLAIM_LINK);
-        interestReason.setExpression("props.email == '%s'".formatted(
-            email.replace("'", "''")));
-        return notificationCenter.subscribe(subscriber, interestReason)
-            .doOnError(error -> log.warn("订阅认领链接通知失败: {}", email, error))
-            .onErrorResume(error -> Mono.empty())
-            .then(claimLinkNoticeReasonPublisher.publishReasonBy(member, email, claimUrl));
+        return claimLinkNoticeReasonPublisher.publishReasonBy(member, email, claimUrl);
     }
 
     /**
@@ -238,6 +251,8 @@ public class NotificationReasonPublisher {
     @RequiredArgsConstructor
     @SuppressWarnings("deprecation")
     static class AdminMemberSubmitNoticeReasonPublisher {
+        private final ExtensionClient client;
+        private final MemberDirectMailService memberDirectMailService;
         private final NotificationReasonEmitter notificationReasonEmitter;
         private final ExternalLinkProcessor externalLinkProcessor;
 
@@ -267,27 +282,23 @@ public class NotificationReasonPublisher {
                 .url(url)
                 .build();
                 
-            notificationReasonEmitter.emit(ADMIN_MEMBER_SUBMIT,
-                builder -> {
-                    var attributes = AdminReasonData.builder()
-                        .adminUsername(adminUsername)
-                        .adminEmail(adminEmail)
-                        .email(memberEmail)
-                        .displayName(spec.getDisplayName())
-                        .school(spec.getSchool())
-                        .qq(spec.getQq())
-                        .groupName(spec.getGroupName())
-                        .autoApproved("APPROVED".equals(spec.getStatus()))
-                        .reviewUrl(url)
-                        .approveUrl(approveUrl)
-                        .rejectUrl(rejectUrl)
-                        .website(spec.getWebsite() != null ? spec.getWebsite() : "")
-                        .description(spec.getDescription() != null ? spec.getDescription() : "")
-                        .build();
-                    builder.attributes(ReasonDataConverter.toAttributeMap(attributes))
-                        .author(UserIdentity.anonymousWithEmail(memberEmail))
-                        .subject(reasonSubject);
-                }).timeout(NOTIFY_TIMEOUT).block();
+            var attributes = AdminReasonData.builder()
+                .adminUsername(adminUsername)
+                .adminEmail(adminEmail)
+                .email(memberEmail)
+                .displayName(spec.getDisplayName())
+                .school(spec.getSchool())
+                .qq(spec.getQq())
+                .groupName(displayGroupName(client, spec.getGroupName()))
+                .autoApproved("APPROVED".equals(spec.getStatus()))
+                .reviewUrl(url)
+                .approveUrl(approveUrl)
+                .rejectUrl(rejectUrl)
+                .website(spec.getWebsite() != null ? spec.getWebsite() : "")
+                .description(spec.getDescription() != null ? spec.getDescription() : "")
+                .build();
+            memberDirectMailService.send(ADMIN_MEMBER_SUBMIT, ReasonDataConverter.toAttributeMap(attributes), adminEmail)
+                .timeout(NOTIFY_TIMEOUT).block();
         }
 
         @Builder
@@ -301,6 +312,8 @@ public class NotificationReasonPublisher {
     @RequiredArgsConstructor
     @SuppressWarnings("deprecation")
     static class UserMemberSubmitNoticeReasonPublisher {
+        private final ExtensionClient client;
+        private final MemberDirectMailService memberDirectMailService;
         private final NotificationReasonEmitter notificationReasonEmitter;
         private final ExternalLinkProcessor externalLinkProcessor;
 
@@ -316,20 +329,16 @@ public class NotificationReasonPublisher {
                 .url(url)
                 .build();
                 
-            notificationReasonEmitter.emit(USER_MEMBER_SUBMIT,
-                builder -> {
-                    var attributes = UserReasonData.builder()
-                        .email(email)
-                        .displayName(spec.getDisplayName())
-                        .school(spec.getSchool())
-                        .qq(spec.getQq())
-                        .groupName(spec.getGroupName())
-                        .memberUrl(url)
-                        .build();
-                    builder.attributes(ReasonDataConverter.toAttributeMap(attributes))
-                        .author(UserIdentity.anonymousWithEmail(email))
-                        .subject(reasonSubject);
-                }).timeout(NOTIFY_TIMEOUT).block();
+            var attributes = UserReasonData.builder()
+                .email(email)
+                .displayName(spec.getDisplayName())
+                .school(spec.getSchool())
+                .qq(spec.getQq())
+                .groupName(displayGroupName(client, spec.getGroupName()))
+                .memberUrl(url)
+                .build();
+            memberDirectMailService.send(USER_MEMBER_SUBMIT, ReasonDataConverter.toAttributeMap(attributes), email)
+                .timeout(NOTIFY_TIMEOUT).block();
         }
 
         @Builder
@@ -342,6 +351,8 @@ public class NotificationReasonPublisher {
     @RequiredArgsConstructor
     @SuppressWarnings("deprecation")
     static class ReviewMemberSubmitNoticeReasonPublisher {
+        private final ExtensionClient client;
+        private final MemberDirectMailService memberDirectMailService;
         private final NotificationReasonEmitter notificationReasonEmitter;
         private final ExternalLinkProcessor externalLinkProcessor;
 
@@ -359,28 +370,24 @@ public class NotificationReasonPublisher {
                 .url(url)
                 .build();
                 
-            notificationReasonEmitter.emit(REVIEW_MEMBER_SUBMIT,
-                builder -> {
-                    var attributes = ReviewSubmitReasonData.builder()
-                        .email(email)
-                        .displayName(spec.getDisplayName())
-                        .school(spec.getSchool())
-                        .qq(spec.getQq())
-                        .groupName(spec.getGroupName())
-                        .reviewDescription(reviewDescription)
-                        .approved("APPROVED".equals(spec.getStatus()))
-                        .memberUrl(url)
-                        /* 入驻成功邮件里的「点击获取工作证分享图」：
-                           主题的成员页支持 ?badge=<成员ID>&share=1 —— 落地即打开本人工作证，
-                           并自动替用户按一次「保存工作证」，直接出分享图。
-                           成员 ID 用 metadata.name，前端卡片上的 data-member-id 就是它。 */
-                        .badgeUrl(url + "?badge=" + member.getMetadata().getName() + "&share=1")
-                        .joinedAt(joinedDate(member))
-                        .build();
-                    builder.attributes(ReasonDataConverter.toAttributeMap(attributes))
-                        .author(UserIdentity.anonymousWithEmail(email))
-                        .subject(reasonSubject);
-                }).timeout(NOTIFY_TIMEOUT).block();
+            var attributes = ReviewSubmitReasonData.builder()
+                .email(email)
+                .displayName(spec.getDisplayName())
+                .school(spec.getSchool())
+                .qq(spec.getQq())
+                .groupName(displayGroupName(client, spec.getGroupName()))
+                .reviewDescription(reviewDescription)
+                .approved("APPROVED".equals(spec.getStatus()))
+                .memberUrl(url)
+                /* 入驻成功邮件里的「点击获取工作证分享图」：
+                主题的成员页支持 ?badge=<成员ID>&share=1 —— 落地即打开本人工作证，
+                并自动替用户按一次「保存工作证」，直接出分享图。
+                成员 ID 用 metadata.name，前端卡片上的 data-member-id 就是它。 */
+                .badgeUrl(url + "?badge=" + member.getMetadata().getName() + "&share=1")
+                .joinedAt(joinedDate(member))
+                .build();
+            memberDirectMailService.send(REVIEW_MEMBER_SUBMIT, ReasonDataConverter.toAttributeMap(attributes), email)
+                .timeout(NOTIFY_TIMEOUT).block();
         }
 
         /** 加入时间：优先成员自己的 joinedAt，没有就退回创建时间，统一按北京时日收起 */
@@ -408,6 +415,8 @@ public class NotificationReasonPublisher {
     @RequiredArgsConstructor
     @SuppressWarnings("deprecation")
     static class ReviewMemberRejectNoticeReasonPublisher {
+        private final ExtensionClient client;
+        private final MemberDirectMailService memberDirectMailService;
         private final NotificationReasonEmitter notificationReasonEmitter;
         private final ExternalLinkProcessor externalLinkProcessor;
 
@@ -425,21 +434,17 @@ public class NotificationReasonPublisher {
                 .url(url)
                 .build();
                 
-            notificationReasonEmitter.emit(REVIEW_MEMBER_REJECT,
-                builder -> {
-                    var attributes = ReviewRejectReasonData.builder()
-                        .email(email)
-                        .displayName(spec.getDisplayName())
-                        .school(spec.getSchool())
-                        .qq(spec.getQq())
-                        .groupName(spec.getGroupName())
-                        .reviewDescription(reviewDescription != null ? reviewDescription : "无")
-                        .memberUrl(url)
-                        .build();
-                    builder.attributes(ReasonDataConverter.toAttributeMap(attributes))
-                        .author(UserIdentity.anonymousWithEmail(email))
-                        .subject(reasonSubject);
-                }).timeout(NOTIFY_TIMEOUT).block();
+            var attributes = ReviewRejectReasonData.builder()
+                .email(email)
+                .displayName(spec.getDisplayName())
+                .school(spec.getSchool())
+                .qq(spec.getQq())
+                .groupName(displayGroupName(client, spec.getGroupName()))
+                .reviewDescription(reviewDescription != null ? reviewDescription : "无")
+                .memberUrl(url)
+                .build();
+            memberDirectMailService.send(REVIEW_MEMBER_REJECT, ReasonDataConverter.toAttributeMap(attributes), email)
+                .timeout(NOTIFY_TIMEOUT).block();
         }
 
         @Builder
@@ -452,6 +457,8 @@ public class NotificationReasonPublisher {
     @RequiredArgsConstructor
     @SuppressWarnings("deprecation")
     static class ReviewMemberOfflineNoticeReasonPublisher {
+        private final ExtensionClient client;
+        private final MemberDirectMailService memberDirectMailService;
         private final NotificationReasonEmitter notificationReasonEmitter;
         private final ExternalLinkProcessor externalLinkProcessor;
 
@@ -470,21 +477,17 @@ public class NotificationReasonPublisher {
                 .url(url)
                 .build();
 
-            notificationReasonEmitter.emit(REVIEW_MEMBER_OFFLINE,
-                builder -> {
-                    var attributes = ReviewOfflineReasonData.builder()
-                        .email(email)
-                        .displayName(spec.getDisplayName())
-                        .school(spec.getSchool())
-                        .qq(spec.getQq())
-                        .groupName(spec.getGroupName())
-                        .offlineReason(offlineReason)
-                        .memberUrl(url)
-                        .build();
-                    builder.attributes(ReasonDataConverter.toAttributeMap(attributes))
-                        .author(UserIdentity.anonymousWithEmail(email))
-                        .subject(reasonSubject);
-                }).timeout(NOTIFY_TIMEOUT).block();
+            var attributes = ReviewOfflineReasonData.builder()
+                .email(email)
+                .displayName(spec.getDisplayName())
+                .school(spec.getSchool())
+                .qq(spec.getQq())
+                .groupName(displayGroupName(client, spec.getGroupName()))
+                .offlineReason(offlineReason)
+                .memberUrl(url)
+                .build();
+            memberDirectMailService.send(REVIEW_MEMBER_OFFLINE, ReasonDataConverter.toAttributeMap(attributes), email)
+                .timeout(NOTIFY_TIMEOUT).block();
         }
 
         @Builder
@@ -497,6 +500,7 @@ public class NotificationReasonPublisher {
     @RequiredArgsConstructor
     @SuppressWarnings("deprecation")
     static class ClaimLinkNoticeReasonPublisher {
+        private final MemberDirectMailService memberDirectMailService;
         private final NotificationReasonEmitter notificationReasonEmitter;
         private final ExternalLinkProcessor externalLinkProcessor;
 
@@ -512,19 +516,15 @@ public class NotificationReasonPublisher {
                 .url(url)
                 .build();
 
-            return notificationReasonEmitter.emit(USER_MEMBER_CLAIM_LINK,
-                builder -> {
-                    var attributes = ClaimLinkReasonData.builder()
-                        .email(email)
-                        .displayName(spec.getDisplayName())
-                        .school(spec.getSchool())
-                        .qq(spec.getQq())
-                        .claimUrl(claimUrl)
-                        .build();
-                    builder.attributes(ReasonDataConverter.toAttributeMap(attributes))
-                        .author(UserIdentity.anonymousWithEmail(email))
-                        .subject(reasonSubject);
-                });
+            var attributes = ClaimLinkReasonData.builder()
+                .email(email)
+                .displayName(spec.getDisplayName())
+                .school(spec.getSchool())
+                .qq(spec.getQq())
+                .claimUrl(claimUrl)
+                .build();
+            return memberDirectMailService.send(USER_MEMBER_CLAIM_LINK,
+                ReasonDataConverter.toAttributeMap(attributes), email);
         }
 
         @Builder
