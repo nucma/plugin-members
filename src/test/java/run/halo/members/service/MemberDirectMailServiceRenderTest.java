@@ -18,6 +18,24 @@ class MemberDirectMailServiceRenderTest {
     }
 
     @Test
+    void 真实模板所有三元都渲染干净含无花括号写法() {
+        // 回归防护：模板 HTML 里的 [($...)] 无花括号三元若漏处理会原样残留到邮件正文。
+        String html = MemberDirectMailService.render(
+            "<p>[(${reviewResult == 'APPROVED' ? '已通过' : '未通过'})]</p>"
+            + "<p>[(${reviewResult == 'APPROVED' ? '已通过，成员已下架' : '未通过'})]</p>"
+            + "<p>[($reviewResult == 'APPROVED' ? '已通过，成员已下架' : '未通过')]</p>"
+            + "<p>[(${reviewResult == 'APPROVED' ? '' : '驳回理由：' + rejectReason})]</p>"
+            + "<p>[($reviewResult == 'APPROVED' ? '' : '驳回理由：' + rejectReason)]</p>"
+            + "<p>[(${reviewResult == 'APPROVED' ? '您的下架申请已通过，成员信息已下架。' : '您的下架申请未通过，成员信息保持不变。')})]</p>"
+            + "<p>[(${approveUrl != null and approveUrl != '' ? '通过申请（免登录）：' + approveUrl : ''})]</p>",
+            Map.of("reviewResult", "REJECTED", "rejectReason", "信息不符", "approveUrl", ""));
+        assertTrue(html.contains("未通过"), html);
+        assertTrue(html.contains("驳回理由：信息不符"), html);
+        assertTrue(html.contains("您的下架申请未通过，成员信息保持不变。"), html);
+        assertFalse(html.contains("[("), "不得残留任何模板占位符: " + html);
+    }
+
+    @Test
     void thText属性也能渲染() {
         String html = MemberDirectMailService.render(
             "<td th:text=\"${school}\">旧值</td>",
