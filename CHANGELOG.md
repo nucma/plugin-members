@@ -1,6 +1,13 @@
 # 更新日志
 
 
+## 0.0.106 · 2026-12-27（PluginMembers 0.0.106：QQ 手机兜底改为本站短链 /q/{qq} 与精简资料卡唤起参数）
+
+*影响面：未填 `qqFriendLink` 主链接成员的手机 `contactMobileUrl` / `contactUrl` 兜底地址改为 `https://nucma.cn/q/<QQ>`（302 跳官方 `ti.qq.com` 资料卡中转页），二维码从 v8（49×49）降至 v2（25×25）；已填主链接成员与 PC 端 `tencent://` 唤起逻辑不变。*
+- 【中】新增 `QqJumpController`（`GET /q/{qq}`）：校验 5–12 位纯数字后 `302 Found` 到标准编码的 `ti.qq.com/open_qq/index2.html`（内层 `mqqapi://userprofile/friend_profile_card?src_type=web&version=1.0&uin=<QQ>`，去除 `source=2`，真机验证可拉起），`Cache-Control: no-cache`；非法 QQ 固定回落 `/members`，无开放重定向。
+- 【中】`QqContactLinks`：`MOBILE_FALLBACK_PREFIX` 改为 `https://nucma.cn/q/`；新增 `MOBILE_LAUNCH_TARGET_PREFIX` 与 `mobileLaunchTarget(String)`；`mobileFallbackForQq` 返回短链；`qqFriendLink` 主链接优先规则不变。
+- 【小】测试与版本：更新 `QqContactLinksTest`、`MemberPublicEndpointTest`，新增 `QqJumpControllerTest`（302 目标解码与非法参数回落）；版本号 `0.0.105` → `0.0.106`（`build.gradle`、`plugin.yaml`、`ui/package.json`）。
+
 ## 0.0.105 · 2026-12-26（修复首页「服务人数 / 覆盖在校生」重算不更新与失败清零问题）
 
 *影响面：首页 `.nh-service-users` 读取的 `student-stats` 数据源恢复真实可更新；「覆盖在校生」面板新增当前合计人数与上次成功计算时间、新增学校立即计算入口；搜不到或失败不再清零原人数；`computedAt` 仅在真正算出人数时推进。*

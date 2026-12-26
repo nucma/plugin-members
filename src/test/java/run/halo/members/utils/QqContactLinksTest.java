@@ -18,7 +18,13 @@ class QqContactLinksTest {
     void buildsSeparateMobileAndPcFallbackLinks() {
         assertThat(QqContactLinks.mobileUrl(null, "123456789"))
             .isEqualTo(QqContactLinks.MOBILE_FALLBACK_PREFIX + "123456789")
-            .startsWith("https://ti.qq.com/open_qq/index2.html");
+            .isEqualTo("https://nucma.cn/q/123456789")
+            .startsWith("https://nucma.cn/q/");
+        assertThat(QqContactLinks.mobileLaunchTarget("2444900632"))
+            .startsWith("https://ti.qq.com/open_qq/index2.html?url=")
+            .contains("%26version%3D1.0%26uin%3D2444900632")
+            .doesNotContain("source%3D2");
+        assertThat(QqContactLinks.mobileLaunchTarget("abc")).isEmpty();
         assertThat(QqContactLinks.pcUrl("", "123456789"))
             .isEqualTo("tencent://ntqq-open?subCmd=profile&action=openMiniBuddyProfile&actionParams=%7B%22uin%22%3A%22123456789%22%2C%22sourceType%22%3A%22QrCodeShareBuddyLink%22%7D");
         assertThat(QqContactLinks.isFallback(null, " 123456789 ")).isTrue();

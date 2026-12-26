@@ -12,8 +12,8 @@ import org.apache.commons.lang3.StringUtils;
  * <ul>
  *   <li>{@code spec.qqFriendLink} 始终只存成员上传/手填的 qm.qq.com 主链接，
  *       「补全好友链接」邮件、认领页与 MCP 的 hasFriendLink 判定继续看它是否为空；</li>
- *   <li>手机端兜底：{@code https://ti.qq.com/open_qq/index2.html?url=mqqapi://...uin=<QQ>}，
- *       官方中转页拉起手机 QQ 资料卡（微信内也可唤起）；</li>
+ *   <li>手机端兜底：{@code https://nucma.cn/q/<QQ>} 短链（二维码码点更疏、更易扫），
+ *       由 {@code /q/{qq}} 路由 302 到 {@code ti.qq.com} 官方中转页拉起手机 QQ 资料卡（微信内也可唤起）；</li>
  *   <li>电脑端兜底：{@code tencent://ntqq-open?...}，直接打开新版 QQ（NTQQ）迷你资料卡。
  *       该协议手机端打不开，因此电脑与手机必须分别给链接，模板无脚本时默认输出手机 https 链接。</li>
  * </ul>
@@ -22,8 +22,15 @@ public final class QqContactLinks {
 
     private static final Pattern QQ_NUMBER = Pattern.compile("^\\d{5,12}$");
 
-    public static final String MOBILE_FALLBACK_PREFIX =
-        "https://ti.qq.com/open_qq/index2.html?url=mqqapi%3A%2F%2Fuserprofile%2Ffriend_profile_card%3Fsrc_type%3Dweb%26version%3D1.0%26source%3D2%26uin%3D";
+    /** 手机端兜底短链前缀：29 字符级，二维码容错 M 下仅需 v3（29×29），远低于长中转链的 v9（53×53） */
+    public static final String MOBILE_FALLBACK_PREFIX = "https://nucma.cn/q/";
+
+    /**
+     * 短链 302 落地目标前缀：ti.qq.com 官方中转页（内层完整标准转义），
+     * 保留 src_type=web/version=1.0 入口标识与 uin，去掉渠道统计 source=2（真机已验证可拉起资料卡）。
+     */
+    public static final String MOBILE_LAUNCH_TARGET_PREFIX =
+        "https://ti.qq.com/open_qq/index2.html?url=mqqapi%3A%2F%2Fuserprofile%2Ffriend_profile_card%3Fsrc_type%3Dweb%26version%3D1.0%26uin%3D";
 
     public static final String PC_FALLBACK_PREFIX =
         "tencent://ntqq-open?subCmd=profile&action=openMiniBuddyProfile&actionParams=%7B%22uin%22%3A%22";
@@ -44,6 +51,12 @@ public final class QqContactLinks {
     public static String mobileFallbackForQq(String qq) {
         String normalized = normalizeQq(qq);
         return normalized.isEmpty() ? "" : MOBILE_FALLBACK_PREFIX + normalized;
+    }
+
+    /** 短链 /q/{qq} 302 跳转的完整落地 URL；QQ 无效时返回空串 */
+    public static String mobileLaunchTarget(String qq) {
+        String normalized = normalizeQq(qq);
+        return normalized.isEmpty() ? "" : MOBILE_LAUNCH_TARGET_PREFIX + normalized;
     }
 
     /** 只有 QQ 号时的电脑端兜底链接；QQ 无效时返回空串 */
