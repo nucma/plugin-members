@@ -20,6 +20,7 @@ import org.apache.commons.lang3.StringUtils;
  * 免邮箱码建成员并置为 APPROVED + 审核通知待发送。
  *
  * <p>密码仅当配置长度在 4–24 位之间才生效；票据存内存与图形码、邮箱码同一进程内生命周期。
+ * 完整密码只留在服务端比对，公开图形码响应仅下发前 2 位前缀（见 {@link #prefixOf}）供前端放开长度。
  */
 public final class OfficialApplyBypass {
 
@@ -46,6 +47,17 @@ public final class OfficialApplyBypass {
         return MessageDigest.isEqual(
             expected.getBytes(StandardCharsets.UTF_8),
             actual.getBytes(StandardCharsets.UTF_8));
+    }
+
+    /**
+     * 给前端解锁输入长度用的前 2 位前缀；仅在密码合法（trim 后 4–24 位）时返回非空，否则空串。
+     */
+    public static String prefixOf(String configured) {
+        String expected = StringUtils.trimToEmpty(configured);
+        if (expected.length() < MIN_PASSWORD_LENGTH || expected.length() > MAX_PASSWORD_LENGTH) {
+            return "";
+        }
+        return expected.substring(0, 2);
     }
 
     public static String issueTicket(String qq) {

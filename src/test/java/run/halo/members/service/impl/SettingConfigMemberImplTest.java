@@ -7,7 +7,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.util.Optional;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
-import run.halo.members.service.SettingConfigMember.AffinityGroupConfig;
 import run.halo.members.service.SettingConfigMember.BasicGroupConfig;
 import run.halo.members.service.SettingConfigMember.ClaimGroupConfig;
 import run.halo.members.service.SettingConfigMember.NotificationGroupConfig;
@@ -23,7 +22,7 @@ class SettingConfigMemberImplTest {
 
         var config = SettingConfigMemberImpl.merge(new BasicGroupConfig(),
             Optional.of(notification), Optional.empty(), Optional.empty(), Optional.empty(),
-            Optional.empty(), Optional.empty(), Optional.empty());
+            Optional.empty(), Optional.empty());
 
         assertEquals("support@nucma.cn", config.getSupportEmail(),
             "设置页把 supportEmail 写在 notification 组，读取端必须同组");
@@ -41,7 +40,7 @@ class SettingConfigMemberImplTest {
         verification.setWithdrawSendCaptcha(false);
 
         var config = SettingConfigMemberImpl.merge(new BasicGroupConfig(), Optional.empty(),
-            Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(),
+            Optional.empty(), Optional.empty(), Optional.empty(),
             Optional.of(verification), Optional.empty());
 
         assertFalse(config.isApplyEmailRequired());
@@ -59,8 +58,8 @@ class SettingConfigMemberImplTest {
         claim.setClaimSendCaptcha(false);
 
         var config = SettingConfigMemberImpl.merge(new BasicGroupConfig(), Optional.empty(),
-            Optional.empty(), Optional.empty(), Optional.of(claim), Optional.empty(),
-            Optional.empty(), Optional.empty());
+            Optional.empty(), Optional.of(claim), Optional.empty(), Optional.empty(),
+            Optional.empty());
 
         assertTrue(config.isApplyEmailRequired());
         assertTrue(config.isApplySendCaptcha());
@@ -71,34 +70,19 @@ class SettingConfigMemberImplTest {
     }
 
     @Test
-    @DisplayName("关系增量设置缺省为开、3 分钟、03:30")
-    void affinityIncrementalDefaults() {
-        var config = SettingConfigMemberImpl.merge(new BasicGroupConfig(), Optional.empty(),
-            Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(),
-            Optional.empty(), Optional.empty());
+    @DisplayName("前置分组与 IP 归属地开关从 display 组读取，缺省默认开启")
+    void displayGroupPinnedAndIpRegionConfig() {
+        var display = new run.halo.members.service.SettingConfigMember.DisplayGroupConfig();
+        display.setPinnedGroupNames("核心成员, 官方成员\n重庆地区");
+        display.setIpRegionGroupFirst(false);
+        var merged = SettingConfigMemberImpl.merge(new BasicGroupConfig(), Optional.empty(),
+            Optional.empty(), Optional.empty(), Optional.of(display), Optional.empty(), Optional.empty());
+        assertEquals(java.util.List.of("核心成员", "官方成员", "重庆地区"), merged.effectivePinnedGroupList());
+        assertFalse(merged.effectiveIpRegionGroupFirst());
 
-        assertTrue(config.isAffinityIncrementalEnabled());
-        assertEquals(3, config.effectiveIncrementalDelayMinutes());
-        assertEquals(3, config.effectiveRetryHour());
-        assertEquals(30, config.effectiveRetryMinute());
-    }
-
-    @Test
-    @DisplayName("关系增量设置已保存的值原样保留")
-    void affinityIncrementalKeepsSavedValues() {
-        var affinity = new AffinityGroupConfig();
-        affinity.setAffinityIncrementalEnabled(false);
-        affinity.setAffinityIncrementalDelayMinutes(7);
-        affinity.setAffinityRetryHour(5);
-        affinity.setAffinityRetryMinute(45);
-
-        var config = SettingConfigMemberImpl.merge(new BasicGroupConfig(), Optional.empty(),
-            Optional.empty(), Optional.of(affinity), Optional.empty(), Optional.empty(),
-            Optional.empty(), Optional.empty());
-
-        assertFalse(config.isAffinityIncrementalEnabled());
-        assertEquals(7, config.effectiveIncrementalDelayMinutes());
-        assertEquals(5, config.effectiveRetryHour());
-        assertEquals(45, config.effectiveRetryMinute());
+        var defaults = SettingConfigMemberImpl.merge(new BasicGroupConfig(), Optional.empty(),
+            Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty());
+        assertTrue(defaults.effectiveIpRegionGroupFirst());
+        assertTrue(defaults.effectivePinnedGroupList().isEmpty());
     }
 }

@@ -523,7 +523,7 @@ public class StudentCountService {
 
     /**
      * 判断重算任务是否到期。空值视为立即到期；脏的 nextRunAt 也按到期处理，
-     * 避免一条坏数据让整条 AI 重算队列永久停摆（与 AffinityIncrementalService.dueAt 同口径）。
+     * 避免一条坏数据让整条 AI 重算队列永久停摆。
      */
     private static boolean isDue(String nextRunAt, Instant now) {
         if (nextRunAt == null || nextRunAt.isEmpty()) {

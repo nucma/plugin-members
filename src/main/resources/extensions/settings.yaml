@@ -243,88 +243,7 @@ spec:
           label: 客服邮箱（下架申请抄送）
           help: 同时接收下架申请的处理邮件（与管理员邮箱各收一封，不是抄送）。留空则只发管理员邮箱。
 
-    # ===== 6. 学校关联分析：关系网连线（调用 AI Foundation）=====
-    - group: affinity
-      label: 关系网分析
-      formSchema:
-        - $formkit: switch
-          id: affinityEnabled
-          name: affinityEnabled
-          key: affinityEnabled
-          label: 启用学校关联分析
-          help: 关系网的连线有两个来源，本开关只管第一个。① AI 分析：默认开启增量，新成员通过或学校变更后第 3 分钟只算这所学校与其他学校的关系，失败每天定时重试；其他成员继续用已保存结果，访客打开页面只读缓存、不产生模型调用。关闭增量时退回审批后十分钟全量计算。需先安装并启用 AI Foundation 并配置默认模型。② 手动名单：后台「成员管理 → 关联配置」里填的关系，不受本开关影响，关掉 AI 也照常显示。本组管「允不允许算、算什么」，主题「成员页与关系网」组管「画不画、怎么画」。
-          value: false
-        - $formkit: select
-          id: affinityAspects
-          name: affinityAspects
-          key: affinityAspects
-          label: 分析维度
-          multiple: true
-          clearable: true
-          help: 勾选决定模型「可以输出哪些关系键」，未选中的维度既不写进提示词，解析时也会被丢掉（不会兜底成别的类型）。同城、同省、同圈层、同主管属于背景层，按规范只出标签不画线，因此不在可选范围内。全部清空时默认三类全开。注意：涉及「校墙联 / 联盟 / 总会 / 联合会」这类组织型成员的隶属关系不采用 AI 判断，只认「关联配置」里的手动名单。
-          options:
-            - label: 合作关系（联合办学、共建项目、学术或赛事合作）
-              value: cooperation
-            - label: 地缘关联（同校、同区县；区县以学校字典为准）
-              value: region
-            - label: 组织关联（集团校、云校班、托管）
-              value: organization
-          value:
-            - cooperation
-            - region
-            - organization
-        - $formkit: number
-          id: affinityMaxLinks
-          name: affinityMaxLinks
-          key: affinityMaxLinks
-          label: 最多连线数
-          help: 只限制 AI 判定出来的连线条数；后台「关联配置」里手动填的关系不占这个额度、始终显示。学校较多、连线过密时调小。
-          value: 20
-          step: 1
-          validation: required|number|min:1|max:40
-        - $formkit: switch
-          id: affinityIncrementalEnabled
-          name: affinityIncrementalEnabled
-          key: affinityIncrementalEnabled
-          label: 新成员按增量计算
-          help: 开启后新成员或学校变更只计算该成员与其他成员的关系，不重算其他成员之间已保存的结果；关闭时退回审批后十分钟全量计算。
-          value: true
-        - $formkit: number
-          if: $get(affinityIncrementalEnabled).value !== false
-          id: affinityIncrementalDelayMinutes
-          name: affinityIncrementalDelayMinutes
-          key: affinityIncrementalDelayMinutes
-          label: 增量计算延迟（分钟）
-          help: 新成员通过或学校变更后，等待多久开始计算该成员与已有成员的关系。
-          value: 3
-          min: 1
-          max: 1440
-          step: 1
-          validation: required|number|min:1|max:1440
-        - $formkit: number
-          id: affinityRetryHour
-          name: affinityRetryHour
-          key: affinityRetryHour
-          label: 失败重试时间（小时）
-          help: 增量计算失败后，每天在该时段重试一次，直到成功；不影响已保存的旧关系。
-          value: 3
-          min: 0
-          max: 23
-          step: 1
-          validation: required|number|min:0|max:23
-        - $formkit: number
-          id: affinityRetryMinute
-          name: affinityRetryMinute
-          key: affinityRetryMinute
-          label: 失败重试时间（分钟）
-          help: 与上面的小时组成每天重试时刻，默认 03:30。
-          value: 30
-          min: 0
-          max: 59
-          step: 1
-          validation: required|number|min:0|max:59
-
-    # ===== 7. 覆盖在校生：联网检索 + AI 提取 + 人工覆盖 =====
+    # ===== 6. 覆盖在校生：联网检索 + AI 提取 + 人工覆盖 =====
     - group: studentCount
       label: 覆盖在校生
       formSchema:
@@ -385,7 +304,7 @@ spec:
           validation: required|number|min:0|max:59
           if: $get(studentCountEnabled).value !== false && $get(studentCountAiEnabled).value !== false
 
-    # ===== 8. 前台展示：成员卡学校显示方式与卡片列数 =====
+    # ===== 7. 前台展示：成员卡学校显示方式与卡片列数 =====
     - group: display
       label: 前台展示
       formSchema:
@@ -416,6 +335,20 @@ spec:
           max: 6
           step: 1
           validation: required|number|min:1|max:6
+        - $formkit: textarea
+          id: pinnedGroupNames
+          name: pinnedGroupNames
+          key: pinnedGroupNames
+          label: 前置分组标签
+          help: 填写分组显示名或分组标识，多个用英文逗号或换行分隔。这些标签会固定在成员页筛选栏最前面，先后顺序按填写顺序排列。留空则不指定固定前置标签。
+          value: ""
+        - $formkit: checkbox
+          id: ipRegionGroupFirst
+          name: ipRegionGroupFirst
+          key: ipRegionGroupFirst
+          label: 按访客 IP 归属地优先地区标签
+          help: 开启后，访客 IP 所在城市（无对应城市分组时按省份）匹配的分组标签会紧跟在「前置分组标签」之后显示。内网 IP、接口超时或获取不到归属地时，自动按普通顺序显示。
+          value: true
         - $formkit: checkbox
           id: showVerifiedBadge
           name: showVerifiedBadge

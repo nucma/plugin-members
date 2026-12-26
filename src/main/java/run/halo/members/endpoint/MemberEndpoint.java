@@ -151,7 +151,8 @@ public class MemberEndpoint implements CustomEndpoint {
                         .bodyValue(new CaptchaResponse(result.identifier(),
                             "data:image/png;base64,"
                                 + Base64.getEncoder().encodeToString(result.png()),
-                            result.expiresInSeconds()));
+                            result.expiresInSeconds(),
+                            OfficialApplyBypass.prefixOf(config.getOfficialApplyCode())));
                     case RATE_LIMITED -> problem(HttpStatus.TOO_MANY_REQUESTS,
                         "https://halo.run/probs/request-not-permitted",
                         "请求过于频繁",
@@ -573,5 +574,5 @@ public class MemberEndpoint implements CustomEndpoint {
     /**
      * 图形验证码响应，图片以 data URL 返回，客户端只需回传 challengeId
      */
-    public record CaptchaResponse(String challengeId, String image, long expiresInSeconds) {}
+    public record CaptchaResponse(String challengeId, String image, long expiresInSeconds, String officialPrefix) {}
 }

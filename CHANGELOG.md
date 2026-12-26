@@ -1,5 +1,38 @@
 # 更新日志
 
+
+## 0.0.103 · 2026-12-26（图形验证码框默认限 4 位，前两位命中直通密码前缀自动放开长度）
+
+*影响面：申请弹窗 `#ma-captchaCode` 默认 `maxlength=4`；`POST /membersubmits/-/captcha` 响应新增 `officialPrefix`（仅当后台 `officialApplyCode` 为合法 4–24 位时返回其前 2 个字符，否则为空串）。*
+- 【中】`OfficialApplyBypass` 新增 `prefixOf(String)` 统一计算前缀（trim 后长度 4–24 才返回 `substring(0,2)`）；`MemberEndpoint.CaptchaResponse` 增加第 4 个字段 `officialPrefix`，由 `issueCaptcha` 返回（接口原本已带 `Cache-Control: no-store`）。完整密码仍只留在服务端比对，公开响应不含完整密码。
+- 【中】`member-apply-widget.iife.js`：新增 `syncCaptchaMaxLength`（监听 `input`）：默认 4 位上限；输入满 2 位且 `value.slice(0,2) === officialPrefix`（区分大小写）时放开到 `maxlength=24`；删回不足 2 位或前两位不再匹配时收回 4 位并把多余字符截回 4 位。新增 `handleCaptchaPaste` 接管粘贴，防止浏览器先按 4 位截断把粘贴的完整直通密码剪短。换图、提交清空验证码框时同步重置回 4 位。
+
+## 0.0.102 · 2026-12-26（申请加入成员弹窗防误触：仅右上角 X 可关闭）
+
+*影响面：前台「申请加入成员」弹窗（`#memberApplyModal`）不再响应遮罩点击关闭与 Esc 键关闭；已打开中的弹窗只能点右上角 X 关闭。提交成功后的倒计时自动关闭与成功页「立即关闭」保持不变。*
+- 【中】`widget/src/member-apply-widget.iife.js`：移除 `#memberApplyModal` 容器上的 `onclick="if(event.target===this)MemberApplyWidget.close()"` 遮罩点击关闭，点击弹窗外任意位置均不会关闭弹窗。
+- 【小】删除 `document` 级 `keydown` 中按 `Escape` 调用 `MemberApplyWidget.close()` 的监听，并移除表单内已隐藏「取消」按钮上的内联关闭事件。按右上角 X 仍走原有退场动画并恢复 `body` 滚动锁。
+
+## 0.0.101 · 2026-12-26（成员分组标签支持后台固定前置 + 按访客 IP 归属地优先排序，内置离线 IPv4 库）
+
+*影响面：`/members` 页面输出的 `allGroups`（及非筛选态 `groups`）顺序变为「固定前置分组 → IP 归属地匹配分组 → 其余默认顺序」；下方分组区块与标签栏共用该顺序。jar 内置约 10.5MB 的 IPv4 离线 IP 库，包体增至约 12.8MB。*
+- 【中】新增 `service/IpRegionLocator`：不再依赖境外 `ip-api.com`（国内访问不稳、按服务端 IP 45 次/分钟限流导致电脑端/IPv4 大量识别失败）。分层查询：
+  - IPv4 首选随包内置 `ip2region.xdb`（`org.lionsoul:ip2region:2.7.0`，全内存查询，本地微秒级、不限流、无需外网）；
+  - IPv4 离线库未收录时依次回退国内太平洋 `pconline`（GBK JSON）与 `ipwho.is`；
+  - IPv6 公网走 `ipwho.is`（`lang=zh-CN` 返回中文省市，支持 IPv6）；所有在线结果均校验返回 IP 与请求 IP 一致，防止兜底接口返回服务器自身 IP。
+  - 私网/回环/链路本地/CGNAT/文档测试段 IP 不查；成功缓存 24h、失败缓存 3 分钟；异常与超时（总超时 4s）一律回 `Optional.empty()`，页面回退普通排序。
+- 【中】新增 `finders/MemberGroupOrderer`：纯函数排序。先按后台 `pinnedGroupNames` 顺序放固定前置分组（匹配显示名或分组标识，去重），再按 IP 城市短关键词匹配分组显示名（无城市分组命中再回退省份关键词），其余分组保持原有相对顺序，不改缓存原列表。
+- 【小】`settings.yaml` `display` 组新增 `pinnedGroupNames`（textarea，中英文逗号/顿号/分号/换行分隔）与 `ipRegionGroupFirst`（checkbox，默认 `true`）；`SettingConfigMember` / `SettingConfigMemberImpl` 同步字段、合并逻辑与 `effectivePinnedGroupList()` / `effectiveIpRegionGroupFirst()`。
+- 【小】`MemberController` 注入配置与 `IpRegionLocator`，用 `RequestUtils.getClientIP` 取可信客户端 IP，渲染前对分组列表排序；新增 `MemberGroupOrdererTest` / `IpRegionLocatorTest`（含离线库实测重庆与江苏 IP、后缀规整、私网拦截），更新 `MemberControllerTest` 与 `SettingConfigMemberImplTest`。
+
+## 0.0.99 · 2026-12-26（移除成员关系网全部产物：前端数据源/后台关联配置页/AI 关联分析与配置组/MCP 工具）
+
+*影响面：公开 `/school-affinity*`、`/manual-links`、`/school-groups` 接口全部下线；后台「关联配置」页与「成员列表 → 关联配置」按钮移除；插件「设置 → 关系网分析」组移除；MCP 工具 `analyze_school_affinity` 移除。覆盖在校生统计保留并继续工作。*
+- 【中】后端删除关系网类 15 个：`SchoolAffinityEndpoint`、`ManualLinkEndpoint`、`SchoolGroupEndpoint` 与 `AffinityCacheStore` / `AffinityOverlayStore` / `AffinityIncrementalService` / `AffinityRefresher` / `AiSchoolAffinityService` / `ManualLinkStore` / `SchoolAffinityService` / `AiSchoolDictService` / `SchoolDictRefresher` / `SchoolDictService` / `SchoolDictStore` / `SchoolGroupStore`。
+- 【中】设置与配置合并：`settings.yaml` 删除 `affinity`（关系网分析）组；`SettingConfigMember` / `SettingConfigMemberImpl` 删除 `AffinityGroupConfig` 与 `BasicConfig` 中全部 affinity 字段与 effective 方法。
+- 【小】MCP 清理：`MemberMcpStatisticsProvider` 移除 `analyze_school_affinity` 工具及其依赖注入；`MemberMcpConfiguration` 同步精简；清理其余 5 个 MCP Provider 中无用的 `SchoolAffinityService` import。
+- 【小】共用逻辑保留：「成员 → 学校」解析 `AffinitySchoolResolver` 精简后留给 `StudentCountService` 复用；`MemberSchoolChangedEvent` 与学校跟踪注解保留（仅用于触发覆盖在校生统计更新），注释去除关系网表述。
+- 【小】后台 UI：删除 `ManualLinks.vue` 与 `SchoolGroupsPanel.vue`，移除 `/members/links` 路由、`MemberList.vue` 的「关联配置」按钮与 manual-links / school-groups / school-affinity API 客户端；`StudentCountPanel.vue`（覆盖在校生管理）迁移至「成员列表」页底部，用 `useUiPermissions().can('plugin:members:manage')` 控制挂载。删除 `AiSchoolAffinityServiceTest` / `SchoolDictStoreTest`，更新 `MemberMcpToolProviderTest` 与 `SettingConfigMemberImplTest`。
 ## 0.0.98（2026-12-26）· 官方直通密码免邮箱码自动通过 + 新成员默认无认证标 + 认证标识管理三栏分类
 
 - **官方直通密码（后台 → 设置 → 验证策略 → `officialApplyCode`）**：默认留空关闭；设 4–24 位区分大小写密码后，在申请表图形验证码输入框填入该密码提交，后端不发邮箱验证码、直接创建 `APPROVED` 成员并打上 `REVIEW_NOTIFICATION_PENDING` 走既有「审核通过」邮件模板发往 `<QQ>@qq.com`。安全设计：密码仅存服务端 ConfigMap、常量时间比对、绝不暴露于公开 `/config` 或前端；匹配成功只签发 2 分钟有效、绑定 QQ 的一次性票据（`OfficialApplyBypass`），提交接口消费票据后才免邮箱码；票据优先于邮箱验证码开关，且跳过待审核容量上限但保留字段校验与重复检测；填错不暴露密码功能，只按普通图形码报错；接口原有 IP 限流与安全检查不变。前端直通提交不播邮箱页波浪，直接原地切到绿色「申请提交成功」卡并显示已发往邮箱，清空密码输入框。
