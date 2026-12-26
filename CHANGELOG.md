@@ -1,6 +1,17 @@
 # 更新日志
 
 
+## 0.0.105 · 2026-12-26（修复首页「服务人数 / 覆盖在校生」重算不更新与失败清零问题）
+
+*影响面：首页 `.nh-service-users` 读取的 `student-stats` 数据源恢复真实可更新；「覆盖在校生」面板新增当前合计人数与上次成功计算时间、新增学校立即计算入口；搜不到或失败不再清零原人数；`computedAt` 仅在真正算出人数时推进。*
+- 【高】修复 `@Scheduled` 在插件 Spring 容器从未生效（缺 `@EnableScheduling`）导致「全部重算」只入队不执行：`StudentCountService` 移除 `@Scheduled`，改由 `@PostConstruct` / `@PreDestroy` 管理的守护 `ScheduledExecutorService` 兜底巡检（插件热升级自动启停），手动操作立即唤醒队列连续消费（不再每分钟一所）。
+- 【高】单校「重算」不再被全局 `running` 锁一刀切阻塞：改为按学校维度 `activeSchools` 去重并发控制，不受其它学校后台重算影响；手动重算同步跑完并返回真实结果；`forceEnqueue` 保留原有 `mode`（人工锁定项重算后仍是 manual）。
+- 【高】失败 / `NEEDS_MANUAL` 保留原 `count`、原来源与原总数（原逻辑把 `count` 写 0 导致 `sumOf` 扣掉该校人数）；`total` 变化才推进 `previousTotal`；队列状态写入用 `store.save(..., computedAt)` 重载不刷新 `computedAt`。单校运行与失败回写均增加超时与延迟 `store.load` 保护。
+- 【高】`WebSearchClient` 重写检索源：不再用被验证码拦截的搜狗与直接丢弃跳转链接的解析。改为 360 搜索 `data-mdurl` 直链优先（过滤 `*.so.com` / `*.360.com` / `bing.com` / 抖音快手B站优酷 / 知道贴吧等无关或低质域名），不足时补充百度（优先读结果容器 `mu` 直链省掉跳转请求，其余 `baidu.com/link` 取首跳 302 `Location` 或 JS 跳转地址，禁自动跟随、做公网 SSRF 校验）。修复 URI 字符串二次编码导致中文查询词被当成 `%E9...` 字面量的问题（统一传 `URI` 对象），补齐完整浏览器请求头与页面正常重定向跟随、空响应体防空指针保护；支持 GBK/GB2312 解码与相关性排序；首组关键词不足 4 条时用第二组关键词补搜合并去重，正文最多并发抓 4 页。
+- 【小】`AiStudentCountExtractor`：`count` 兼容数字字符串（如 `"3,600"`）；来源 URL 白名单比对忽略 `http/https` 与末尾斜杠差异（仍只接受检索命中链接）。
+- 【小】后台 `StudentCountPanel.vue`：新增「当前首页服务人数合计 / 上次成功计算」概览条、失败原因展示、底部「输入学校 → 新增并立即计算」输入框；8 秒轮询刷新任务状态，草稿按 `school` 隔离不被轮询覆盖，修复按索引错位与成功/失败 Toast 误判；`tasks` 接口返回 `total` / `computedAt` / `aiEnabled`。
+- 【小】新增 `WebSearchClientTest`、`AiStudentCountExtractorTest` 与 `StudentCountServiceTest` 多组不清零与免调度用例（全量 258 个单测通过）；版本号 `0.0.103` → `0.0.105`。
+
 ## 0.0.103 · 2026-12-26（图形验证码框默认限 4 位，前两位命中直通密码前缀自动放开长度）
 
 *影响面：申请弹窗 `#ma-captchaCode` 默认 `maxlength=4`；`POST /membersubmits/-/captcha` 响应新增 `officialPrefix`（仅当后台 `officialApplyCode` 为合法 4–24 位时返回其前 2 个字符，否则为空串）。*

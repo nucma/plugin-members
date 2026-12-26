@@ -35,7 +35,11 @@ export interface StudentStatsResult {
 
 export interface StudentTasksResult {
   enabled: boolean;
+  aiEnabled?: boolean;
   retryAt: string;
+  total?: number;
+  previousTotal?: number;
+  computedAt?: string;
   counts: { pending: number; running: number; done: number; failed: number; manualNeeded: number };
   items: StudentCountItem[];
 }
@@ -45,6 +49,7 @@ export interface StudentRefreshResult {
   accepted: boolean;
   status: string;
   message: string;
+  queued?: number;
 }
 
 interface StudentCountApi {

@@ -115,8 +115,14 @@ public class StudentCountStore {
      * 写入整份快照。并发写用 409 重试兜底，避免成员批量通过时互相覆盖。
      */
     public Mono<Snapshot> save(List<Entry> entries, long total, long previousTotal) {
+        return save(entries, total, previousTotal, Instant.now().toString());
+    }
+
+    /** 队列状态变化（入队 / 标记 RUNNING / 失败重试）用指定 computedAt，不冒充成功计算时间。 */
+    public Mono<Snapshot> save(List<Entry> entries, long total, long previousTotal,
+                               String computedAt) {
         var snapshot = new Snapshot(List.copyOf(entries), total, previousTotal,
-            Instant.now().toString());
+            computedAt == null ? "" : computedAt);
         String json;
         try {
             json = MAPPER.writeValueAsString(snapshot);

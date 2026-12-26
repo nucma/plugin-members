@@ -105,8 +105,7 @@ public class AiStudentCountExtractor {
         try {
             var cleaned = stripCodeFence(raw);
             JsonNode node = MAPPER.readTree(cleaned);
-            Integer count = node.hasNonNull("count") && node.get("count").canConvertToInt()
-                ? node.get("count").asInt() : null;
+            Integer count = readCount(node.get("count"));
             if (count == null || count < 1 || count > MAX_COUNT) {
                 return new Extraction(null, "", "", "", false, "未检索到可引用数据");
             }
@@ -149,7 +148,23 @@ public class AiStudentCountExtractor {
         return text.trim();
     }
 
+    private static Integer readCount(JsonNode node) {
+        if (node == null || node.isNull()) {
+            return null;
+        }
+        if (node.canConvertToInt()) {
+            return node.asInt();
+        }
+        if (node.isTextual()) {
+            String digits = node.asText().replaceAll("[,，\\s]", "");
+            if (digits.matches("\\d{1,6}")) {
+                return Integer.parseInt(digits);
+            }
+        }
+        return null;
+    }
+
     private static String normalizeUrl(String url) {
-        return url.replaceAll("[/\\s]+$", "").trim();
+        return url.trim().replaceAll("^https?://", "").replaceAll("[/\\s]+$", "").toLowerCase();
     }
 }

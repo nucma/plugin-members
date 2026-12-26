@@ -1,5 +1,7 @@
 package run.halo.members.service;
 
+import jakarta.annotation.PostConstruct;
+import jakarta.annotation.PreDestroy;
 import java.time.DateTimeException;
 import java.time.Duration;
 import java.time.Instant;
@@ -9,13 +11,18 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.event.EventListener;
-import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
+import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 import run.halo.members.MemberSchoolChangedEvent;
@@ -25,15 +32,15 @@ import run.halo.members.service.StudentCountStore.Snapshot;
 import run.halo.members.service.WebSearchClient.Hit;
 
 /**
- * 覆盖在校生：检索 → AI 提取 → 逐校落盘 → 首屏去重累加。
+ * 覆盖在校生（首页「用户 / 服务人数」）：检索 → AI 提取 → 逐校落盘 → 首屏按校去重累加。
  *
- * <p>口径（用户 2026-11-18 定）：</p>
+ * <p>口径：</p>
  * <ul>
- *   <li>新成员通过 / 学校变更后第 5 分钟算一次；已有数字的学校不再重复算；</li>
- *   <li>每月 1 日把 AI 模式的学校排队重算一次；人工填写的永不覆盖；</li>
- *   <li>检索不到可引用数据就标 NEEDS_MANUAL 转人工，绝不编数；</li>
- *   <li>失败（AI 不可用 / 调用异常）按每日重试时间重试；</li>
- *   <li>总数只在真正算出新值时推进，previousTotal 留给前台做「上次 → 本次」动画。</li>
+ *   <li>新成员通过 / 学校变更后延迟几分钟尝试补算；已有数字的学校日常不重复算；</li>
+ *   <li>每月指定日把 AI 模式的学校排队重算一次；人工锁定（mode=manual）项永不覆盖；</li>
+ *   <li>检索不到或计算失败：<b>保留原有人数与原总数</b>，绝不把原人数清零；</li>
+ *   <li>computedAt 只在真正算出新人数时推进，入队 / 标记 RUNNING 不伪造计算时间；</li>
+ *   <li>不再依赖插件容器未开启的 {@code @Scheduled}：自带守护调度器兜底巡检，手动触发立即执行。</li>
  * </ul>
  *
  * @since 0.0.52
@@ -52,9 +59,39 @@ public class StudentCountService {
     private final AffinitySchoolResolver schoolResolver;
     private final SettingConfigMember settingConfigMember;
 
-    private final AtomicBoolean running = new AtomicBoolean(false);
-    /** 每月只排队一次：记录上次排队月份，避免一分钟一次的巡检重复入队。 */
+    /** 正在实际执行计算的学校 key（防同校并发，跨校可并行/互不阻塞）。 */
+    private final Set<String> activeSchools = ConcurrentHashMap.newKeySet();
+    /** 队列消费循环只跑一个实例；循环内部每次重读最新队列直到没有到期项。 */
+    private final AtomicBoolean queueLoopRunning = new AtomicBoolean(false);
+
+    private volatile ScheduledExecutorService scheduler;
     private volatile String lastMonthlyRun = "";
+
+    /** 插件容器内自带守护定时器：不依赖宿主 @EnableScheduling，插件热升级随 PreDestroy 销毁。 */
+    @PostConstruct
+    void startScheduler() {
+        scheduler = Executors.newSingleThreadScheduledExecutor(r -> {
+            Thread t = new Thread(r, "plugin-members-student-count");
+            t.setDaemon(true);
+            return t;
+        });
+        // scheduleWithFixedDelay 的任务一旦抛出未捕获异常就会永久停止，必须整体兜底 try-catch。
+        scheduler.scheduleWithFixedDelay(() -> {
+            try {
+                retryDue();
+            } catch (Exception e) {
+                log.warn("[student-count] 定时巡检异常: {}", e.toString());
+            }
+        }, 20, 60, TimeUnit.SECONDS);
+    }
+
+    @PreDestroy
+    void stopScheduler() {
+        ScheduledExecutorService s = scheduler;
+        if (s != null) {
+            s.shutdownNow();
+        }
+    }
 
     @EventListener(MemberSchoolChangedEvent.class)
     public void onSchoolChanged(MemberSchoolChangedEvent event) {
@@ -81,54 +118,98 @@ public class StudentCountService {
         }
         return store.load().flatMap(snapshot -> {
             var entries = new ArrayList<>(snapshot.entries());
-            var found = entries.stream()
-                .filter(e -> key.equals(StudentCountStore.normalize(e.school())))
-                .findFirst().orElse(null);
+            var found = findEntry(entries, key);
             if (found != null && ("manual".equals(found.mode()) || found.count() > 0
                 || "NEEDS_MANUAL".equals(found.status()))) {
                 return Mono.empty();
             }
             var due = Instant.now().plus(delay == null ? Duration.ofMinutes(5) : delay);
+            Entry pending;
             if (found == null) {
-                entries.add(new Entry(school, 0, "ai", "PENDING", "", "", "", false, "",
-                    0, due.toString(), Instant.now().toString(), ""));
+                pending = new Entry(school, 0, "ai", "PENDING", "", "", "",
+                    false, "", 0, due.toString(), Instant.now().toString(), "");
             } else {
-                entries.set(entries.indexOf(found),
-                    new Entry(found.school(), found.count(), found.mode(), "PENDING",
-                        found.sourceTitle(), found.sourceUrl(), found.sourceDate(),
-                        found.estimated(), found.basis(), found.attempts(),
-                        due.toString(), Instant.now().toString(), ""));
+                pending = new Entry(found.school(), found.count(), found.mode(), "PENDING",
+                    found.sourceTitle(), found.sourceUrl(), found.sourceDate(),
+                    found.estimated(), found.basis(), found.attempts(),
+                    due.toString(), Instant.now().toString(), "");
             }
-            return store.save(entries, snapshot.total(), snapshot.previousTotal()).then();
-        }).then();
+            replaceInList(entries, pending);
+            return store.save(entries, StudentCountStore.sumOf(entries),
+                snapshot.previousTotal(), snapshot.computedAt()).then();
+        });
     }
 
-    /** 巡检：每月排队 + 跑一条到期的任务；一次只跑一所，避免把模型打爆。 */
-    @Scheduled(fixedDelay = 60_000)
+    /** 定时/巡检入口：检查开关 → 月度排队 → 立即唤醒队列消费。 */
     public void retryDue() {
-        if (!running.compareAndSet(false, true)) {
-            return;
+        kickQueue();
+    }
+
+    /** 异步唤醒队列消费（非阻塞返回，后台立即逐校连续执行到期任务）。 */
+    public void kickQueue() {
+        Mono.defer(() -> settingConfigMember.getBasicConfig()
+                .flatMap(config -> {
+                    if (!config.isStudentCountEnabled() || !config.isStudentCountAiEnabled()) {
+                        return Mono.empty();
+                    }
+                    return maybeMonthlyEnqueue(config).then(drainQueue());
+                }))
+            .subscribeOn(Schedulers.boundedElastic())
+            .subscribe(null, error -> log.warn("[student-count] 队列巡检失败: {}", error.toString()));
+    }
+
+    /** 队列循环：每次重读最新快照取下一所到期学校，直到无到期任务，避免每分钟只跑一所的慢速瓶颈。 */
+    private Mono<Void> drainQueue() {
+        if (!queueLoopRunning.compareAndSet(false, true)) {
+            return Mono.empty();
         }
-        settingConfigMember.getBasicConfig()
+        return Flux.range(0, 500)
+            .concatMap(i -> runNextDueSchool())
+            .takeWhile(Boolean::booleanValue)
+            .then()
+            .timeout(Duration.ofMinutes(30))
+            .onErrorResume(error -> {
+                log.warn("[student-count] 队列消费中断: {}", error.toString());
+                return Mono.empty();
+            })
+            .doFinally(signal -> queueLoopRunning.set(false));
+    }
+
+    private Mono<Boolean> runNextDueSchool() {
+        return settingConfigMember.getBasicConfig()
             .flatMap(config -> {
                 if (!config.isStudentCountEnabled() || !config.isStudentCountAiEnabled()) {
-                    return Mono.empty();
+                    return Mono.just(Boolean.FALSE);
                 }
-                return maybeMonthlyEnqueue(config)
-                    .then(store.load())
-                    .flatMap(snapshot -> {
-                        var now = Instant.now();
-                        var due = snapshot.entries().stream()
-                            .filter(e -> "ai".equals(e.mode()))
-                            .filter(e -> "PENDING".equals(e.status()) || "FAILED".equals(e.status()))
-                            .filter(e -> isDue(e.nextRunAt(), now))
-                            .findFirst().orElse(null);
-                        return due == null ? Mono.empty() : runOne(snapshot, due, config);
-                    });
+                return store.load().flatMap(snapshot -> {
+                    var now = Instant.now();
+                    var due = snapshot.entries().stream()
+                        .filter(e -> "ai".equals(e.mode()))
+                        .filter(e -> "PENDING".equals(e.status()) || "FAILED".equals(e.status()))
+                        .filter(e -> isDue(e.nextRunAt(), now))
+                        .filter(e -> !activeSchools.contains(StudentCountStore.normalize(e.school())))
+                        .findFirst().orElse(null);
+                    if (due == null) {
+                        return Mono.just(Boolean.FALSE);
+                    }
+                    String key = StudentCountStore.normalize(due.school());
+                    if (!activeSchools.add(key)) {
+                        return Mono.just(Boolean.TRUE);
+                    }
+                    return runOne(snapshot, due, config)
+                        .thenReturn(Boolean.TRUE)
+                        .onErrorResume(err -> {
+                            log.warn("[student-count] 单校执行异常 {}: {}", due.school(), err);
+                            return Mono.just(Boolean.TRUE);
+                        })
+                        .doFinally(sig -> activeSchools.remove(key))
+                        .subscribeOn(Schedulers.boundedElastic());
+                });
             })
-            .subscribeOn(Schedulers.boundedElastic())
-            .doFinally(signal -> running.set(false))
-            .subscribe(null, error -> log.warn("[student-count] 巡检失败: {}", error.toString()));
+            .onErrorResume(err -> {
+                log.warn("[student-count] 读取到期任务失败: {}", err.toString());
+                return Mono.just(Boolean.FALSE);
+            });
     }
 
     private Mono<Void> maybeMonthlyEnqueue(BasicConfig config) {
@@ -137,10 +218,9 @@ public class StudentCountService {
         if (stamp.equals(lastMonthlyRun) || now.getDayOfMonth() < config.effectiveStudentCountMonthlyDay()) {
             return Mono.empty();
         }
-        lastMonthlyRun = stamp;
         return store.load().flatMap(snapshot -> {
             var entries = new ArrayList<>(snapshot.entries());
-            var due = Instant.now().plusSeconds(5);
+            var due = Instant.now().toString();
             boolean changed = false;
             for (int i = 0; i < entries.size(); i++) {
                 var e = entries.get(i);
@@ -149,19 +229,21 @@ public class StudentCountService {
                 }
                 entries.set(i, new Entry(e.school(), e.count(), e.mode(), "PENDING",
                     e.sourceTitle(), e.sourceUrl(), e.sourceDate(), e.estimated(), e.basis(),
-                    e.attempts(), due.toString(), Instant.now().toString(), ""));
+                    e.attempts(), due, Instant.now().toString(), ""));
                 changed = true;
             }
-            return changed ? store.save(entries, snapshot.total(), snapshot.previousTotal()).then()
-                : Mono.empty();
+            if (!changed) {
+                lastMonthlyRun = stamp;
+                return Mono.empty();
+            }
+            return store.save(entries, StudentCountStore.sumOf(entries),
+                    snapshot.previousTotal(), snapshot.computedAt())
+                .then(Mono.fromRunnable(() -> lastMonthlyRun = stamp));
         });
     }
 
-    /** 管理员：单人 / 单校立即重算。强制入队，即使已有数字。 */
+    /** 管理员：单校立即重算（同步跑完返回真实结果；不受其它学校在后台重算的阻塞）。 */
     public Mono<Map<String, Object>> refreshNow(String member, String schoolIn) {
-        if (!running.compareAndSet(false, true)) {
-            return Mono.just(result(schoolIn, false, "RUNNING", "已有计算任务在跑，请稍后再试"));
-        }
         return schoolResolver.schoolOfMember(member)
             .map(found -> found.isEmpty() ? (schoolIn == null ? "" : schoolIn.trim()) : found)
             .flatMap(school -> {
@@ -173,68 +255,111 @@ public class StudentCountService {
                         return Mono.just(result(school, false, "disabled",
                             "在校生统计未开启，或 AI 计算已关闭（当前只保留人工填写）"));
                     }
+                    String key = StudentCountStore.normalize(school);
                     return forceEnqueue(school)
-                        .then(store.load())
-                        .flatMap(snapshot -> {
-                            var entry = snapshot.entries().stream()
-                                .filter(e -> StudentCountStore.normalize(e.school())
-                                    .equals(StudentCountStore.normalize(school)))
-                                .findFirst().orElse(null);
-                            return entry == null
-                                ? Mono.just(result(school, false, "not-found", "入队失败"))
-                                : runOne(snapshot, entry, config)
-                                    .then(store.load())
-                                    .map(snap -> {
-                                        var after = snap.entries().stream()
-                                            .filter(e -> StudentCountStore.normalize(e.school())
-                                                .equals(StudentCountStore.normalize(school)))
-                                            .findFirst().orElse(entry);
-                                        var message = after.count() > 0
-                                            ? "已计算 " + after.count() + " 人（"
-                                                + ("ESTIMATED".equals(after.status()) ? "有依据估算" : "原文数据")
-                                                + "）"
-                                            : ("NEEDS_MANUAL".equals(after.status())
-                                                ? "未检索到可引用数据，请人工填写" : "计算失败：" + after.error());
-                                        return result(school, true, after.status(), message);
-                                    });
-                        });
+                        .then(Mono.defer(() -> {
+                            if (!activeSchools.add(key)) {
+                                return Mono.just(result(school, false, "RUNNING",
+                                    "该学校正在计算中，请稍候再试"));
+                            }
+                            return store.load().flatMap(snapshot -> {
+                                Entry entry = findEntry(snapshot.entries(), key);
+                                if (entry == null) {
+                                    return Mono.just(result(school, false, "not-found", "入队失败"));
+                                }
+                                return runOne(snapshot, entry, config)
+                                    .then(buildResultAfterRun(school));
+                            }).doFinally(sig -> activeSchools.remove(key));
+                        }))
+                        .subscribeOn(Schedulers.boundedElastic());
                 });
             })
-            .onErrorResume(error -> Mono.just(result(schoolIn, false, "FAILED", error.toString())))
-            .doFinally(signal -> running.set(false));
+            .onErrorResume(error -> Mono.just(result(schoolIn == null ? "" : schoolIn, false,
+                "FAILED", "计算异常：" + shorten(error.toString()))));
     }
 
-    /** 管理员：全部排队。AI 模式才排队，人工项不动；后台任务表显示进度。 */
+    /** 管理员：全部排队并立即唤醒后台连续执行（不再只排队不执行）。 */
     public Mono<Map<String, Object>> refreshAll() {
         return settingConfigMember.getBasicConfig().flatMap(config -> {
             if (!config.isStudentCountEnabled() || !config.isStudentCountAiEnabled()) {
-                return Mono.just(Map.of("accepted", 0,
-                    "message", "在校生统计未开启，或 AI 计算已关闭"));
+                var map = new LinkedHashMap<String, Object>();
+                map.put("school", "");
+                map.put("accepted", false);
+                map.put("status", "disabled");
+                map.put("message", "在校生统计未开启，或 AI 计算已关闭");
+                map.put("queued", 0);
+                return Mono.just(map);
             }
             return store.load().flatMap(snapshot -> {
-            var entries = new ArrayList<>(snapshot.entries());
-            var due = Instant.now().plusSeconds(5);
-            final int accepted;
-            int queued = 0;
-            for (int i = 0; i < entries.size(); i++) {
-                var e = entries.get(i);
-                if (!"ai".equals(e.mode())) {
-                    continue;
+                var entries = new ArrayList<>(snapshot.entries());
+                var due = Instant.now().toString();
+                int queued = 0;
+                for (int i = 0; i < entries.size(); i++) {
+                    var e = entries.get(i);
+                    if (!"ai".equals(e.mode())) {
+                        continue;
+                    }
+                    entries.set(i, new Entry(e.school(), e.count(), e.mode(), "PENDING",
+                        e.sourceTitle(), e.sourceUrl(), e.sourceDate(), e.estimated(), e.basis(),
+                        e.attempts(), due, Instant.now().toString(), ""));
+                    queued++;
                 }
-                entries.set(i, new Entry(e.school(), e.count(), e.mode(), "PENDING",
-                    e.sourceTitle(), e.sourceUrl(), e.sourceDate(), e.estimated(), e.basis(),
-                    e.attempts(), due.toString(), Instant.now().toString(), ""));
-                queued++;
-            }
-            accepted = queued;
-            if (accepted == 0) {
-                return Mono.just(Map.of("accepted", 0,
-                    "message", "没有可重算的学校（人工填写项不会被覆盖）"));
-            }
-                return store.save(entries, snapshot.total(), snapshot.previousTotal())
-                    .map(snap -> Map.<String, Object>of("accepted", accepted,
-                        "message", "已排队 " + accepted + " 所学校，可在任务表看进度"));
+                if (queued == 0) {
+                    var map = new LinkedHashMap<String, Object>();
+                    map.put("school", "");
+                    map.put("accepted", false);
+                    map.put("status", "empty");
+                    map.put("message", "没有可重算的 AI 学校（人工填写项不会被覆盖）");
+                    map.put("queued", 0);
+                    return Mono.just(map);
+                }
+                final int totalQueued = queued;
+                return store.save(entries, StudentCountStore.sumOf(entries),
+                        snapshot.previousTotal(), snapshot.computedAt())
+                    .map(snap -> {
+                        kickQueue();
+                        var map = new LinkedHashMap<String, Object>();
+                        map.put("school", "");
+                        map.put("accepted", true);
+                        map.put("status", "QUEUED");
+                        map.put("queued", totalQueued);
+                        map.put("message", "已开始重算 " + totalQueued
+                            + " 所学校，后台连续执行中，稍后自动更新");
+                        return map;
+                    });
             });
+        });
+    }
+
+    private Mono<Map<String, Object>> buildResultAfterRun(String school) {
+        return Mono.defer(store::load).map(snap -> {
+            Entry after = findEntry(snap.entries(), StudentCountStore.normalize(school));
+            if (after == null) {
+                return result(school, false, "not-found", "未找到该学校记录");
+            }
+            long total = StudentCountStore.sumOf(snap.entries());
+            String msg;
+            boolean ok;
+            if (after.count() > 0 && ("DONE".equals(after.status()) || "ESTIMATED".equals(after.status()))) {
+                ok = true;
+                msg = "已计算 " + after.count() + " 人（"
+                    + ("ESTIMATED".equals(after.status()) ? "有依据估算" : "原文数据") + "）"
+                    + "，当前服务人数合计 " + total;
+            } else if ("NEEDS_MANUAL".equals(after.status())) {
+                ok = false;
+                msg = "未检索到可引用数据"
+                    + (after.count() > 0 ? "，已保留原人数 " + after.count() : "，请人工填写")
+                    + "，当前服务人数合计 " + total;
+            } else if ("FAILED".equals(after.status())) {
+                ok = false;
+                msg = "计算失败：" + (after.error() == null || after.error().isBlank() ? "未知错误" : after.error())
+                    + (after.count() > 0 ? "（已保留原人数 " + after.count() + "）" : "")
+                    + "，当前服务人数合计 " + total;
+            } else {
+                ok = after.count() > 0;
+                msg = "完成，当前人数 " + after.count() + "，服务人数合计 " + total;
+            }
+            return result(school, ok, after.status(), msg);
         });
     }
 
@@ -242,58 +367,47 @@ public class StudentCountService {
         return store.load().flatMap(snapshot -> {
             var entries = new ArrayList<>(snapshot.entries());
             var key = StudentCountStore.normalize(school);
-            var found = entries.stream()
-                .filter(e -> key.equals(StudentCountStore.normalize(e.school())))
-                .findFirst().orElse(null);
-            var entry = new Entry(school, found == null ? 0 : found.count(), "ai", "PENDING",
+            var found = findEntry(entries, key);
+            var entry = new Entry(school, found == null ? 0 : found.count(),
+                found == null ? "ai" : found.mode(), "PENDING",
                 found == null ? "" : found.sourceTitle(), found == null ? "" : found.sourceUrl(),
                 found == null ? "" : found.sourceDate(), found != null && found.estimated(),
                 found == null ? "" : found.basis(), found == null ? 0 : found.attempts(),
                 Instant.now().toString(), Instant.now().toString(), "");
-            if (found == null) {
-                entries.add(entry);
-            } else {
-                entries.set(entries.indexOf(found), entry);
-            }
-            return store.save(entries, snapshot.total(), snapshot.previousTotal()).then();
-        }).then();
+            replaceInList(entries, entry);
+            return store.save(entries, StudentCountStore.sumOf(entries),
+                snapshot.previousTotal(), snapshot.computedAt()).then();
+        });
     }
 
-    /** 跑一条：联网检索 → 抓正文 → AI 提取 → 落盘。 */
+    /** 跑一所学校：联网检索 → 抓正文 → AI 提取 → 落盘。总体超时保护，保证 activeSchools 必释放。 */
     private Mono<Void> runOne(Snapshot snapshot, Entry entry, BasicConfig config) {
         var extractorService = extractor.getIfAvailable();
         if (extractorService == null) {
-            return fail(snapshot, entry, config, "AI Foundation 未启用");
+            return fail(config, entry, "AI Foundation 未启用");
         }
         var started = new Entry(entry.school(), entry.count(), entry.mode(), "RUNNING",
             entry.sourceTitle(), entry.sourceUrl(), entry.sourceDate(), entry.estimated(),
             entry.basis(), entry.attempts() + 1, "", Instant.now().toString(), "");
-        var runningSnapshot = replace(snapshot, started);
 
-        // 必须先把 RUNNING 落盘：commitWhenUnchanged 只认库里的 RUNNING，
-        // 只在内存里改快照会让成功结果被当成「管理员已改动」而全部丢弃。
-        var markRunning = store.save(runningSnapshot.entries(), runningSnapshot.total(),
-            runningSnapshot.previousTotal()).then();
+        var markRunning = Mono.defer(store::load).flatMap(current -> {
+            var entries = new ArrayList<>(current.entries());
+            replaceInList(entries, started);
+            return store.save(entries, StudentCountStore.sumOf(entries),
+                current.previousTotal(), current.computedAt());
+        }).then();
 
         var queries = List.of(
             entry.school() + " 在校生 人数",
-            entry.school() + " 学校简介 现有在校学生",
-            entry.school() + " 招生简章 在校生");
+            entry.school() + " 学校简介 在校学生");
 
         return markRunning
             .then(Mono.defer(() -> web.search(queries.get(0))))
-            .flatMap(hits -> {
-                if (hits.isEmpty()) {
-                    return web.search(queries.get(1));
-                }
-                return Mono.just(hits);
-            })
-            .flatMap(hits -> {
-                if (hits.isEmpty()) {
-                    return web.search(queries.get(2));
-                }
-                return Mono.just(hits);
-            })
+            .flatMap(hits -> hits.size() < 4
+                ? Mono.defer(() -> web.search(queries.get(1)))
+                    .map(more -> WebSearchClient.mergeHits(hits, more))
+                    .onErrorReturn(hits)
+                : Mono.just(hits))
             .flatMap(hits -> {
                 if (hits.isEmpty()) {
                     return Mono.just(new AiStudentCountExtractor.Extraction(null, "", "", "",
@@ -305,21 +419,28 @@ public class StudentCountService {
             })
             .flatMap(extracted -> {
                 if (!extracted.found()) {
-                    var done = started.with("NEEDS_MANUAL", 0, "", "", "", false,
-                        extracted.basis().isEmpty() ? "未检索到可引用数据" : extracted.basis(),
-                        started.attempts(), null, "");
-                    return commitWhenUnchanged(done);
+                    String basis = extracted.basis().isEmpty() ? "未检索到可引用数据" : extracted.basis();
+                    var done = new Entry(started.school(), entry.count(), started.mode(),
+                        "NEEDS_MANUAL",
+                        entry.count() > 0 ? started.sourceTitle() : "",
+                        entry.count() > 0 ? started.sourceUrl() : "",
+                        entry.count() > 0 ? started.sourceDate() : "",
+                        entry.count() > 0 && started.estimated(), basis,
+                        started.attempts(), "", Instant.now().toString(), "");
+                    return commitWhenUnchanged(done, false);
                 }
-                var done = started.with(extracted.estimated() ? "ESTIMATED" : "DONE",
-                    extracted.count(), extracted.sourceTitle(), extracted.sourceUrl(),
-                    extracted.sourceDate(), extracted.estimated(), extracted.basis(),
-                    started.attempts(), null, "");
-                return commitWhenUnchanged(done);
+                var done = new Entry(started.school(), extracted.count(), started.mode(),
+                    extracted.estimated() ? "ESTIMATED" : "DONE",
+                    extracted.sourceTitle(), extracted.sourceUrl(), extracted.sourceDate(),
+                    extracted.estimated(), extracted.basis(), started.attempts(), "",
+                    Instant.now().toString(), "");
+                return commitWhenUnchanged(done, true);
             })
-            .onErrorResume(error -> fail(snapshot, entry, config, shorten(error.toString())));
+            .timeout(Duration.ofSeconds(110))
+            .onErrorResume(error -> fail(config, started, shorten(error.toString())));
     }
 
-    /** 取前 4 条结果的摘要 + 其中 3 个官网/政府/公众号页面的正文片段。 */
+    /** 取前 4 条结果的标题/摘要 + 最多 4 个非聚合页面的正文片段（并发 3 路，缩短等待）。 */
     private Mono<String> collectEvidence(List<Hit> hits, String school) {
         var builder = new StringBuilder();
         for (int i = 0; i < Math.min(4, hits.size()); i++) {
@@ -329,23 +450,27 @@ public class StudentCountService {
                 .append("摘要：").append(hit.snippet()).append('\n');
         }
         var fetchable = hits.stream()
-            .filter(h -> h.url().contains("edu.cn") || h.url().contains("gov.cn")
-                || h.url().contains("mp.weixin.qq.com") || h.url().contains("wfu.edu.cn"))
-            .limit(3)
+            .map(Hit::url)
+            .filter(WebSearchClient::isSafe)
+            .filter(u -> {
+                String lower = u.toLowerCase();
+                return !lower.contains("zhidao.baidu.com") && !lower.contains("video")
+                    && !lower.contains("bilibili.com") && !lower.contains("douyin.com");
+            })
+            .limit(4)
             .toList();
-        return Mono.just(fetchable)
-            .flatMapMany(flux -> reactor.core.publisher.Flux.fromIterable(flux))
-            .concatMap(hit -> web.fetchExcerpt(hit.url(), school)
-                .map(text -> {
-                    if (text.isEmpty()) {
-                        return "";
-                    }
-                    return "\n正文：" + hit.title() + "\n链接：" + hit.url() + "\n" + text + "\n";
-                }))
+        if (fetchable.isEmpty()) {
+            return Mono.just(builder.toString());
+        }
+        return Flux.fromIterable(fetchable)
+            .flatMap(url -> web.fetchExcerpt(url, school)
+                .timeout(Duration.ofSeconds(10))
+                .map(text -> text.isEmpty() ? "" : "\n正文：\n链接：" + url + "\n" + text + "\n")
+                .onErrorReturn(""), 3)
             .collectList()
             .map(parts -> {
                 for (String part : parts) {
-                    if (part != null && !part.isEmpty()) {
+                    if (!part.isEmpty()) {
                         builder.append(part);
                     }
                 }
@@ -353,49 +478,58 @@ public class StudentCountService {
             });
     }
 
-    /** 只在当前任务仍是我这条（未被管理员改动）时提交，避免覆盖人工修改。 */
-    private Mono<Void> commitWhenUnchanged(Entry done) {
-        return store.load().flatMap(current -> {
-            var now = current.entries().stream()
-                .filter(e -> StudentCountStore.normalize(e.school())
-                    .equals(StudentCountStore.normalize(done.school())))
-                .findFirst().orElse(null);
+    /** 只在当前记录仍是 RUNNING 时提交，避免覆盖管理员中途手工改数。 */
+    private Mono<Void> commitWhenUnchanged(Entry done, boolean touchComputedAt) {
+        return Mono.defer(store::load).flatMap(current -> {
+            var entries = new ArrayList<>(current.entries());
+            var now = findEntry(entries, StudentCountStore.normalize(done.school()));
             if (now == null || !"RUNNING".equals(now.status())) {
                 return Mono.empty();
             }
-            var entries = new ArrayList<>(current.entries());
-            entries.set(entries.indexOf(now), done);
+            replaceInList(entries, done);
             long total = StudentCountStore.sumOf(entries);
-            // 只有真正算出新值才推进 previousTotal；NEEDS_MANUAL 不改变首屏数字
-            long previous = done.count() > 0 ? current.total() : current.previousTotal();
-            return store.save(entries, total, previous).then();
-        }).then();
+            long previous = total != current.total() ? current.total() : current.previousTotal();
+            String computedAt = touchComputedAt && done.count() > 0
+                ? Instant.now().toString() : current.computedAt();
+            return store.save(entries, total, previous, computedAt).then();
+        });
     }
 
-    private Mono<Void> fail(Snapshot snapshot, Entry entry, BasicConfig config, String reason) {
-        var next = nextRetryAt(config);
-        var failed = entry.with("FAILED", 0, "", "", "", false, "",
-            entry.attempts() + 1, next, shorten(reason));
-        return store.save(replaceEntries(snapshot, failed), snapshot.total(), snapshot.previousTotal())
-            .then();
+    /** 失败保留原有人数、来源与当前总数，只更新状态、失败原因和下次重试时间。 */
+    private Mono<Void> fail(BasicConfig config, Entry failedBase, String reason) {
+        return Mono.defer(store::load).flatMap(current -> {
+            var entries = new ArrayList<>(current.entries());
+            String key = StudentCountStore.normalize(failedBase.school());
+            Entry live = findEntry(entries, key);
+            if (live != null && !"RUNNING".equals(live.status()) && !"PENDING".equals(live.status())) {
+                return Mono.empty();
+            }
+            var base = live != null ? live : failedBase;
+            var failed = new Entry(base.school(), base.count(), base.mode(), "FAILED",
+                base.sourceTitle(), base.sourceUrl(), base.sourceDate(), base.estimated(),
+                base.basis(), Math.max(failedBase.attempts(), base.attempts()),
+                nextRetryAt(config).toString(), Instant.now().toString(), shorten(reason));
+            replaceInList(entries, failed);
+            long total = StudentCountStore.sumOf(entries);
+            return store.save(entries, total, current.previousTotal(), current.computedAt()).then();
+        });
     }
 
-    private static Snapshot replace(Snapshot snapshot, Entry entry) {
-        return new Snapshot(replaceEntries(snapshot, entry), snapshot.total(),
-            snapshot.previousTotal(), snapshot.computedAt());
-    }
-
-    private static List<Entry> replaceEntries(Snapshot snapshot, Entry entry) {
-        var entries = new ArrayList<>(snapshot.entries());
-        var key = StudentCountStore.normalize(entry.school());
+    private static void replaceInList(List<Entry> entries, Entry replacement) {
+        String key = StudentCountStore.normalize(replacement.school());
         for (int i = 0; i < entries.size(); i++) {
             if (key.equals(StudentCountStore.normalize(entries.get(i).school()))) {
-                entries.set(i, entry);
-                return entries;
+                entries.set(i, replacement);
+                return;
             }
         }
-        entries.add(entry);
-        return entries;
+        entries.add(replacement);
+    }
+
+    private static Entry findEntry(List<Entry> entries, String normalizedKey) {
+        return entries.stream()
+            .filter(e -> normalizedKey.equals(StudentCountStore.normalize(e.school())))
+            .findFirst().orElse(null);
     }
 
     private Instant nextRetryAt(BasicConfig config) {
@@ -409,7 +543,7 @@ public class StudentCountService {
         return next.toInstant();
     }
 
-    /** 管理员手工改数：mode=manual 锁定；mode=ai 则重新允许检索但保留当前值。 */
+    /** 管理员手工改数：mode=manual 锁定；mode=ai 则保留当前值并允许后续重算。 */
     public Mono<Map<String, Object>> update(String school, int count, String mode,
                                             String title, String url, String date) {
         var key = StudentCountStore.normalize(school);
@@ -422,22 +556,17 @@ public class StudentCountService {
         var safeMode = "ai".equals(mode) ? "ai" : "manual";
         return store.load().flatMap(snapshot -> {
             var entries = new ArrayList<>(snapshot.entries());
-            var found = entries.stream()
-                .filter(e -> key.equals(StudentCountStore.normalize(e.school())))
-                .findFirst().orElse(null);
-            var status = count > 0 ? (safeMode.equals("manual") ? "DONE" : "DONE") : "NEEDS_MANUAL";
+            var found = findEntry(entries, key);
+            var status = count > 0 ? "DONE" : "NEEDS_MANUAL";
             var entry = new Entry(found == null ? school : found.school(), count, safeMode, status,
                 title == null ? "" : title.trim(), url == null ? "" : url.trim(),
                 date == null ? "" : date.trim(), false, "", 0, "", Instant.now().toString(), "");
-            if (found == null) {
-                entries.add(entry);
-            } else {
-                entries.set(entries.indexOf(found), entry);
-            }
+            replaceInList(entries, entry);
             long total = StudentCountStore.sumOf(entries);
-            long previous = count > 0 ? snapshot.total() : snapshot.previousTotal();
-            return store.save(entries, total, previous)
-                .then(Mono.just(result(school, true, "DONE",
+            long previous = total != snapshot.total() ? snapshot.total() : snapshot.previousTotal();
+            String computedAt = count > 0 ? Instant.now().toString() : snapshot.computedAt();
+            return store.save(entries, total, previous, computedAt)
+                .then(Mono.just(result(school, true, status,
                     safeMode.equals("manual") ? "已保存，AI 不会再覆盖这所学校"
                         : "已保存，AI 模式会在下个计算周期更新")));
         });
@@ -471,12 +600,16 @@ public class StudentCountService {
         });
     }
 
-    /** 后台任务表：含失败原因与下次重试。 */
+    /** 后台任务表：含当前首屏总人数、上次成功计算时间、失败原因与下次重试。 */
     public Mono<Map<String, Object>> tasks() {
         return settingConfigMember.getBasicConfig().flatMap(config ->
             store.load().map(snapshot -> {
                 var map = new LinkedHashMap<String, Object>();
                 map.put("enabled", config.isStudentCountEnabled());
+                map.put("aiEnabled", config.isStudentCountAiEnabled());
+                map.put("total", snapshot.total());
+                map.put("previousTotal", snapshot.previousTotal());
+                map.put("computedAt", snapshot.computedAt());
                 map.put("retryAt", String.format("%02d:%02d",
                     config.effectiveStudentCountRetryHour(),
                     config.effectiveStudentCountRetryMinute()));
@@ -521,10 +654,6 @@ public class StudentCountService {
         return message.length() > MAX_ERROR_LENGTH ? message.substring(0, MAX_ERROR_LENGTH) : message;
     }
 
-    /**
-     * 判断重算任务是否到期。空值视为立即到期；脏的 nextRunAt 也按到期处理，
-     * 避免一条坏数据让整条 AI 重算队列永久停摆。
-     */
     private static boolean isDue(String nextRunAt, Instant now) {
         if (nextRunAt == null || nextRunAt.isEmpty()) {
             return true;
