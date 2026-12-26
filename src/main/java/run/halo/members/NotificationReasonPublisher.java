@@ -56,7 +56,7 @@ public class NotificationReasonPublisher {
      * 通知发布超时上限。通知中心卡住时不能让异步线程无限 pending，
      * 与 {@code MemberWithdrawEndpoint#NOTIFY_TIMEOUT} 保持同一口径。
      */
-    private static final Duration NOTIFY_TIMEOUT = Duration.ofSeconds(10);
+    private static final Duration NOTIFY_TIMEOUT = Duration.ofSeconds(35); // 必须 > 内层 SMTP 的 25s，否则发信没完成就被外层掐断
 
     private final ExtensionClient client;
     private final MemberDirectMailService memberDirectMailService;
@@ -299,7 +299,9 @@ public class NotificationReasonPublisher {
                 .description(spec.getDescription() != null ? spec.getDescription() : "")
                 .build();
             memberDirectMailService.send(ADMIN_MEMBER_SUBMIT, ReasonDataConverter.toAttributeMap(attributes), adminEmail)
-                .timeout(NOTIFY_TIMEOUT).block();
+                .timeout(NOTIFY_TIMEOUT)
+                .doOnError(err -> log.warn("成员邮件发送失败（异步，不影响主流程）: {}", err.toString()))
+                .subscribe();
         }
 
         @Builder
@@ -339,7 +341,9 @@ public class NotificationReasonPublisher {
                 .memberUrl(url)
                 .build();
             memberDirectMailService.send(USER_MEMBER_SUBMIT, ReasonDataConverter.toAttributeMap(attributes), email)
-                .timeout(NOTIFY_TIMEOUT).block();
+                .timeout(NOTIFY_TIMEOUT)
+                .doOnError(err -> log.warn("成员邮件发送失败（异步，不影响主流程）: {}", err.toString()))
+                .subscribe();
         }
 
         @Builder
@@ -360,22 +364,31 @@ public class NotificationReasonPublisher {
 
         /**
          * 申请时没填好友链接（qm.qq.com）的新成员：审核通过邮件里多一枚「补全好友链接」按钮，
-         * 指向一次性认领页 /claim?token=...。已有 qm 链接的成员不发按钮，也不生成令牌。
+         * 指向一次性认领页 /claim?token=...（上传二维码或手填链接，落库后即为主链接）。
+         * 已有 qm 链接的成员不发按钮，也不生成令牌。
          */
         public void publishReasonBy(Member member, String email) {
+            var spec = member.getSpec();
+            if (StringUtils.isNotBlank(spec.getQqFriendLink())) {
+                sendMail(member, email, null);
+                return;
+            }
+            claimTokenService.generateToken(member.getMetadata().getName(), null)
+                .doOnNext(token -> sendMail(member, email, token))
+                .onErrorResume(error -> {
+                    log.warn("生成补全链接令牌失败，审核通过邮件不带补全按钮: {}", error.toString());
+                    sendMail(member, email, null);
+                    return Mono.empty();
+                })
+                .subscribe();
+        }
+
+        private void sendMail(Member member, String email, String claimToken) {
             var annotations = MetadataUtil.nullSafeAnnotations(member);
             String reviewDescription = annotations.get(REVIEW_DESCRIPTION);
             String url = externalLinkProcessor.processLink("/members");
             var spec = member.getSpec();
 
-            String claimToken = null;
-            if (StringUtils.isBlank(spec.getQqFriendLink())) {
-                try {
-                    claimToken = claimTokenService.generateToken(member.getMetadata().getName(), null).block();
-                } catch (Exception error) {
-                    log.warn("生成补全链接令牌失败，审核通过邮件不带补全按钮: {}", error.toString());
-                }
-            }
             String claimUrl = StringUtils.isBlank(claimToken)
                 ? ""
                 : externalLinkProcessor.processLink("/claim?token=" + claimToken);
@@ -394,7 +407,7 @@ public class NotificationReasonPublisher {
                 .title(spec.getDisplayName())
                 .url(url)
                 .build();
-                
+
             var attributes = ReviewSubmitReasonData.builder()
                 .email(email)
                 .displayName(spec.getDisplayName())
@@ -410,11 +423,15 @@ public class NotificationReasonPublisher {
                 成员 ID 用 metadata.name，前端卡片上的 data-member-id 就是它。 */
                 .badgeUrl(url + "?badge=" + member.getMetadata().getName() + "&share=1")
                 .joinedAt(joinedDate(member))
+                /* 审核通过邮件里的「补全好友链接」按钮：模板用 [(${claimButtonHtml})] 占位，
+                   空串时等同没有这枚按钮（轻量渲染器不支持 th:if，条件在代码里算好） */
                 .claimButtonHtml(claimButtonHtml)
                 .claimUrlText(claimUrlText)
                 .build();
             memberDirectMailService.send(REVIEW_MEMBER_SUBMIT, ReasonDataConverter.toAttributeMap(attributes), email)
-                .timeout(NOTIFY_TIMEOUT).block();
+                .timeout(NOTIFY_TIMEOUT)
+                .doOnError(err -> log.warn("成员邮件发送失败（异步，不影响主流程）: {}", err.toString()))
+                .subscribe();
         }
 
         /** 加入时间：优先成员自己的 joinedAt，没有就退回创建时间，统一按北京时日收起 */
@@ -471,7 +488,9 @@ public class NotificationReasonPublisher {
                 .memberUrl(url)
                 .build();
             memberDirectMailService.send(REVIEW_MEMBER_REJECT, ReasonDataConverter.toAttributeMap(attributes), email)
-                .timeout(NOTIFY_TIMEOUT).block();
+                .timeout(NOTIFY_TIMEOUT)
+                .doOnError(err -> log.warn("成员邮件发送失败（异步，不影响主流程）: {}", err.toString()))
+                .subscribe();
         }
 
         @Builder
@@ -514,7 +533,9 @@ public class NotificationReasonPublisher {
                 .memberUrl(url)
                 .build();
             memberDirectMailService.send(REVIEW_MEMBER_OFFLINE, ReasonDataConverter.toAttributeMap(attributes), email)
-                .timeout(NOTIFY_TIMEOUT).block();
+                .timeout(NOTIFY_TIMEOUT)
+                .doOnError(err -> log.warn("成员邮件发送失败（异步，不影响主流程）: {}", err.toString()))
+                .subscribe();
         }
 
         @Builder

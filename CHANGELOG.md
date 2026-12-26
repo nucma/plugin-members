@@ -1,20 +1,253 @@
 # 更新日志
 
-## 0.0.76（2026-12-26）· 官方直通密码 + QQ 兜底链接统一输出 + 新成员默认无认证标与三栏管理
-- 【中】合入 cqxql 0.0.96–0.0.98 真功能：后台「设置 → 验证策略」新增 `officialApplyCode` 官方直通密码（默认留空关闭，4–24 位区分大小写）；在申请表图形码框填入该密码提交即签发 2 分钟有效、绑定 QQ 的一次性票据（`OfficialApplyBypass`），免邮箱码直接建 `APPROVED` 成员并走审核通过邮件发往 `<QQ>@qq.com`。密码只存服务端 ConfigMap、常量时间比对、不下发公开 `/config`，填错按普通图形码报错；直通不占待审核容量，保留字段校验、重复检测与 IP 限流。申请 widget 同步放开 24 位输入并保留大小写（普通图形码服务端仍忽略大小写），命中直通时直接原地切到成功卡。
-- 【中】QQ 兜底链接统一由插件生成：新增 `QqContactLinks` 与 `MemberVo.contactUrl` / `contactMobileUrl` / `contactPcUrl` / `contactFallback`，手机端 `ti.qq.com`、电脑端 NTQQ 协议，主链接仍优先且不写回 `spec.qqFriendLink`；匿名公开 API 同步输出计算字段并保持 `spec.qq` 脱敏；成员缓存指纹补入 QQ 与完整链接，后台改号/换链后前台缓存立即失效。与主题 `0.2.50` 的 `PluginMembers >= 0.0.96` 读取口径对接完成。
-- 【小】新申请成员默认 `spec.verified = false`，审核通过后也不自动带「已认证」徽标（存量成员与后台全局开关不变）；后台「认证标识」管理页按前台实际显示分「黑金标 / 普通标 / 没有标」三栏，带各栏人数、分类内搜索与批量设标，JSON Patch 统一 `add` 写法。
-- 【小】后台「认领链接管理 → 信息不完善的成员」新增「链接类型」筛选（全部未填主链接 / QQ 兜底可跳 / 无 QQ 无链接）与「链接类型 / 前台表现」列；`members/-/incomplete` 接口新增 `contactMode` 与 `contactMobileUrl` / `contactPcUrl` 字段并支持 `?type=` 参数，全选、生成与邮件分发只作用于当前筛出分组。
-- 【小】保留 main 0.0.60–0.0.75 全部安全与发信修复（10s 发码超时、XFF 限流、去 OGNL 轻量渲染、`[($...)]` 三元兼容、审核邮件补全按钮），未取 cqxql 分支的超时与模板兼容回退。新增 `OfficialApplyBypassTest` / `QqContactLinksTest` / `MemberClaimAdminIncompleteTypeTest` 与公开 API 回归测试。
 
-## 0.0.75（2026-12-26）· 申请弹窗波浪转场 + 审核通过邮件补全好友链接
-- 【中】合入 cqxql 申请弹窗的两项真功能：接入官方 `distortion-waves` 波浪转场（申请表单→邮箱验证、返回修改与提交成功反馈的卡片高度同步收拢/展开，修正快照黑框与验证码格比例）；审核通过邮件对未填 QQ 好友链接的新成员自动生成一次性认领令牌并附「补全好友链接」按钮，已有链接的成员不生成也不带按钮。
-- 【小】保留 main 0.0.60–0.0.74 全部安全与发信修复（XFF 限流、去 OGNL 轻量渲染、`[($...)]` 三元兼容、10s 通知超时与异步发送），未取 cqxql 分支的回退。
-- 【小】验证：`gradlew test` 全绿；新增 `ReviewMemberSubmitClaimButtonTest` 与补全按钮占位符渲染回归测试。
+## 0.0.106 · 2026-12-27（PluginMembers 0.0.106：QQ 手机兜底改为本站短链 /q/{qq} 与精简资料卡唤起参数）
 
-## 0.0.74（2026-12-15）· 根治申请邮件 502（去 OGNL）
-- 【中】根治验证码/通知邮件 502：运行时缺 `ognl` jar 时 Thymeleaf `TemplateEngine.process` 抛 `NoClassDefFoundError` 卡住发信。改为插件自研轻量模板渲染（处理本项目模板用到的内联变量、三元、`th:href/text`），去掉 Thymeleaf/OGNL 依赖。协作者原实现漏处理模板 HTML 里的 `[($...)]` 无花括号三元，这里补上并加回归测试「渲染后不残留任何模板占位符」。
-- 【小】验证：`gradlew test` 247/247 全过。
+*影响面：未填 `qqFriendLink` 主链接成员的手机 `contactMobileUrl` / `contactUrl` 兜底地址改为 `https://nucma.cn/q/<QQ>`（302 跳官方 `ti.qq.com` 资料卡中转页），二维码从 v8（49×49）降至 v2（25×25）；已填主链接成员与 PC 端 `tencent://` 唤起逻辑不变。*
+- 【中】新增 `QqJumpController`（`GET /q/{qq}`）：校验 5–12 位纯数字后 `302 Found` 到标准编码的 `ti.qq.com/open_qq/index2.html`（内层 `mqqapi://userprofile/friend_profile_card?src_type=web&version=1.0&uin=<QQ>`，去除 `source=2`，真机验证可拉起），`Cache-Control: no-cache`；非法 QQ 固定回落 `/members`，无开放重定向。
+- 【中】`QqContactLinks`：`MOBILE_FALLBACK_PREFIX` 改为 `https://nucma.cn/q/`；新增 `MOBILE_LAUNCH_TARGET_PREFIX` 与 `mobileLaunchTarget(String)`；`mobileFallbackForQq` 返回短链；`qqFriendLink` 主链接优先规则不变。
+- 【小】测试与版本：更新 `QqContactLinksTest`、`MemberPublicEndpointTest`，新增 `QqJumpControllerTest`（302 目标解码与非法参数回落）；版本号 `0.0.105` → `0.0.106`（`build.gradle`、`plugin.yaml`、`ui/package.json`）。
+
+## 0.0.105 · 2026-12-26（修复首页「服务人数 / 覆盖在校生」重算不更新与失败清零问题）
+
+*影响面：首页 `.nh-service-users` 读取的 `student-stats` 数据源恢复真实可更新；「覆盖在校生」面板新增当前合计人数与上次成功计算时间、新增学校立即计算入口；搜不到或失败不再清零原人数；`computedAt` 仅在真正算出人数时推进。*
+- 【高】修复 `@Scheduled` 在插件 Spring 容器从未生效（缺 `@EnableScheduling`）导致「全部重算」只入队不执行：`StudentCountService` 移除 `@Scheduled`，改由 `@PostConstruct` / `@PreDestroy` 管理的守护 `ScheduledExecutorService` 兜底巡检（插件热升级自动启停），手动操作立即唤醒队列连续消费（不再每分钟一所）。
+- 【高】单校「重算」不再被全局 `running` 锁一刀切阻塞：改为按学校维度 `activeSchools` 去重并发控制，不受其它学校后台重算影响；手动重算同步跑完并返回真实结果；`forceEnqueue` 保留原有 `mode`（人工锁定项重算后仍是 manual）。
+- 【高】失败 / `NEEDS_MANUAL` 保留原 `count`、原来源与原总数（原逻辑把 `count` 写 0 导致 `sumOf` 扣掉该校人数）；`total` 变化才推进 `previousTotal`；队列状态写入用 `store.save(..., computedAt)` 重载不刷新 `computedAt`。单校运行与失败回写均增加超时与延迟 `store.load` 保护。
+- 【高】`WebSearchClient` 重写检索源：不再用被验证码拦截的搜狗与直接丢弃跳转链接的解析。改为 360 搜索 `data-mdurl` 直链优先（过滤 `*.so.com` / `*.360.com` / `bing.com` / 抖音快手B站优酷 / 知道贴吧等无关或低质域名），不足时补充百度（优先读结果容器 `mu` 直链省掉跳转请求，其余 `baidu.com/link` 取首跳 302 `Location` 或 JS 跳转地址，禁自动跟随、做公网 SSRF 校验）。修复 URI 字符串二次编码导致中文查询词被当成 `%E9...` 字面量的问题（统一传 `URI` 对象），补齐完整浏览器请求头与页面正常重定向跟随、空响应体防空指针保护；支持 GBK/GB2312 解码与相关性排序；首组关键词不足 4 条时用第二组关键词补搜合并去重，正文最多并发抓 4 页。
+- 【小】`AiStudentCountExtractor`：`count` 兼容数字字符串（如 `"3,600"`）；来源 URL 白名单比对忽略 `http/https` 与末尾斜杠差异（仍只接受检索命中链接）。
+- 【小】后台 `StudentCountPanel.vue`：新增「当前首页服务人数合计 / 上次成功计算」概览条、失败原因展示、底部「输入学校 → 新增并立即计算」输入框；8 秒轮询刷新任务状态，草稿按 `school` 隔离不被轮询覆盖，修复按索引错位与成功/失败 Toast 误判；`tasks` 接口返回 `total` / `computedAt` / `aiEnabled`。
+- 【小】新增 `WebSearchClientTest`、`AiStudentCountExtractorTest` 与 `StudentCountServiceTest` 多组不清零与免调度用例（全量 258 个单测通过）；版本号 `0.0.103` → `0.0.105`。
+
+## 0.0.103 · 2026-12-26（图形验证码框默认限 4 位，前两位命中直通密码前缀自动放开长度）
+
+*影响面：申请弹窗 `#ma-captchaCode` 默认 `maxlength=4`；`POST /membersubmits/-/captcha` 响应新增 `officialPrefix`（仅当后台 `officialApplyCode` 为合法 4–24 位时返回其前 2 个字符，否则为空串）。*
+- 【中】`OfficialApplyBypass` 新增 `prefixOf(String)` 统一计算前缀（trim 后长度 4–24 才返回 `substring(0,2)`）；`MemberEndpoint.CaptchaResponse` 增加第 4 个字段 `officialPrefix`，由 `issueCaptcha` 返回（接口原本已带 `Cache-Control: no-store`）。完整密码仍只留在服务端比对，公开响应不含完整密码。
+- 【中】`member-apply-widget.iife.js`：新增 `syncCaptchaMaxLength`（监听 `input`）：默认 4 位上限；输入满 2 位且 `value.slice(0,2) === officialPrefix`（区分大小写）时放开到 `maxlength=24`；删回不足 2 位或前两位不再匹配时收回 4 位并把多余字符截回 4 位。新增 `handleCaptchaPaste` 接管粘贴，防止浏览器先按 4 位截断把粘贴的完整直通密码剪短。换图、提交清空验证码框时同步重置回 4 位。
+
+## 0.0.102 · 2026-12-26（申请加入成员弹窗防误触：仅右上角 X 可关闭）
+
+*影响面：前台「申请加入成员」弹窗（`#memberApplyModal`）不再响应遮罩点击关闭与 Esc 键关闭；已打开中的弹窗只能点右上角 X 关闭。提交成功后的倒计时自动关闭与成功页「立即关闭」保持不变。*
+- 【中】`widget/src/member-apply-widget.iife.js`：移除 `#memberApplyModal` 容器上的 `onclick="if(event.target===this)MemberApplyWidget.close()"` 遮罩点击关闭，点击弹窗外任意位置均不会关闭弹窗。
+- 【小】删除 `document` 级 `keydown` 中按 `Escape` 调用 `MemberApplyWidget.close()` 的监听，并移除表单内已隐藏「取消」按钮上的内联关闭事件。按右上角 X 仍走原有退场动画并恢复 `body` 滚动锁。
+
+## 0.0.101 · 2026-12-26（成员分组标签支持后台固定前置 + 按访客 IP 归属地优先排序，内置离线 IPv4 库）
+
+*影响面：`/members` 页面输出的 `allGroups`（及非筛选态 `groups`）顺序变为「固定前置分组 → IP 归属地匹配分组 → 其余默认顺序」；下方分组区块与标签栏共用该顺序。jar 内置约 10.5MB 的 IPv4 离线 IP 库，包体增至约 12.8MB。*
+- 【中】新增 `service/IpRegionLocator`：不再依赖境外 `ip-api.com`（国内访问不稳、按服务端 IP 45 次/分钟限流导致电脑端/IPv4 大量识别失败）。分层查询：
+  - IPv4 首选随包内置 `ip2region.xdb`（`org.lionsoul:ip2region:2.7.0`，全内存查询，本地微秒级、不限流、无需外网）；
+  - IPv4 离线库未收录时依次回退国内太平洋 `pconline`（GBK JSON）与 `ipwho.is`；
+  - IPv6 公网走 `ipwho.is`（`lang=zh-CN` 返回中文省市，支持 IPv6）；所有在线结果均校验返回 IP 与请求 IP 一致，防止兜底接口返回服务器自身 IP。
+  - 私网/回环/链路本地/CGNAT/文档测试段 IP 不查；成功缓存 24h、失败缓存 3 分钟；异常与超时（总超时 4s）一律回 `Optional.empty()`，页面回退普通排序。
+- 【中】新增 `finders/MemberGroupOrderer`：纯函数排序。先按后台 `pinnedGroupNames` 顺序放固定前置分组（匹配显示名或分组标识，去重），再按 IP 城市短关键词匹配分组显示名（无城市分组命中再回退省份关键词），其余分组保持原有相对顺序，不改缓存原列表。
+- 【小】`settings.yaml` `display` 组新增 `pinnedGroupNames`（textarea，中英文逗号/顿号/分号/换行分隔）与 `ipRegionGroupFirst`（checkbox，默认 `true`）；`SettingConfigMember` / `SettingConfigMemberImpl` 同步字段、合并逻辑与 `effectivePinnedGroupList()` / `effectiveIpRegionGroupFirst()`。
+- 【小】`MemberController` 注入配置与 `IpRegionLocator`，用 `RequestUtils.getClientIP` 取可信客户端 IP，渲染前对分组列表排序；新增 `MemberGroupOrdererTest` / `IpRegionLocatorTest`（含离线库实测重庆与江苏 IP、后缀规整、私网拦截），更新 `MemberControllerTest` 与 `SettingConfigMemberImplTest`。
+
+## 0.0.99 · 2026-12-26（移除成员关系网全部产物：前端数据源/后台关联配置页/AI 关联分析与配置组/MCP 工具）
+
+*影响面：公开 `/school-affinity*`、`/manual-links`、`/school-groups` 接口全部下线；后台「关联配置」页与「成员列表 → 关联配置」按钮移除；插件「设置 → 关系网分析」组移除；MCP 工具 `analyze_school_affinity` 移除。覆盖在校生统计保留并继续工作。*
+- 【中】后端删除关系网类 15 个：`SchoolAffinityEndpoint`、`ManualLinkEndpoint`、`SchoolGroupEndpoint` 与 `AffinityCacheStore` / `AffinityOverlayStore` / `AffinityIncrementalService` / `AffinityRefresher` / `AiSchoolAffinityService` / `ManualLinkStore` / `SchoolAffinityService` / `AiSchoolDictService` / `SchoolDictRefresher` / `SchoolDictService` / `SchoolDictStore` / `SchoolGroupStore`。
+- 【中】设置与配置合并：`settings.yaml` 删除 `affinity`（关系网分析）组；`SettingConfigMember` / `SettingConfigMemberImpl` 删除 `AffinityGroupConfig` 与 `BasicConfig` 中全部 affinity 字段与 effective 方法。
+- 【小】MCP 清理：`MemberMcpStatisticsProvider` 移除 `analyze_school_affinity` 工具及其依赖注入；`MemberMcpConfiguration` 同步精简；清理其余 5 个 MCP Provider 中无用的 `SchoolAffinityService` import。
+- 【小】共用逻辑保留：「成员 → 学校」解析 `AffinitySchoolResolver` 精简后留给 `StudentCountService` 复用；`MemberSchoolChangedEvent` 与学校跟踪注解保留（仅用于触发覆盖在校生统计更新），注释去除关系网表述。
+- 【小】后台 UI：删除 `ManualLinks.vue` 与 `SchoolGroupsPanel.vue`，移除 `/members/links` 路由、`MemberList.vue` 的「关联配置」按钮与 manual-links / school-groups / school-affinity API 客户端；`StudentCountPanel.vue`（覆盖在校生管理）迁移至「成员列表」页底部，用 `useUiPermissions().can('plugin:members:manage')` 控制挂载。删除 `AiSchoolAffinityServiceTest` / `SchoolDictStoreTest`，更新 `MemberMcpToolProviderTest` 与 `SettingConfigMemberImplTest`。
+## 0.0.98（2026-12-26）· 官方直通密码免邮箱码自动通过 + 新成员默认无认证标 + 认证标识管理三栏分类
+
+- **官方直通密码（后台 → 设置 → 验证策略 → `officialApplyCode`）**：默认留空关闭；设 4–24 位区分大小写密码后，在申请表图形验证码输入框填入该密码提交，后端不发邮箱验证码、直接创建 `APPROVED` 成员并打上 `REVIEW_NOTIFICATION_PENDING` 走既有「审核通过」邮件模板发往 `<QQ>@qq.com`。安全设计：密码仅存服务端 ConfigMap、常量时间比对、绝不暴露于公开 `/config` 或前端；匹配成功只签发 2 分钟有效、绑定 QQ 的一次性票据（`OfficialApplyBypass`），提交接口消费票据后才免邮箱码；票据优先于邮箱验证码开关，且跳过待审核容量上限但保留字段校验与重复检测；填错不暴露密码功能，只按普通图形码报错；接口原有 IP 限流与安全检查不变。前端直通提交不播邮箱页波浪，直接原地切到绿色「申请提交成功」卡并显示已发往邮箱，清空密码输入框。
+- **新申请成员默认不显示「已认证」徽标**：`MemberServiceImpl.createMember` 新建表单成员时写入 `spec.verified = false`，审核通过后也不自动带徽标；存量成员与后台全局开关不动，管理员可在「认证标识」页随时开启。
+- **后台「认证标识」管理页按前台实际显示效果分三栏**：「黑金标 / 普通标 / 没有标」互斥标签页（带各栏人数、彩色圆点区分、分类内搜索），批量操作改为「设为黑金标 / 普通标 / 没有标」作用于当前分类与搜索结果，JSON Patch 统一 `add` 写法避免路径不存在 500。
+- 一并包含此前未推送的 `0.0.96–0.0.97` 内容：插件统一生成成员 QQ 兜底链接（`MemberVo` 新增 `contactUrl` / `contactMobileUrl` / `contactPcUrl` / `contactFallback`，公开 API 同步输出且不泄露 `spec.qq`）；后台「认领链接管理 → 信息不完善的成员」新增链接类型筛选（QQ 兜底可跳 / 无 QQ 无链接）与本组批量操作；成员缓存指纹补入 QQ 与完整链接。
+
+## 0.0.97（2026-12-26）· 成员好友兜底链接收归插件统一生成（手机 ti.qq.com / 电脑 NTQQ 协议）
+
+- 新增 `QqContactLinks` 工具与 `MemberVo` 计算字段 `contactUrl` / `contactMobileUrl` / `contactPcUrl` / `contactFallback`：有 `qm.qq.com` 主链接永远优先；成员只填了 QQ 号时，手机端自动给出 `https://ti.qq.com/open_qq/index2.html?url=mqqapi://…uin=<QQ>`，电脑端给出 `tencent://ntqq-open?subCmd=profile&action=openMiniBuddyProfile…`，无需把兜底链接写进数据库。
+- 不污染 `spec.qqFriendLink`：该字段继续只存用户上传/手填的 `qm.qq.com` 链接，`QqLinkUtils` 校验、「补全好友链接」邮件、认领页与 MCP 的 `hasFriendLink` 判定逻辑完全不变。
+- 匿名公开 API（`MemberPublicEndpoint.toPublicView`）同样输出算好的 `contactUrl` / `contactMobileUrl` / `contactPcUrl` / `contactFallback`，`spec.qq` 仍按原规则保持 `null` 脱敏。
+- `MemberFinderImpl.visibleFingerprint` 补入 `spec.qq` 与完整 `qqFriendLink`：后台修改成员 QQ 号或更换链接后前台成员缓存立即失效，不再等 TTL。
+- 后台「认领链接管理 → 信息不完善的成员」新增「链接类型」筛选下拉（全部未填主链接 / QQ 兜底可跳 / 无 QQ 无链接）与「链接类型 / 前台表现」列；`members/-/incomplete` 接口新增 `contactMode`（`FALLBACK` / `UNREACHABLE`）及 `contactMobileUrl` / `contactPcUrl` 字段并支持 `?type=` 参数。全选、生成与邮件分发只作用于当前筛出的分组，方便后续兜底协议若被收紧时精准通知这类成员补主链接。前台卡片本身不做任何外观或入口差异。
+
+## 0.0.95（2026-12-26）· 波浪与收短节奏均匀同步 + 反向撑开平滑生效
+
+- 正向卡片高度曲线改为 `1220ms cubic-bezier(0.4, 0, 0.2, 1) 60ms`（匀加速匀减速，消除初段下坠过快），与 1.63s 波浪推进均匀同步、在波浪结束前即已基本贴合邮箱视图。
+- 修正反向返回时先清空舞台高度导致卡片瞬时跳回全高的问题：改为先读取当前紧凑高度、再恢复舞台表单内高，外层卡片以 `680ms cubic-bezier(0.4, 0, 0.2, 1)` 平滑撑开包裹反向波浪。
+
+## 0.0.94（2026-12-26）· 卡片随波浪同步收短、成功标题同字体与方正验证码格
+
+- **不再先出现长卡片再缩小**：利用外层卡片高度过渡裁剪内部舞台（内层 `dwStage` 与 WebGL 快照尺寸在波浪期间保持不变，不触发 `geomDirty` 重抓纹理），卡片从点击提交后 90ms 起用 1080ms 缓出曲线与波浪向上推进同步收短到底部贴合邮箱视图；`onFinish` 时内层舞台瞬时换成同尺寸邮箱高（可见像素完全重合），消除了「先显示一长条白卡再变短」的生硬过程。反向「返回修改」同样先恢复舞台内高再让外层卡片用 560ms 平滑撑开。
+- **成功标题与「验证邮箱」字体完全一致**：`申请提交成功` 改用相同的 `<h3 class="member-apply-widget-modal-title">` 结构，不再受站点 `h4` 斜体样式影响。
+- **验证码格不再扁**：格子高度由 46px 提至 58px、字号 26px、圆角 13px，验证码排最大宽度收为 392px 居中，单格约 57×58 接近正方形；小屏手机自适应 50px 高。
+
+## 0.0.93（2026-12-26）· 修复波浪黑框、柔和收拢高度、晚安计划同款验证码与提交成功反馈
+
+- **修复波浪快照黑框与文字裁切**：定位为站点 Tailwind preflight 给所有元素设置了 `border-style: solid; border-width: 0`，官方 `snapshot` 在省略 `border-width:0px` 的同时保留了 `border-style:solid`，导致 `foreignObject` 内无 preflight 样式时回落为 3px 粗边框并挤压文字换行。在打包原版 `WaveController` 的 vendor IIFE 时对快照样式过滤做最小补丁（`border-*-width/style` 恒序列化），已用原始快照渲染图验证黑框、文字裁切全部消失。
+- **高度收拢更柔和**：舞台高度过渡曲线改为 `680ms cubic-bezier(0.32, 0.72, 0, 1)`（苹果标准缓出曲线），消除快速前冲的生硬缩小感。
+- **验证码格与「晚安计划」一致**：改为 3 格 + 短横分隔线 + 3 格布局；格子 46px 高、11px 圆角、24px 字号、`#f4f2f5` 浅灰底（暗色 `#232129`），聚焦格白底配合外层 1.5px 深色细滑动框（暗色 `#e9e6f0` 框），错误态浅红底与衰减抖动。
+- **提交成功明确反馈**：输满 6 位后先在当前验证卡内显示「正在验证并提交，请稍候…」并锁定格子；成功后不跳回表单，直接在验证卡原地展示绿色描边打勾动效、「申请提交成功」标题与审核结果收件邮箱说明，附 3 秒倒计时自动关闭和「立即关闭」按钮；关闭或重开弹窗完整复位。
+- **「已自动选择分组」与分组下拉同行**：不再单独换行显示 `已自动选择分组：xxx`，改为在下拉选中值（如 `重庆地区`）左侧同一行显示 `已自动选择分组`；用户手动切换分组后自动清除该标记。
+
+## 0.0.92（2026-12-26）· 验证卡收拢后去除多余内滚动条
+
+- 收拢高度取 `Math.max(dwRevealed.offsetHeight, dwRevealed.scrollHeight)` 并在收拢态给舞台加 `overflow: hidden`，避免表单层边缘阴影或子元素微溢出触发外层卡片 `overflow-y: auto` 出现细滚动条。
+
+## 0.0.91（2026-12-26）· 波浪节奏提速与返回高度瞬时复位
+
+- 通过官方 `waveStyle` 参数（`anticipation/travel/rimFade/hairlineFade/particleLife`）将原版 `vertical` 波浪正向总时长由默认 3.62s 精调到约 1.63s（波峰在 1.53s 到达顶端，余晖与星点自然收尾），反向 `returnSpeed` 下约 1.12s，节奏更利落。
+- 新增 `resetDwStageHeightImmediate()`：提交与「返回修改」开始时立即清除验证视图遗留的固定舞台高度与 `is-settled-verify` 裁剪类，再让引擎 `play/reverse` 测量几何，彻底消除反向波浪期间表单被挤压的问题。
+- 高度收拢改为在 `is-settled-verify`（`align-self: start`）生效后直接读取邮箱层自然高度 `dwRevealed.offsetHeight`，收拢后卡片上下留白与内边距精确贴合。
+
+## 0.0.90（2026-12-26）· 验证卡高度贴合与 6 格码底色微调
+
+- 波浪结束进入验证视图后，舞台高度平滑收拢贴合邮箱验证内容，消除双层 grid 等高造成的底部大块空白；退回表单、关闭或重开弹窗时恢复原高度。
+- 浅色模式 6 格验证码底色微调到 `#efeff2`、边框略加深，白卡上更清晰。
+
+## 0.0.89（2026-12-26）· 修复 WaveController 层透明度被样式表覆盖
+
+- 去掉 `.maw-dw-revealed` 样式表中的 `opacity:0 / pointer-events:none / transition`（与官方 React 组件一致，仅由 HTML 初始内联样式设置隐藏初值），避免引擎结束时清空内联 opacity 后回落到隐藏样式导致邮箱视图透明、不可点击。
+
+## 0.0.88（2026-12-26）· 接入原版 npm distortion-waves 引擎（WebGL2 DOM 弯曲波浪）
+
+- 直接集成官方 `distortion-waves@0.1.0`（MIT，附带 `LICENSE`）：用 esbuild 单独抽取其纯原生 `WaveController` 核心并摇树去除 React，打包为 `static/vendor/distortion-wave.iife.js`（74KB 未压缩），由 `MemberApplyWidgetFooterProcessor` 在 widget 前以 `defer` 顺序加载。
+- 卡片内改为官方双层舞台结构（`data-distortion-wave` + `data-dw-layer="content|revealed"`，grid 1/1 叠放、各自独立不透明背景与头部），由原版 `WaveController` 负责 SVG `foreignObject` DOM 快照、WebGL2 透镜弯曲、`amplitude/lensWidth/aberration` 扭曲、OkLab 极光色带、边缘色晕与星点粒子——波从「提交申请」按钮向上在卡片内部推进，把表单卡真实扭曲变形为「验证邮箱」卡。
+- 视图控制对接官方生命周期：提交/空测试用 `play({ source: submitBtn })`，「返回修改」用 `reverse()` 反向波浪收回表单，重开弹窗/提交成功/过期退回用 `reset()` 瞬时复位；关闭按钮作为卡片顶层覆盖保持不被波浪遮挡且始终可点。无 WebGL2 或 `prefers-reduced-motion` 时引擎自动淡入淡出回退。
+
+## 0.0.87（2026-12-26）· 修复卡内波浪被卡片遮挡的层级问题
+
+- 卡内波浪画布改为挂载在弹窗遮罩节点内部并使用 `z-index: 30`（高于 `.modal-box`、低于遮罩背景上层），确保极光色带真实绘制在卡片表面之上，而非被白色卡片盖住只剩边缘余晖。
+
+## 0.0.86（2026-12-26）· 卡内波浪起点贴合按钮，增强峰值覆盖
+
+- 波峰初始位置从卡片外底部上移到提交按钮内侧，点击后第一时间出现极光色彩；加高色带并缩短蓄力时间，波峰覆盖峰值提前且更饱满，切换 DOM 发生在色带主体覆盖窗口内。
+
+## 0.0.85（2026-12-26）· 波浪收进卡片内部 + 头部紧凑间距
+
+- 头部间距收紧：头像 → 副标题(QQ) 间距约 8px、副标题 → 大标题(账号名称) 间距约 4px，消除原样式叠加造成的松散感。
+- 波浪改为严格限制在弹窗卡片内部的 `vertical` 模式（对齐 `DistortionWave` 容器模型）：波源为「提交申请」按钮中心，极光色带拱形波峰从卡片底部向上推进，只在卡片当前圆角矩形范围内绘制，不再全屏扩散覆盖背景页面。
+- 波峰扫过卡片主体时切换为「验证邮箱」视图：旧表单轻微上浮模糊离场、新视图从下沉模糊归位，卡片高度平滑过渡；色带继续向上推出卡片顶沿并渐隐，边缘保留彩色余晖；支持 `prefers-reduced-motion` 直接切换与关闭弹窗中途清理。
+
+## 0.0.84（2026-12-26）· 点提交后用 Distortion Wave 切换为邮箱验证卡
+
+- 彩色波浪从「打开弹窗」移到「提交申请 → 验证邮箱」：本地测试空提交立即从「提交申请」按钮中心绽放极光波带，波峰扫过时切换为「验证邮箱」卡片并播放卡片缩放入场与粉/青/紫边缘余晖。
+- 线上真实提交流程在 `/send-apply-code` 发码成功后再触发同一套波浪与卡片揭示，校验或接口报错时不播波浪、停留在原表单。
+- 打开申请弹窗本身保持直接打开，无波浪。
+
+## 0.0.83（2026-12-26）· 链接抓 QQ 自动收起 + 名片式标题联动
+
+- 好友链接成功解析出 QQ 后：QQ 号自动填入并向上平滑收起「QQ 账号」输入行（值保留、Tab 跳过），顶部灰色副标题变为该 QQ 号；修改/清空链接使其不再匹配已解析链接时，QQ 行自动重新展开、副标题恢复默认。
+- 账号名称输入完成（失焦或按 Enter 且非空）后：大标题变为账号名称，「账号名称」输入行向上平滑收起；点击大标题可重新展开名称输入框并聚焦修改；清空名称则恢复默认标题与展开状态。
+- 进入第二步「验证邮箱」仍显示验证标题，返回第一步或重开弹窗时按当前填写状态正确恢复/复位。
+
+## 0.0.82（2026-12-26）· 第二步副标题去重
+
+- 进入「验证邮箱」第二步时收起副标题，避免与正文「验证码已发往 …，5 分钟内有效」重复；返回第一步时恢复显示原副标题。
+
+## 0.0.81（2026-12-26）· 收纳上传按钮 / 去波浪 / 本地空提交测试
+
+- 好友链接一旦输入内容，「上传二维码」按钮以宽度过渡完全收起（不占位）；清空后自动弹出。二维码识别回填、链接解析回填同步触发收纳。
+- 底部验证码输入框去掉胶囊底框，与上方普通输入框一致（透明右对齐，点验证码图片仍可换图）。
+- 提示字体精修：placeholder 统一 13.5px 柔和灰，hint 统一 12.5px、成功态改为低饱和灰绿；副标题微调为 13.5px。
+- 移除申请弹窗打开时的彩色波浪转场与边缘余晖，点击「申请加入」直接以基础淡入动画打开。
+- 新增本地空提交测试：仅在 `localhost` / `127.0.0.1`（或 URL 带 `?mawTest=1`）下，点「提交申请」跳过全部必填与图形码校验直接本地进入「验证邮箱」第二步；第二步输入任意 6 位数字仅模拟提交成功并关闭弹窗，全程不发邮件、不发写库请求。线上正式域名流程不受影响。
+
+## 0.0.80（2026-12-26）· 首次打开同步默认分组标签
+
+- 修复首次打开申请弹窗时「申请分组」右侧只显示箭头不显示默认分组名的问题（同步 selectedIndex 与自定义标签文本，重开时也复位到第一个分组）。
+
+## 0.0.79（2026-12-26）· QQ 邮箱提示改为同行 placeholder
+
+- 「审核结果发往QQ邮箱」改为 QQ 账号输入框右侧 placeholder，同行显示、输入即消失，去掉下方独立提示行。
+
+## 0.0.78（2026-12-26）· 申请卡片跟随站点明/暗主题 + 去掉默认换图提示
+
+- 参考截图对应的是参考站的深色模式；卡片改为跟随站点主题：浅色模式为白色外卡 + `#f4f4f6` 浅灰分组卡 + 深色胶囊主按钮（白字）+ 浅色遮罩，深色模式为 `#212123` 深灰卡 + `#2a2a2d` 分组卡 + 白色胶囊主按钮（深字）。
+- 波峰扫过后的边缘彩色余晖阴影也按明/暗分别收敛（浅色不再残留重黑投影）。
+- 去掉图形码行默认「看不清？点图换一张」提示（保留 `ma-captchaHint` 节点，验证码错误等真实报错仍正常显示）。
+
+## 0.0.77（2026-12-26）· 申请卡片细节精修
+
+- 底部只保留全宽白色大胶囊主按钮（去掉多余「取消」文字链，关闭仍走右上角 × / ESC），与参考卡片一致。
+- 好友链接 placeholder 改为「粘贴链接」，避免窄屏与「上传二维码」胶囊互相挤压。
+- 图形验证码输入框增加可见深色胶囊底与「填写」提示，验证码图片统一 34px 高圆角。
+
+## 0.0.76（2026-12-26）· 申请加入 Distortion Wave 转场 + 深色高级申请卡
+
+### 一、改了什么
+
+1. 点击「申请加入」（页头按钮、右下角悬浮按钮或任何 `data-widget-open="MemberApplyWidget"` 入口）先播放参考 `libraries.dev/waves` 的极光波浪转场：从点击坐标涌出粉/珊瑚/紫/青/薄荷极光波带（白色发光内芯 + 细碎星点），波带内侧透明、扫过处露出新弹窗，卡片边缘再留一圈渐隐彩色余晖；`prefers-reduced-motion` 下降级为直接淡入。
+2. 申请弹窗改为深炭灰高级卡片：32px 大圆角外卡 + 居中 58px 圆形头像图标（输入 5–12 位 QQ 号或识别二维码成功后自动换成该 QQ 头像）+ 灰色小副标题与 30px 白色大标题 + 内嵌圆角分组行卡片（左灰标签、右白输入、细分隔线、标签聚焦提亮）+ 全宽白色 54px 大胶囊「提交申请」与下方安静的「取消」文字链；右上角保留浮动关闭叉。第二步邮箱验证码视图（6 格码、重发图形码、兜底按钮）同步配深色样式。
+
+### 二、具体改了什么
+
+- `widget/src/member-apply-widget.iife.js`：
+  - `createModal()` 的 HTML 调整头部为居中头像 + `#memberApplySub` 副标题 + 标题结构，关闭键移至 `.member-apply-widget-modal-box` 绝对定位右上角；6 个 `.member-apply-widget-form-row` 统一包进 `.member-apply-widget-fields-card`（`form.<name>` 按输入框 name 取值不受影响）；footer 主按钮在前、取消在后。
+  - `<style>` 末尾追加 0.0.76 深色覆盖块（双类选择器 + `.member-apply-widget-modal` 前缀压过前文与 `:where()` 暗色规则），并覆盖 `mask-in/out` keyframes 目标透明度为 0.82。
+  - 新增 `syncHeroAvatar()`、`playWaveTransition()`（纯 Canvas 2D 有机波环 + `destination-in` 径向 alpha 遮罩 + 双层模糊/清晰绘制 + 加色星点）、`stopWaveTransition()`；原 `open` 主体整理为 `doOpenApplyModal(fromWave)`，`window.MemberApplyWidget.open` 统一走波浪后打开。
+  - `showVerifyView` 同步切换副标题文案；`applyResolvedQq` 与 QQ 输入框 `input` 事件触发头像联动。
+- 版本：`build.gradle` / `plugin.yaml` / `ui/package.json` 统一为 `0.0.76`（顺带修正 `ui/package.json` 停留在 0.0.74 的历史不一致）。
+
+### 影响面与兼容
+
+- 仅申请弹窗视觉与打开过渡；提交流程、分组自动匹配、二维码解析、图形码/邮箱码、匿名 `credentials: 'omit'` 契约全部不变。
+- 移动端输入框保持 16px 防 iOS 缩放；卡片 `max-height: 100dvh` 内部滚动；主题残留的 `.maw-field` 浮动标签样式未被引用，不会叠加。
+
+### 回退
+
+- 恢复 `0.0.75` 的 `widget/src/member-apply-widget.iife.js` 并重新打包升级插件即可。
+
+
+## 0.0.75（2026-12-25）· 审核通过邮件增加「补全好友链接」按钮
+
+### 一、改了什么
+
+1. 成员审核通过的邮件里，如果这位成员还没填 QQ 好友链接（`spec.qqFriendLink` 为空），增加一个「补全好友链接」按钮，点开 `/claim?token=...` 页面让对方自己补上头像、昵称与链接。
+2. 已经填了链接的成员邮件不带这个按钮，照旧只给成员页链接，不生成令牌。
+
+### 二、具体改了什么
+
+1. `NotificationReasonPublisher.ReviewMemberSubmitNoticeReasonPublisher` 注入 `ClaimTokenService`：发信前判断 `member.spec.qqFriendLink`，为空时 `claimTokenService.generateToken(memberName, null)` 生成一次性令牌并拼出 `externalLinkProcessor.processLink("/claim?token=" + token)`；生成失败则退回无按钮版本，不影响邮件发送。
+2. 邮件数据新增两个字段：`claimButtonHtml`（按钮 HTML，无令牌时为空串）、`claimUrlText`（纯文本链接，供纯文本邮件用），由 Java 侧算好再交给渲染器（`MemberDirectMailService.render()` 不支持 `th:if`，所以不放模板里做条件）。
+3. `resources/extensions/notification-templates.yaml` 的 `template-review-member-submit`：HTML 正文在「查看成员页」按钮后插入 `[(${claimButtonHtml})]`，纯文本正文在对应位置插入 `[(${claimUrlText})]`。
+4. 版本号 `0.0.74` → `0.0.75`（`build.gradle`、`resources/plugin.yaml`）。
+5. 测试：新增 `ReviewMemberSubmitClaimButtonTest`（无链接→生成令牌且按钮包含 `/claim?token=`；有 qm 链接→不生成令牌、按钮为空），`MemberDirectMailServiceRenderTest` 增加补全按钮占位符用例。
+
+### 影响面
+
+- 仅审核通过通知这一封邮件；其余 11 封邮件不变。
+- 只有 `qqFriendLink` 为空的成员会多出按钮，且每次审核通过生成一个新令牌写入成员注解 `member.plugin.halo.run/claim-token`。
+- 依赖主题端 `/claim?token=` 页面（现有 `page_claim.html` + `claim.js` 已存在，无改动）。
+
+### 回退
+
+- 回退到 0.0.74 即可：按钮字段与模板占位一起消失，邮件恢复原样；已生成的 claim-token 注解不影响后续流程。
+
+## 0.0.74（2026-12-15）· 根治申请验证码 502 + 提交提速
+
+### 一、改了什么
+
+1. 修复线上申请成员时「发送验证码失败」报 502、填完 6 位码后提交卡慢的问题。根因是邮件模板渲染依赖 Thymeleaf 但插件缺 ognl jar，不是 SMTP 账号或网络。
+2. 发信改为复用晚安插件那套轻量方式：不依赖 Thymeleaf/OGNL，字符串渲染毫秒级完成。
+
+### 二、具体改了什么
+
+1. 根因：线上日志 `POST send-apply-code` 返回 502；本地真实复现同样的 502，异常栈最关键一行 `java.lang.NoClassDefFoundError: ognl/PropertyAccessor`——`MemberDirectMailService.render()` 调用 Thymeleaf `TemplateEngine.process()`，但插件 jar 未打包 OGNL，渲染时抛 JVM 致命错误并卡住，外层 10 秒超时后返回 502。SMTP 本身完全正常。
+2. 修复：`MemberDirectMailService.render()` 改为自实现的轻量渲染，覆盖模板实际用到的全部语法（`[(${var})]`、几个固定三元、`th:href`/`th:text`/`th:utext`/`th:if`），零外部依赖；删除 Thymeleaf 相关字段与 import。
+3. 提交提速：`NotificationReasonPublisher` 5 处发信由同步 `.block()` 改为异步 `.subscribe()` + 错误日志，不再阻塞申请提交主流程。
+4. 超时：5 处外层 NOTIFY_TIMEOUT 由 10 秒调整为 35 秒（> 内层 SMTP 25 秒），作为兜底避免误超时。
+5. 提交提速：填完 6 位码后的 `/submit` 不再被发信阻塞（发信异步 `.subscribe()`）；本地实测提交前置检查全程 0.06 秒。
+6. 验证：`./gradlew test` 全过（246 测试）；本地真实发码从 502（10s 超时）变为 **HTTP 200、1.6 秒**；日志无 `NoClassDefFoundError`/`TimeoutException`。
+
+### 影响面
+
+- 加入/认领/下架验证码及审核结果邮件的渲染与投递：从卡住/502 变为 1~2 秒送达；申请提交不再被发信阻塞。邮件样式与之前一致（模板内容不变，只是换渲染引擎）。
+
+### 回退
+
+- 撤销本批改动、版本回 0.0.73 之前即可；但会重现「发码 502 / 提交卡慢」。
+
+## 0.0.73（2026-12-13）· 后台邮件模板可编辑 + 图标兼容微信
+
+- 【中】成员管理后台新增「邮件模板」页面：列出 12 个邮件模板，可编辑主题、HTML 正文、纯文本正文；保存后即时生效（插件每次发信都重读模板）。新增 MailTemplateEndpoint 与相应管理权限。
+- 【中】邮件图标从内联 SVG 改为内嵌 PNG，修复微信邮箱不显示图标（只显示空白方块）的问题。
+- 【小】清理 MemberReconciler 里不再使用的通知中心订阅死代码。
 
 ## 0.0.73（2026-12-13）· 后台邮件模板可编辑 + 图标兼容微信
 

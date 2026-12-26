@@ -1,6 +1,7 @@
 package run.halo.members;
 
 import java.util.List;
+import java.util.Optional;
 import java.util.stream.Collectors;
 
 import org.springframework.stereotype.Controller;
@@ -16,6 +17,12 @@ import reactor.core.publisher.Mono;
 import run.halo.app.theme.TemplateNameResolver;
 import run.halo.app.theme.router.ModelConst;
 import run.halo.members.finders.MemberFinder;
+import run.halo.members.finders.MemberGroupOrderer;
+import run.halo.members.service.IpRegionLocator;
+import run.halo.members.service.IpRegionLocator.IpRegion;
+import run.halo.members.service.SettingConfigMember;
+import run.halo.members.service.SettingConfigMember.BasicConfig;
+import run.halo.members.utils.RequestUtils;
 import run.halo.members.vo.MemberGroupVo;
 
 /**
@@ -33,12 +40,33 @@ public class MemberController {
 
     private final MemberFinder memberFinder;
     private final TemplateNameResolver templateNameResolver;
+    private final SettingConfigMember settingConfigMember;
+    private final IpRegionLocator ipRegionLocator;
 
     @GetMapping
     public Mono<String> members(@RequestParam(required = false) String group, Model model,
         ServerWebExchange exchange) {
-        return memberFinder.listApprovedMembers()
-            .doOnNext(result -> populateModel(model, result.getItems(), group))
+        String clientIp = exchange.getRequest() != null
+            ? RequestUtils.getClientIP(exchange.getRequest()) : null;
+        Mono<BasicConfig> configMono = settingConfigMember.getBasicConfig()
+            .defaultIfEmpty(new BasicConfig())
+            .onErrorResume(error -> {
+                log.warn("读取成员展示配置失败，按默认配置渲染: {}", error.toString());
+                return Mono.just(new BasicConfig());
+            })
+            .cache();
+        Mono<Optional<IpRegion>> regionMono = configMono.flatMap(config ->
+            config.effectiveIpRegionGroupFirst()
+                ? ipRegionLocator.locate(clientIp).defaultIfEmpty(Optional.empty())
+                : Mono.just(Optional.empty()));
+
+        return Mono.zip(memberFinder.listApprovedMembers(), configMono, regionMono)
+            .doOnNext(tuple -> {
+                BasicConfig config = tuple.getT2();
+                List<MemberGroupVo> ordered = MemberGroupOrderer.order(
+                    tuple.getT1().getItems(), config.effectivePinnedGroupList(), tuple.getT3());
+                populateModel(model, ordered, group);
+            })
             .onErrorResume(error -> {
                 log.error("Error loading members", error);
                 populateModel(model, List.of(), group);

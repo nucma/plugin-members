@@ -58,7 +58,7 @@ import static run.halo.members.MemberConstant.WITHDRAW_TOKEN_AT;
 @ApiVersion("api.plugin.halo.run/v1alpha1")
 public class MemberWithdrawReviewEndpoint implements CustomEndpoint {
 
-    private static final Duration NOTIFY_TIMEOUT = Duration.ofSeconds(10);
+    private static final Duration NOTIFY_TIMEOUT = Duration.ofSeconds(35); // 必须 > 内层 SMTP 的 25s，否则发信没完成就被外层掐断
 
     private final ReactiveExtensionClient client;
     private final MemberFinderImpl memberFinder;

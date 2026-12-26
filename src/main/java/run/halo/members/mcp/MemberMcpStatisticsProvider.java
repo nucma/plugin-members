@@ -28,14 +28,11 @@ import run.halo.members.Member;
 import run.halo.members.MemberConstant;
 import run.halo.members.MemberGroup;
 import run.halo.members.finders.MemberFinder;
-import run.halo.members.service.AffinityRefresher;
 import run.halo.members.service.ClaimTokenService;
 import run.halo.members.service.MemberBatchService;
 import run.halo.members.service.MemberQueryService;
 import run.halo.members.service.MemberStatisticsService;
 import run.halo.members.service.MemberWithdrawReviewService;
-import run.halo.members.service.SchoolAffinityService;
-import run.halo.members.service.SchoolDictRefresher;
 import run.halo.members.service.SettingConfigMember;
 import run.halo.members.utils.AvatarUtils;
 import run.halo.members.utils.QqLinkUtils;
@@ -76,32 +73,21 @@ public class MemberMcpStatisticsProvider extends AbstractMemberMcpToolProvider {
 
     private final MemberStatisticsService statisticsService;
     private final SettingConfigMember settingConfigMember;
-    private final ObjectProvider<SchoolAffinityService> affinityServiceProvider;
-    private final AffinityRefresher refresher;
-    private final SchoolDictRefresher schoolDict;
 
     public MemberMcpStatisticsProvider(RoleService roleService, ReactiveExtensionClient client,
         MemberFinder memberFinder,
         MemberStatisticsService statisticsService,
-        SettingConfigMember settingConfigMember,
-        ObjectProvider<SchoolAffinityService> affinityServiceProvider,
-        AffinityRefresher refresher,
-        SchoolDictRefresher schoolDict
-        ) {
+        SettingConfigMember settingConfigMember) {
         super(roleService, client, memberFinder);
         this.statisticsService = statisticsService;
         this.settingConfigMember = settingConfigMember;
-        this.affinityServiceProvider = affinityServiceProvider;
-        this.refresher = refresher;
-        this.schoolDict = schoolDict;
     }
 
     @Override
     public Flux<McpToolDefinition> tools() {
         return Flux.just(
             getMemberStatisticsTool(),
-            getMemberOverviewTool(),
-            analyzeSchoolAffinityTool());
+            getMemberOverviewTool());
     }
 
     private McpToolDefinition getMemberStatisticsTool() {
@@ -374,141 +360,4 @@ public class MemberMcpStatisticsProvider extends AbstractMemberMcpToolProvider {
         return String.join(" · ", parts);
     }
 
-    private McpToolDefinition analyzeSchoolAffinityTool() {
-        return McpToolDefinition.builder()
-            .name("analyze_school_affinity")
-            .title("Read school affinity")
-            .description("Return the school-to-school relations that power the member network "
-                + "view. The result is the snapshot the plugin already computed on disk "
-                + "(analysis runs shortly after members are approved, never on page views), so "
-                + "calling this tool costs no model request; a stale snapshot only schedules "
-                + "background work. When affinity is disabled or AI Foundation is missing the "
-                + "result reports enabled=false with a reason instead of failing.")
-            .displayTitle("读取学校关联")
-            .displayDescription("读取后台预先算好的成员学校关联快照（合作、地域、共同小组织），"
-                + "含强度、层级、依据与置信度；不触发实时模型调用。")
-            .category(CATEGORY_AFFINITY)
-            .inputSchema(objectSchema(Map.of(
-                "schools", stringArrayProperty("Only return links whose two ends are both in "
-                    + "this school list. It filters the snapshot, it does not start an analysis."),
-                "aspects", enumProperty(List.copyOf(SchoolAffinityService.AffinityOptions
-                    .ALL_ASPECTS), "Aspects the snapshot was computed with. Defaults to the "
-                    + "site setting."),
-                "maxLinks", integerProperty("Maximum links to return, 1-40. Defaults to the "
-                    + "site setting.")),
-                List.of()))
-            .annotations(McpToolAnnotations.readOnly("Read school affinity"))
-            .permission(invocation -> canView())
-            .handler(invocation -> execute(invocation, canView(), args -> {
-                final var explicitSchools = optionalNames(args, "schools");
-                final var aspectArgs = optionalNames(args, "aspects");
-                if (aspectArgs != null) {
-                    var unknown = aspectArgs.stream()
-                        .filter(aspect -> !SchoolAffinityService.AffinityOptions.ALL_ASPECTS
-                            .contains(aspect))
-                        .toList();
-                    if (!unknown.isEmpty()) {
-                        throw invalidArgument("Unknown aspects " + unknown + ", expected "
-                            + SchoolAffinityService.AffinityOptions.ALL_ASPECTS + ".");
-                    }
-                }
-                final int maxLinksArg = intArg(args, "maxLinks", 0);
-                return settingConfigMember.getBasicConfig().flatMap(config -> {
-                    if (!config.isAffinityEnabled()) {
-                        return Mono.just(affinityResult(false, "disabled-by-admin", List.of(),
-                            null, List.of()));
-                    }
-                    if (affinityServiceProvider.getIfAvailable() == null) {
-                        return Mono.just(affinityResult(false, "ai-unavailable", List.of(),
-                            null, List.of()));
-                    }
-                    var aspects = aspectArgs != null ? aspectArgs
-                        : config.effectiveAffinityAspects();
-                    var maxLinks = Math.clamp(
-                        maxLinksArg > 0 ? maxLinksArg : config.effectiveAffinityMaxLinks(),
-                        1, 40);
-                    // 只读快照：工具调用不该产生模型请求，集合变了也只让后台补算（见 AffinityRefresher）
-                    return refresher.snapshotOrSchedule(aspects, maxLinks).flatMap(snapshot -> {
-                        var meta = affinityMeta(snapshot.schools(), aspects, maxLinks);
-                        if (snapshot.links() == null) {
-                            return Mono.just(affinityResult(true,
-                                refresher.coolingDown() ? "ai-unavailable" : "pending",
-                                List.of(), meta, List.of()));
-                        }
-                        return schoolDict.peek(snapshot.schools()).map(dict -> {
-                            var schools = new ArrayList<Map<String, Object>>();
-                            var seen = new HashSet<String>();
-                            dict.values().forEach(entry -> {
-                                if (seen.add(entry.name())) {
-                                    schools.add(entry.toMap());
-                                }
-                            });
-                            return affinityResult(true, null,
-                                snapshotLinks(snapshot.links(), explicitSchools), meta, schools);
-                        });
-                    });
-                });
-            }))
-            .build();
-    }
-
-    /**
-     * 落盘快照里的 links 是 JSON，直接原样给出（字段口径由生成方负责）；
-     * 调用方给了 schools 就按「两端都在名单里」筛一遍。
-     */
-    private static List<Map<String, Object>> snapshotLinks(JsonNode links, List<String> only) {
-        var out = new ArrayList<Map<String, Object>>();
-        if (links == null || !links.isArray()) {
-            return out;
-        }
-        for (var item : links) {
-            if (only != null && !(only.contains(item.path("a").asText())
-                && only.contains(item.path("b").asText()))) {
-                continue;
-            }
-            // 转成普通 Map：JsonNode 直接塞进工具结果里，客户端拿到的会是
-            // {"strength": {"numberType": ...}} 这种包了一层的怪东西。
-            out.add(LINK_MAPPER.convertValue(item, new TypeReference<LinkedHashMap<String,
-                Object>>() {
-            }));
-        }
-        return out;
-    }
-
-    private static Map<String, Object> affinityMeta(List<String> schools, List<String> aspects,
-        int maxLinks) {
-        Map<String, Object> meta = new LinkedHashMap<>();
-        meta.put("schoolCount", schools.size());
-        meta.put("aspects", aspects);
-        meta.put("maxLinks", maxLinks);
-        return meta;
-    }
-
-    private static McpToolResult affinityResult(boolean enabled, String reason,
-        List<?> links, Map<String, Object> meta, List<Map<String, Object>> schools) {
-        Map<String, Object> content = new LinkedHashMap<>();
-        content.put("version", 1);
-        content.put("enabled", enabled);
-        content.put("generatedAt", Instant.now().toString());
-        if (reason != null) {
-            content.put("reason", reason);
-        }
-        // 字段表只有一份：AffinityLink.toMap()。工具输出和 HTTP 接口给前台的键必须一致，
-        // 否则同一份关系在两条路上字段不同，前端就得各写一套判空。
-        content.put("links", links.stream().map(link -> {
-            if (link instanceof SchoolAffinityService.AffinityLink affinityLink) {
-                return affinityLink.toMap();
-            }
-            @SuppressWarnings("unchecked")
-            Map<String, Object> cast = (Map<String, Object>) link;
-            return cast;
-        }).toList());
-        content.put("schools", schools);
-        if (meta != null) {
-            content.put("meta", meta);
-        }
-        var summary = reason != null ? "Affinity available=" + enabled + ", reason=" + reason
-            : links.size() + " affinity link(s)";
-        return McpToolResult.success(content, summary);
-    }
 }

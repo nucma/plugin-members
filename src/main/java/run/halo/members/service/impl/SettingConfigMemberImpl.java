@@ -8,7 +8,6 @@ import lombok.RequiredArgsConstructor;
 import reactor.core.publisher.Mono;
 import run.halo.app.plugin.ReactiveSettingFetcher;
 import run.halo.members.service.SettingConfigMember;
-import run.halo.members.service.SettingConfigMember.AffinityGroupConfig;
 import run.halo.members.service.SettingConfigMember.BasicGroupConfig;
 import run.halo.members.service.SettingConfigMember.ClaimGroupConfig;
 import run.halo.members.service.SettingConfigMember.DisplayGroupConfig;
@@ -34,14 +33,13 @@ public class SettingConfigMemberImpl implements SettingConfigMember {
                     .defaultIfEmpty(new BasicGroupConfig()),
                 optionalGroup(NotificationGroupConfig.GROUP, NotificationGroupConfig.class),
                 optionalGroup(SecurityGroupConfig.GROUP, SecurityGroupConfig.class),
-                optionalGroup(AffinityGroupConfig.GROUP, AffinityGroupConfig.class),
                 optionalGroup(ClaimGroupConfig.GROUP, ClaimGroupConfig.class),
                 optionalGroup(DisplayGroupConfig.GROUP, DisplayGroupConfig.class),
                 optionalGroup(VerificationGroupConfig.GROUP, VerificationGroupConfig.class),
                 optionalGroup(StudentCountGroupConfig.GROUP, StudentCountGroupConfig.class)
             )
             .map(tuple -> merge(tuple.getT1(), tuple.getT2(), tuple.getT3(), tuple.getT4(),
-                tuple.getT5(), tuple.getT6(), tuple.getT7(), tuple.getT8()));
+                tuple.getT5(), tuple.getT6(), tuple.getT7()));
     }
 
     private <T> Mono<Optional<T>> optionalGroup(String group, Class<T> type) {
@@ -54,7 +52,6 @@ public class SettingConfigMemberImpl implements SettingConfigMember {
     static BasicConfig merge(BasicGroupConfig basic,
                               Optional<NotificationGroupConfig> notification,
                               Optional<SecurityGroupConfig> security,
-                              Optional<AffinityGroupConfig> affinity,
                               Optional<ClaimGroupConfig> claim,
                               Optional<DisplayGroupConfig> display,
                               Optional<VerificationGroupConfig> verification,
@@ -118,21 +115,6 @@ public class SettingConfigMemberImpl implements SettingConfigMember {
             ? verificationConfig.isClaimSendCaptcha()
             : (claimConfig != null ? claimConfig.isClaimSendCaptcha() : basic.isClaimSendCaptcha()));
 
-        // 学校关联分析：独立设置组，缺省为关闭
-        var affinityConfig = affinity.orElse(null);
-        config.setAffinityEnabled(affinityConfig != null && affinityConfig.isAffinityEnabled());
-        config.setAffinityAspects(affinityConfig == null ? null : affinityConfig.getAffinityAspects());
-        config.setAffinityMaxLinks(affinityConfig == null
-            ? 12 : affinityConfig.getAffinityMaxLinks());
-        config.setAffinityIncrementalEnabled(affinityConfig == null
-            || affinityConfig.isAffinityIncrementalEnabled());
-        config.setAffinityIncrementalDelayMinutes(affinityConfig == null
-            ? 3 : affinityConfig.getAffinityIncrementalDelayMinutes());
-        config.setAffinityRetryHour(affinityConfig == null
-            ? 3 : affinityConfig.getAffinityRetryHour());
-        config.setAffinityRetryMinute(affinityConfig == null
-            ? 30 : affinityConfig.getAffinityRetryMinute());
-
         // 前台展示：学校显示方式 + 卡片列数 + 已认证徽标，独立设置组，缺省用 effective 方法回退默认值
         var displayConfig = display.orElse(null);
         config.setSchoolDisplayMode(displayConfig == null
@@ -146,6 +128,10 @@ public class SettingConfigMemberImpl implements SettingConfigMember {
             ? null : displayConfig.getBadgeFoilDesktop());
         config.setBadgeFoilMobile(displayConfig == null
             ? null : displayConfig.getBadgeFoilMobile());
+        config.setPinnedGroupNames(displayConfig == null
+            ? null : displayConfig.getPinnedGroupNames());
+        config.setIpRegionGroupFirst(displayConfig == null
+            ? null : displayConfig.getIpRegionGroupFirst());
 
         // 覆盖在校生：独立设置组，缺省全开，未配置组时沿用 BasicConfig 默认值
         var studentCountConfig = studentCount.orElse(null);

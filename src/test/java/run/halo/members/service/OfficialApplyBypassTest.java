@@ -27,6 +27,18 @@ class OfficialApplyBypassTest {
     }
 
     @Test
+    @DisplayName("公开前缀只给前两位：合法 4-24 位密码才返回，区分大小写")
+    void prefixOfReturnsOnlyFirstTwoChars() {
+        assertThat(OfficialApplyBypass.prefixOf(null)).isEmpty();
+        assertThat(OfficialApplyBypass.prefixOf("")).isEmpty();
+        assertThat(OfficialApplyBypass.prefixOf("abc")).isEmpty();
+        assertThat(OfficialApplyBypass.prefixOf("a".repeat(25))).isEmpty();
+        assertThat(OfficialApplyBypass.prefixOf("Nucma2026")).isEqualTo("Nu");
+        assertThat(OfficialApplyBypass.prefixOf("  Nucma2026  ")).isEqualTo("Nu");
+        assertThat(OfficialApplyBypass.prefixOf("AbCd")).isEqualTo("Ab");
+    }
+
+    @Test
     @DisplayName("票据绑定 QQ、一次性消费、不可跨 QQ 冒用")
     void ticketIsSingleUseAndBoundToQq() {
         String ticket = OfficialApplyBypass.issueTicket("123456789");

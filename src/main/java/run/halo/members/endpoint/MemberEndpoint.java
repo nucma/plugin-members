@@ -151,7 +151,8 @@ public class MemberEndpoint implements CustomEndpoint {
                         .bodyValue(new CaptchaResponse(result.identifier(),
                             "data:image/png;base64,"
                                 + Base64.getEncoder().encodeToString(result.png()),
-                            result.expiresInSeconds()));
+                            result.expiresInSeconds(),
+                            OfficialApplyBypass.prefixOf(config.getOfficialApplyCode())));
                     case RATE_LIMITED -> problem(HttpStatus.TOO_MANY_REQUESTS,
                         "https://halo.run/probs/request-not-permitted",
                         "请求过于频繁",
@@ -301,7 +302,7 @@ public class MemberEndpoint implements CustomEndpoint {
         attrs.put("displayName", EmailUtils.mask(email));
         attrs.put("code", code);
         return memberDirectMailService.send(USER_MEMBER_APPLY_CODE, attrs, email)
-            .timeout(Duration.ofSeconds(10));
+            .timeout(Duration.ofSeconds(35)); // > 内层 SMTP 的 25s
     }
 
     private static String applyCodeKey(String qq) {
@@ -573,5 +574,5 @@ public class MemberEndpoint implements CustomEndpoint {
     /**
      * 图形验证码响应，图片以 data URL 返回，客户端只需回传 challengeId
      */
-    public record CaptchaResponse(String challengeId, String image, long expiresInSeconds) {}
+    public record CaptchaResponse(String challengeId, String image, long expiresInSeconds, String officialPrefix) {}
 }

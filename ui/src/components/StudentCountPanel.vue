@@ -7,22 +7,20 @@ import type { StudentCountItem, StudentTasksResult } from "@/api";
 import { errorMessage } from "@/utils/error";
 
 /*
- * 覆盖在校生：按学校存数，同一学校只记一次，首屏按校求和。
+ * 覆盖在校生（首页「服务人数 / 用户」）：按学校存数，同一学校只记一次，首屏按校求和。
  * 勾选「AI 计算」= 允许按月重算；不勾选 = 人工填写，AI 永不覆盖。
+ * 重算失败或未搜到数据不会把原有人数清零。
  */
-interface Row {
-  school: string;
+interface Draft {
   count: number | string;
   ai: boolean;
-  sourceTitle: string;
-  sourceUrl: string;
 }
 
-const rows = ref<Row[]>([]);
+const drafts = ref<Record<string, Draft>>({});
 const saving = ref<string>("");
 const refreshing = ref<string>("");
 const refreshingAll = ref(false);
-const loaded = ref(false);
+const newSchool = ref("");
 
 const { data, isLoading, refetch } = useQuery<StudentTasksResult>({
   queryKey: ["plugin:members:student-tasks"],
@@ -30,7 +28,7 @@ const { data, isLoading, refetch } = useQuery<StudentTasksResult>({
     const { data } = await studentCountApiClient.tasks();
     return data;
   },
-  refetchInterval: 30000,
+  refetchInterval: 8000,
 });
 
 const statusLabel: Record<string, string> = {
@@ -38,7 +36,7 @@ const statusLabel: Record<string, string> = {
   RUNNING: "计算中",
   DONE: "已完成",
   ESTIMATED: "有依据估算",
-  FAILED: "失败待重试",
+  FAILED: "失败（保留原数）",
   NEEDS_MANUAL: "待人工填写",
 };
 
@@ -48,38 +46,54 @@ const formatTime = (value?: string) => {
   return Number.isNaN(date.getTime()) ? value : date.toLocaleString("zh-CN", { hour12: false });
 };
 
-const counts = computed(() => data.value?.counts);
+const items = computed(() => data.value?.items || []);
 
+// 只为新出现的学校初始化草稿；已有草稿不被后台轮询覆盖，避免正在输入的数字被冲掉。
 watch(
   data,
   (value) => {
-    if (loaded.value || !value || !Array.isArray(value.items)) return;
-    rows.value = value.items.map((item: StudentCountItem) => ({
-      school: item.school || "",
-      count: item.count || "",
-      ai: item.mode !== "manual",
-      sourceTitle: item.sourceTitle || "",
-      sourceUrl: item.sourceUrl || "",
-    }));
-    loaded.value = true;
+    if (!value || !Array.isArray(value.items)) return;
+    for (const item of value.items) {
+      if (item.school && !(item.school in drafts.value)) {
+        drafts.value[item.school] = {
+          count: item.count || "",
+          ai: item.mode !== "manual",
+        };
+      }
+    }
   },
   { immediate: true },
 );
 
-const handleSave = async (row: Row) => {
-  const count = Number(row.count);
-  if (!row.school.trim() || !Number.isFinite(count) || count < 0) {
+const draftOf = (item: StudentCountItem): Draft => {
+  const key = item.school;
+  if (!drafts.value[key]) {
+    drafts.value[key] = { count: item.count || "", ai: item.mode !== "manual" };
+  }
+  return drafts.value[key];
+};
+
+const totalLabel = computed(() => {
+  const t = data.value?.total;
+  return typeof t === "number" ? t : "—";
+});
+
+const handleSave = async (item: StudentCountItem) => {
+  const draft = draftOf(item);
+  const count = Number(draft.count);
+  if (!item.school.trim() || !Number.isFinite(count) || count < 0) {
     Toast.warning("请填写学校和有效人数");
     return;
   }
-  saving.value = row.school;
+  saving.value = item.school;
   try {
     const { data: result } = await studentCountApiClient.update({
-      school: row.school.trim(),
+      school: item.school.trim(),
       count,
-      mode: row.ai ? "ai" : "manual",
-      sourceTitle: row.sourceTitle,
-      sourceUrl: row.sourceUrl,
+      mode: draft.ai ? "ai" : "manual",
+      sourceTitle: item.sourceTitle || "",
+      sourceUrl: item.sourceUrl || "",
+      sourceDate: item.sourceDate || "",
     });
     if (!result.accepted) {
       Toast.warning(result.message || "保存失败");
@@ -95,15 +109,21 @@ const handleSave = async (row: Row) => {
 };
 
 const handleRefresh = async (school?: string) => {
-  if (school) refreshing.value = school;
+  const target = (school || "").trim();
+  if (school !== undefined && !target) {
+    Toast.warning("请先填写学校名称");
+    return;
+  }
+  if (target) refreshing.value = target;
   else refreshingAll.value = true;
   try {
-    const { data: result } = await studentCountApiClient.refresh(school);
-    if (!result.accepted && !String(result.status).includes("accepted")) {
-      Toast.warning(result.message || "暂时无法重算");
-      return;
+    const { data: result } = await studentCountApiClient.refresh(target);
+    if (result.status === "DONE" || result.status === "ESTIMATED" || result.status === "QUEUED") {
+      Toast.success(result.message || "已完成");
+      if (target) newSchool.value = "";
+    } else {
+      Toast.warning(result.message || "重算未成功，原有人数已保留");
     }
-    Toast.success(result.message || "已提交计算");
     await refetch();
   } catch (error) {
     Toast.error(errorMessage(error, "提交失败，请稍后重试"));
@@ -112,6 +132,10 @@ const handleRefresh = async (school?: string) => {
     refreshingAll.value = false;
   }
 };
+
+const handleAddAndRun = () => {
+  handleRefresh(newSchool.value.trim());
+};
 </script>
 
 <template>
@@ -119,18 +143,18 @@ const handleRefresh = async (school?: string) => {
     <div class="p-5">
       <div class="mb-4 flex items-center justify-between">
         <div>
-          <h3 class="text-sm font-semibold text-gray-900">覆盖在校生</h3>
+          <h3 class="text-sm font-semibold text-gray-900">覆盖在校生（首页「服务人数 / 用户」）</h3>
           <p class="mt-1 text-xs text-gray-500">
-            按学校统计，首屏按校去重累加。勾选「AI 计算」允许按月重算；取消勾选即人工填写，AI 不再覆盖。
-            检索不到可引用数据时会标为待人工填写，不会编造人数。
+            按学校统计，首页按校去重累加。勾选「AI 计算」允许按月重算；取消勾选即人工填写，AI 不再覆盖。
+            重算失败或搜不到数据时保留原有人数，不会清零。
           </p>
         </div>
         <div class="flex items-center gap-2">
           <span
-            v-if="counts"
+            v-if="data?.counts"
             class="rounded-full bg-gray-100 px-2 py-0.5 text-xs font-normal text-gray-500"
           >
-            待 {{ counts.pending }} · 失败 {{ counts.failed }} · 待人工 {{ counts.manualNeeded }}
+            待 {{ data.counts.pending }} · 计算中 {{ data.counts.running }} · 失败 {{ data.counts.failed }} · 待人工 {{ data.counts.manualNeeded }}
           </span>
           <VButton size="sm" type="secondary" :loading="refreshingAll" @click="handleRefresh()">
             <template #icon><IconRefreshLine /></template>
@@ -139,13 +163,19 @@ const handleRefresh = async (school?: string) => {
         </div>
       </div>
 
+      <div class="mb-4 flex flex-wrap items-center gap-x-6 gap-y-1 rounded-md bg-gray-50 px-3 py-2 text-xs text-gray-600">
+        <span>当前首页服务人数合计：<b class="text-sm text-gray-900">{{ totalLabel }}</b> 人</span>
+        <span>上次成功计算：{{ formatTime(data?.computedAt) }}</span>
+        <span v-if="data && !data.enabled" class="text-red-600">统计总开关已关闭，重算不会执行</span>
+        <span v-else-if="data && data.aiEnabled === false" class="text-amber-600">AI 计算开关已关闭，重算不会执行</span>
+      </div>
+
       <VLoading v-if="isLoading" />
       <div
-        v-else-if="!rows.length"
+        v-else-if="!items.length"
         class="rounded-lg border border-dashed border-gray-300 bg-gray-50/50 py-8 text-center text-sm text-gray-500"
       >
-        还没有学校数据。新成员通过 5 分钟后会自动检索；也可以先在成员资料里填写学校，
-        再用「全部重算」拉取。
+        还没有学校数据。可在下方直接输入学校名称立即计算，或等新成员通过后自动检索。
       </div>
       <table v-else class="w-full border-collapse text-sm">
         <thead>
@@ -161,49 +191,84 @@ const handleRefresh = async (school?: string) => {
         </thead>
         <tbody>
           <tr
-            v-for="(row, index) in rows"
-            :key="row.school || index"
+            v-for="item in items"
+            :key="item.school"
             class="border-b border-gray-100 align-middle transition-colors hover:bg-gray-50/70"
           >
-            <td class="py-2.5 pr-3">{{ row.school }}</td>
+            <td class="py-2.5 pr-3">{{ item.school }}</td>
             <td class="py-2.5 pr-3">
-              <input v-model="row.count" type="number" min="0" class=":uno: h-9 w-28 rounded-md bg-white px-2.5 text-sm outline-none transition-colors focus:border-blue-500" style="border: 1px solid #d1d5db" />
+              <input
+                v-model="draftOf(item).count"
+                type="number"
+                min="0"
+                class=":uno: h-9 w-28 rounded-md bg-white px-2.5 text-sm outline-none transition-colors focus:border-blue-500"
+                style="border: 1px solid #d1d5db"
+              />
             </td>
             <td class="py-2.5 pr-3">
-              <input v-model="row.ai" type="checkbox" class=":uno: h-4 w-4 rounded border-gray-300 accent-blue-600" />
+              <input
+                v-model="draftOf(item).ai"
+                type="checkbox"
+                class=":uno: h-4 w-4 rounded border-gray-300 accent-blue-600"
+              />
             </td>
             <td class="py-2.5 pr-3">
               <span class="text-xs text-gray-600">
-                {{ statusLabel[data?.items?.[index]?.status || ""] || data?.items?.[index]?.status || "—" }}
+                {{ statusLabel[item.status] || item.status || "—" }}
               </span>
-              <div v-if="data?.items?.[index]?.estimated" class="text-xs text-amber-600">有依据估算</div>
+              <div v-if="item.error" class="max-w-[220px] break-words text-xs text-red-500">
+                {{ item.error }}
+              </div>
             </td>
             <td class="py-2.5 pr-3">
               <a
-                v-if="data?.items?.[index]?.sourceUrl"
-                :href="data.items[index].sourceUrl"
+                v-if="item.sourceUrl"
+                :href="item.sourceUrl"
                 target="_blank"
                 rel="noopener"
-                class="text-xs text-blue-600 hover:underline"
+                class="line-clamp-2 max-w-[220px] text-xs text-blue-600 hover:underline"
+                :title="item.basis || item.sourceTitle"
               >
-                {{ data.items[index].sourceTitle || "查看来源" }}
+                {{ item.sourceTitle || "查看来源" }}
               </a>
+              <span v-else-if="item.basis" class="line-clamp-2 block max-w-[220px] text-xs text-gray-500">
+                {{ item.basis }}
+              </span>
               <span v-else class="text-xs text-gray-400">—</span>
             </td>
             <td class="py-2.5 pr-3 text-xs text-gray-500">
-              {{ formatTime(data?.items?.[index]?.nextRunAt) }}
+              {{ formatTime(item.nextRunAt) }}
             </td>
             <td class="py-2.5 text-right whitespace-nowrap">
-              <VButton size="xs" type="secondary" :loading="refreshing === row.school" @click="handleRefresh(row.school)">
+              <VButton
+                size="xs"
+                type="secondary"
+                :loading="refreshing === item.school || item.status === 'RUNNING'"
+                @click="handleRefresh(item.school)"
+              >
                 重算
               </VButton>
-              <VButton size="xs" class="ml-1" :loading="saving === row.school" @click="handleSave(row)">
+              <VButton size="xs" class="ml-1" :loading="saving === item.school" @click="handleSave(item)">
                 保存
               </VButton>
             </td>
           </tr>
         </tbody>
       </table>
+
+      <div class="mt-4 flex items-center gap-2 border-t border-gray-100 pt-4">
+        <input
+          v-model="newSchool"
+          type="text"
+          placeholder="输入学校全称，如：重庆市××中学（立即检索计算并加入列表）"
+          class=":uno: h-9 max-w-md flex-1 rounded-md bg-white px-2.5 text-sm outline-none transition-colors focus:border-blue-500"
+          style="border: 1px solid #d1d5db"
+          @keyup.enter="handleAddAndRun"
+        />
+        <VButton size="sm" type="primary" :loading="!!refreshing && refreshing === newSchool.trim()" @click="handleAddAndRun">
+          新增并立即计算
+        </VButton>
+      </div>
     </div>
   </VCard>
 </template>

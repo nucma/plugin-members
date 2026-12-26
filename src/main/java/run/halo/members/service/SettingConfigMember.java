@@ -65,21 +65,6 @@ public interface SettingConfigMember {
         /** 自助下架发码前是否先过图形验证码；仅在邮箱验证码开启时生效。 */
         private boolean withdrawSendCaptcha = true;
 
-        /** 学校关联分析：总开关。关闭时不调用任何大模型。 */
-        private boolean affinityEnabled = false;
-        /** 参与分析的关联维度，取值见 AFFINITY_ASPECT_KEYS。 */
-        private String[] affinityAspects;
-        /** 返回给前端的最大连线数。 */
-        private Integer affinityMaxLinks = 12;
-        /** 新成员/学校变更是否走3分钟增量计算；关闭时退回全量防抖。 */
-        private boolean affinityIncrementalEnabled = true;
-        /** 增量计算的延迟分钟数。 */
-        private Integer affinityIncrementalDelayMinutes = 3;
-        /** 失败后每日重试时间（小时）。 */
-        private Integer affinityRetryHour = 3;
-        /** 失败后每日重试时间（分钟）。 */
-        private Integer affinityRetryMinute = 30;
-
         /** 覆盖在校生统计：总开关。 */
         private boolean studentCountEnabled = true;
         /** 默认勾选：允许 AI 联网检索更新在校生数；关闭时只保留人工填报。 */
@@ -105,56 +90,30 @@ public interface SettingConfigMember {
         private String badgeFoilDesktop;
         /** 黑金工作证金箔·手机：video/canvas/none，null 则用默认 canvas。 */
         private String badgeFoilMobile;
+        /** 成员页固定前置分组标签（逗号或换行分隔）。 */
+        private String pinnedGroupNames;
+        /** 是否按访客 IP 归属地优先显示地区分组标签；null（未配置）按开启处理。 */
+        private Boolean ipRegionGroupFirst;
 
-        /** 支持的关联维度：合作、地域/机构关联、共同小组织。 */
-        public static final List<String> AFFINITY_ASPECT_KEYS =
-            List.of("cooperation", "region", "organization");
-
-        /**
-         * 参与分析的关联维度。未配置或配置全部非法时回退为三类全开，
-         * 避免因后台选项被清空导致分析结果为空。
-         */
-        public List<String> effectiveAffinityAspects() {
-            if (affinityAspects == null || affinityAspects.length == 0) {
-                return AFFINITY_ASPECT_KEYS;
+        /** 解析前置分组名列表，去重并保留填写顺序。 */
+        public List<String> effectivePinnedGroupList() {
+            if (pinnedGroupNames == null || pinnedGroupNames.isBlank()) {
+                return List.of();
             }
-            var valid = new ArrayList<String>();
-            for (String aspect : affinityAspects) {
-                if (aspect != null && AFFINITY_ASPECT_KEYS.contains(aspect)
-                    && !valid.contains(aspect)) {
-                    valid.add(aspect);
+            String[] parts = pinnedGroupNames.split("[,，、;；\\r\\n]+");
+            java.util.LinkedHashSet<String> ordered = new java.util.LinkedHashSet<>();
+            for (String part : parts) {
+                String value = part.trim();
+                if (!value.isEmpty()) {
+                    ordered.add(value);
                 }
             }
-            return valid.isEmpty() ? AFFINITY_ASPECT_KEYS : List.copyOf(valid);
+            return List.copyOf(ordered);
         }
 
-        /** 返回给前端的最大连线数，收敛到 1-40。 */
-        public int effectiveAffinityMaxLinks() {
-            if (affinityMaxLinks == null || affinityMaxLinks < 1) {
-                return 12;
-            }
-            return Math.min(affinityMaxLinks, 40);
-        }
-
-        public int effectiveIncrementalDelayMinutes() {
-            if (affinityIncrementalDelayMinutes == null || affinityIncrementalDelayMinutes < 1) {
-                return 3;
-            }
-            return Math.min(affinityIncrementalDelayMinutes, 1440);
-        }
-
-        public int effectiveRetryHour() {
-            if (affinityRetryHour == null || affinityRetryHour < 0 || affinityRetryHour > 23) {
-                return 3;
-            }
-            return affinityRetryHour;
-        }
-
-        public int effectiveRetryMinute() {
-            if (affinityRetryMinute == null || affinityRetryMinute < 0 || affinityRetryMinute > 59) {
-                return 30;
-            }
-            return affinityRetryMinute;
+        /** 未配置时默认开启 IP 归属地分组优先。 */
+        public boolean effectiveIpRegionGroupFirst() {
+            return ipRegionGroupFirst == null || ipRegionGroupFirst;
         }
 
         public int effectiveStudentCountDelayMinutes() {
@@ -324,12 +283,6 @@ public interface SettingConfigMember {
     }
 
     /**
-     * 学校关联分析（关系网连线）的独立设置组。
-     *
-     * <p>单独成组，便于管理员明确「这是一项会调用大模型的能力」而独立开关，
-     * 不与安全/通知类配置混在一起。</p>
-     */
-    /**
      * 成员认领（自助补全 QQ 加好友链接）的独立设置组。
      *
      * <p>此前认领选项写在 security 组，但代码从 basic 组读取，导致后台选择的
@@ -353,18 +306,6 @@ public interface SettingConfigMember {
         private boolean claimSendCaptcha = true;
         private boolean withdrawEmailRequired = true;
         private boolean withdrawSendCaptcha = true;
-    }
-
-    @Data
-    class AffinityGroupConfig {
-        public static final String GROUP = "affinity";
-        private boolean affinityEnabled = false;
-        private String[] affinityAspects;
-        private Integer affinityMaxLinks = 12;
-        private boolean affinityIncrementalEnabled = true;
-        private Integer affinityIncrementalDelayMinutes = 3;
-        private Integer affinityRetryHour = 3;
-        private Integer affinityRetryMinute = 30;
     }
 
     /** 覆盖在校生统计（联网检索 + AI 提取 + 人工覆盖）的独立设置组。 */
@@ -403,5 +344,9 @@ public interface SettingConfigMember {
         private String badgeFoilDesktop;
         /** 黑金工作证金箔·手机：video / canvas / none。null = 跟随默认（canvas）。 */
         private String badgeFoilMobile;
+        /** 成员页固定前置分组标签（逗号或换行分隔）。 */
+        private String pinnedGroupNames;
+        /** 是否按访客 IP 归属地优先显示地区分组标签。 */
+        private Boolean ipRegionGroupFirst;
     }
 }

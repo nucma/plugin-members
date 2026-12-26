@@ -20,6 +20,9 @@ import run.halo.app.extension.ListResult;
 import run.halo.app.extension.Metadata;
 import run.halo.app.theme.TemplateNameResolver;
 import run.halo.members.finders.MemberFinder;
+import run.halo.members.service.IpRegionLocator;
+import run.halo.members.service.SettingConfigMember;
+import run.halo.members.service.SettingConfigMember.BasicConfig;
 import run.halo.members.vo.MemberGroupVo;
 
 /**
@@ -41,9 +44,18 @@ class MemberControllerTest {
 
     private final MemberFinder memberFinder = mock(MemberFinder.class);
     private final TemplateNameResolver templateNameResolver = mock(TemplateNameResolver.class);
+    private final SettingConfigMember settingConfigMember = mock(SettingConfigMember.class);
+    private final IpRegionLocator ipRegionLocator = mock(IpRegionLocator.class);
     private final MemberController controller =
-        new MemberController(memberFinder, templateNameResolver);
+        new MemberController(memberFinder, templateNameResolver, settingConfigMember, ipRegionLocator);
     private final ServerWebExchange exchange = mock(ServerWebExchange.class);
+
+    @org.junit.jupiter.api.BeforeEach
+    void setUpConfig() {
+        when(settingConfigMember.getBasicConfig()).thenReturn(Mono.just(new BasicConfig()));
+        when(ipRegionLocator.locate(org.mockito.ArgumentMatchers.any()))
+            .thenReturn(Mono.just(java.util.Optional.empty()));
+    }
 
     @Test
     @DisplayName("主题自带 members 模板时使用主题模板")
