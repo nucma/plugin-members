@@ -81,7 +81,7 @@ class MemberPublicEndpointTest {
         assertNull(publicMember.getSpec().getQqFriendLink());
         assertEquals(Boolean.TRUE, publicMember.getContactFallback());
         org.junit.jupiter.api.Assertions.assertTrue(
-            publicMember.getContactMobileUrl().startsWith("https://ti.qq.com/open_qq/index2.html"));
+            publicMember.getContactMobileUrl().startsWith("https://nucma.cn/q/"));
         org.junit.jupiter.api.Assertions.assertTrue(
             publicMember.getContactPcUrl().startsWith("tencent://ntqq-open"));
     }

@@ -1,5 +1,6 @@
 <script lang="ts" setup>
 import MembersCard from "@/components/MembersCard.vue";
+import StudentCountPanel from "@/components/StudentCountPanel.vue";
 import { groupMembers, type GroupWithMembers } from "@/utils/group-members";
 import {
   IconExternalLinkLine,
@@ -11,6 +12,7 @@ import {
 } from "@halo-dev/components";
 import { useQuery } from "@tanstack/vue-query";
 import { computed, defineAsyncComponent, ref, shallowRef } from "vue";
+import { useUiPermissions } from "@/composables/use-ui-permissions";
 import { membersBatchApiClient, membersCoreApiClient } from "@/api";
 import { QK_GROUPED_MEMBERS } from "@/api/query-keys";
 import TeamLineIcon from "@/components/TeamLineIcon";
@@ -24,6 +26,8 @@ const GroupCreationModal = defineAsyncComponent(
 const MemberImportModal = defineAsyncComponent(
   () => import("@/components/MemberImportModal.vue"),
 );
+
+const { can } = useUiPermissions();
 
 const handleRouteToFront = () => {
   window.open("/members", "_blank", "noopener,noreferrer");
@@ -99,13 +103,6 @@ const manualOrder = computed(() => selectedSortFilter.value === "sortOrder-asc")
         type="secondary"
         @click="$router.push('/members/verified')"
       >认证标识</VButton>
-      <!-- 手动关联白名单的入口：跟认证标识同款跳转，只有 manage 权限能看到 -->
-      <VButton
-        v-permission="['plugin:members:manage']"
-        size="sm"
-        type="secondary"
-        @click="$router.push('/members/links')"
-      >关联配置</VButton>
       <VButton
         v-permission="['plugin:members:manage']"
         size="sm"
@@ -185,6 +182,10 @@ const manualOrder = computed(() => selectedSortFilter.value === "sortOrder-asc")
       class=":uno: border border-gray-200 rounded-lg border-dashed bg-white py-12 text-center text-sm text-gray-500"
     >
       暂无符合条件的成员
+    </div>
+
+    <div v-if="can('plugin:members:manage')" class=":uno: mt-6">
+      <StudentCountPanel />
     </div>
   </div>
 

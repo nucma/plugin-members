@@ -68,7 +68,7 @@ public class MemberWithdrawEndpoint {
      * boundedElastic 线程，把整个撤回（乃至其它复用该线程池的接口）一起拖垮。
      * 这里统一给 10 秒：超时即放弃本次通知，不阻断主流程。
      */
-    static final Duration NOTIFY_TIMEOUT = Duration.ofSeconds(10);
+    static final Duration NOTIFY_TIMEOUT = Duration.ofSeconds(35); // 必须 > 内层 SMTP 的 25s，否则发信没完成就被外层掐断
 
     /**
      * 下架审核链接的有效期。

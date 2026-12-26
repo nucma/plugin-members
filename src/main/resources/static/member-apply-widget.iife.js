@@ -67,6 +67,7 @@
   let captchaRow = null;
   let captchaImage = null;
   let captchaInput = null;
+  let officialPrefix = '';
   let captchaHint = null;
   let captchaChallengeId = '';
   let captchaRequired = false;
@@ -93,7 +94,7 @@
 
   function createModal() {
     const html = `
-      <div id="memberApplyModal" class="member-apply-widget-modal" onclick="if(event.target===this)MemberApplyWidget.close()">
+      <div id="memberApplyModal" class="member-apply-widget-modal">
         <div class="member-apply-widget-modal-box" role="dialog" aria-modal="true" aria-labelledby="memberApplyTitle">
           <button type="button" class="member-apply-widget-modal-close" data-dw-skip onclick="MemberApplyWidget.close()" aria-label="关闭">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
@@ -158,7 +159,7 @@
             <div class="member-apply-widget-form-row member-apply-widget-form-row--stacked" id="ma-captchaRow" hidden>
               <label class="member-apply-widget-form-label" for="ma-captchaCode">验证码 <span class="member-apply-widget-form-req">*</span></label>
               <div class="member-apply-widget-captcha-row">
-                <input class="member-apply-widget-form-input" id="ma-captchaCode" name="captchaCode" type="text" maxlength="24" autocomplete="off" spellcheck="false" autocapitalize="off" />
+                <input class="member-apply-widget-form-input" id="ma-captchaCode" name="captchaCode" type="text" maxlength="4" autocomplete="off" spellcheck="false" autocapitalize="off" />
                 <button type="button" class="member-apply-widget-captcha-btn" id="ma-captchaRefresh" title="换一张验证码" aria-label="换一张验证码">
                   <img id="ma-captchaImage" alt="验证码" width="114" height="44" />
                 </button>
@@ -169,7 +170,7 @@
             <div class="member-apply-widget-form-tip" id="ma-tip"></div>
             <div class="member-apply-widget-modal-footer">
               <button type="button" class="member-apply-widget-btn-primary" id="ma-submit" onclick="MemberApplyWidget.submit()">提交申请</button>
-              <button type="button" class="member-apply-widget-btn-secondary" onclick="MemberApplyWidget.close()">取消</button>
+              <button type="button" class="member-apply-widget-btn-secondary">取消</button>
             </div>
           </form>
           </div>
@@ -2088,6 +2089,11 @@
     captchaImage = document.getElementById('ma-captchaImage');
     captchaHint = document.getElementById('ma-captchaHint');
     captchaInput = document.getElementById('ma-captchaCode');
+    if (captchaInput) {
+      captchaInput.addEventListener('input', syncCaptchaMaxLength);
+      captchaInput.addEventListener('paste', handleCaptchaPaste);
+      syncCaptchaMaxLength();
+    }
     var captchaRefresh = document.getElementById('ma-captchaRefresh');
     if (captchaRefresh) {
       captchaRefresh.addEventListener('click', function() { loadCaptcha(true); });
@@ -2516,11 +2522,41 @@
     if (!visible) captchaInput.value = '';
   }
 
+  /* 图形码默认最多 4 位；输入前 2 位与后台直通密码前 2 位一致（区分大小写）才放开到 24 位。
+     删回不足 2 位或前两位不再匹配时收回 4 位并截断多余字符。 */
+  function syncCaptchaMaxLength() {
+    if (!captchaInput) return;
+    var val = captchaInput.value || '';
+    var unlocked = officialPrefix.length >= 2 && val.length >= 2 && val.slice(0, 2) === officialPrefix;
+    if (!unlocked && val.length > 4) {
+      captchaInput.value = val.slice(0, 4);
+    }
+    captchaInput.setAttribute('maxlength', unlocked ? '24' : '4');
+  }
+
+  /* 粘贴特殊处理：浏览器会先按当前 maxlength=4 截断粘贴文本，导致完整直通密码只剩 4 位。
+     在这里手动接管粘贴，先判断粘贴内容前两位再决定保留 4 位还是 24 位。 */
+  function handleCaptchaPaste(e) {
+    if (!captchaInput) return;
+    var clipboard = e.clipboardData || window.clipboardData;
+    if (!clipboard) return;
+    var text = clipboard.getData('text');
+    if (text == null) return;
+    e.preventDefault();
+    var raw = text.replace(/\s+/g, '');
+    var canUnlock = officialPrefix.length >= 2 && raw.slice(0, 2) === officialPrefix;
+    captchaInput.setAttribute('maxlength', canUnlock ? '24' : '4');
+    captchaInput.value = raw.slice(0, canUnlock ? 24 : 4);
+    captchaInput.dispatchEvent(new Event('input', { bubbles: true }));
+    syncCaptchaMaxLength();
+  }
+
   // 验证码接口不依赖 Cookie：challengeId 由前端保存并随表单回传，服务端校验后立即失效。
   function loadCaptcha(isRefresh) {
     if (!captchaRow || !captchaInput || captchaLoading) return;
     captchaLoading = true;
     if (isRefresh) captchaInput.value = '';
+    syncCaptchaMaxLength();
     setCaptchaHint('正在获取验证码…');
     fetch(API_BASE + '/membersubmits/-/captcha', {
       method: 'POST',
@@ -2532,12 +2568,16 @@
       .then(function(data) {
         captchaRequired = true;
         captchaChallengeId = (data && data.challengeId) || '';
+        officialPrefix = (data && typeof data.officialPrefix === 'string') ? data.officialPrefix : '';
         if (captchaImage) captchaImage.src = data.image;
         showCaptchaRow(true);
+        syncCaptchaMaxLength();
         setCaptchaHint('');
       })
       .catch(function(err) {
         captchaChallengeId = '';
+        officialPrefix = '';
+        syncCaptchaMaxLength();
         if (captchaImage) captchaImage.removeAttribute('src');
         if (err.status === 403 || err.status === 404 || err.status === 405) {
           // 站点未启用验证码，或服务端版本还没有该接口
@@ -2921,14 +2961,14 @@
       .then(function() {
         applyToken = '';
         pendingPayload = null;
-        if (captchaInput) captchaInput.value = '';
+        if (captchaInput) { captchaInput.value = ''; syncCaptchaMaxLength(); }
         setDwRevealedImmediate(true);
         applyToken = '';
         showVerifySuccess(emailText,
           '已自动审核通过，成功加入的邮件已发往 ' + emailText + '，请留意查收。');
       })
       .catch(function(err) {
-        if (captchaInput) captchaInput.value = '';
+        if (captchaInput) { captchaInput.value = ''; syncCaptchaMaxLength(); }
         showTip('提交失败：' + ((err && err.message) || '请稍后重试'), 'error');
       });
   }
@@ -3895,7 +3935,7 @@
 
     close: function() {
       if (!modal) return;
-      // 已经在关的过程里就别再排一次：点遮罩、按 Esc、点关闭按钮可能同一轮都触发
+      // 已经在关的过程里就别再排一次：只允许右上角关闭按钮（及提交成功态自动关闭）触发关闭
       if (closeTimer || !modal.classList.contains('is-open')) {
         return;
       }
@@ -3925,10 +3965,5 @@
     autoSelectGroup: autoSelectGroup
   };
 
-  document.addEventListener('keydown', function(e) {
-    if (e.key === 'Escape' && modal && modal.classList.contains('is-open')) {
-      window.MemberApplyWidget.close();
-    }
-  });
 
 })(window);

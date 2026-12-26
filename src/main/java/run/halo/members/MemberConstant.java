@@ -36,8 +36,8 @@ public enum MemberConstant {
     public static final String FINALIZER_NAME = "member.plugin.halo.run/finalizer";
 
     /**
-     * 上次参与关系网增量计算的学校。学校变更时用它算出「哪所学校要重算」，
-     * 不把整张关系网推翻。
+     * 上次已记录的学校（注解键名保持兼容存量数据）。学校变更时据此发布
+     * MemberSchoolChangedEvent，触发覆盖在校生统计增量更新。
      */
     public static final String AFFINITY_SCHOOL = "member.plugin.halo.run/affinity-school";
     

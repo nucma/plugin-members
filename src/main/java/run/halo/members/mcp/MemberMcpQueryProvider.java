@@ -33,7 +33,6 @@ import run.halo.members.service.MemberBatchService;
 import run.halo.members.service.MemberQueryService;
 import run.halo.members.service.MemberStatisticsService;
 import run.halo.members.service.MemberWithdrawReviewService;
-import run.halo.members.service.SchoolAffinityService;
 import run.halo.members.service.SettingConfigMember;
 import run.halo.members.security.SecurityService;
 import run.halo.members.utils.AvatarUtils;

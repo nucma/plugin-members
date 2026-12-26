@@ -6,7 +6,7 @@ plugins {
 }
 
 group 'run.halo.members'
-version '0.0.76'
+version '0.0.106'
 
 repositories {
     maven { url 'https://maven.aliyun.com/repository/public' }
@@ -26,6 +26,9 @@ dependencies {
 
     // main 合入：在校生数联网检索解析 HTML（随包分发）
     implementation 'org.jsoup:jsoup:1.22.1'
+
+    // 成员页按访客 IP 优先地区标签：内置离线 IPv4 库，本地微秒级识别、不限流、不依赖境外接口
+    implementation 'org.lionsoul:ip2region:2.7.0'
 
     // 插件直发邮件：JakartaMail 实现（Halo 只提供 API，运行时需要实现）
     implementation 'org.eclipse.angus:angus-mail:2.0.5'

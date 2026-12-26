@@ -19,8 +19,8 @@ import run.halo.members.service.StudentCountService;
 /**
  * 覆盖在校生的公开只读接口与管理员维护接口。
  *
- * <p>student-stats 匿名可读（首屏统计与关系网展示用），只返回展示字段；
- * 其余三个端点必须登录，口径与 school-affinity 的管理端点一致。</p>
+ * <p>student-stats 匿名可读（首屏「覆盖在校生」统计用），只返回展示字段；
+ * 其余三个管理端点必须登录。</p>
  *
  * @since 0.0.52
  */

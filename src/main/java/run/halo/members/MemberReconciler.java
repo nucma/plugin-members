@@ -94,9 +94,8 @@ public class MemberReconciler implements Reconciler<Reconciler.Request> {
 
                 log.debug("Member {} status: {}", request.name(), status);
 
-                /* 学校变更只影响这一所学校与其他学校的关系，不能把整张关系网推翻重算。
-                   注解记着上次落库的学校；APPROVED 且值不同才发增量事件。
-                   审核中的成员不发——审批通过那条路径自己会走 ReviewMemberEvent。 */
+                /* 学校变更通知「覆盖在校生统计」增量更新该校人数：
+                   注解记着上次落库的学校；APPROVED 且值不同才发事件，审核中的成员不发。 */
                 String school = spec.getSchool() == null ? "" : spec.getSchool().trim();
                 var annotations = MetadataUtil.nullSafeAnnotations(member);
                 String trackedSchool = annotations.get(AFFINITY_SCHOOL);

@@ -12,10 +12,12 @@ import jakarta.mail.internet.MimeMessage;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.HashMap;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Properties;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.lang3.StringUtils;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
@@ -119,9 +121,9 @@ public class MemberDirectMailService {
     }
 
     /**
-     * 轻量模板渲染：只处理本项目通知模板用到的几种语法（[(${var})]、[($var)]、简单三元、
-     * th:href/text），不依赖 Thymeleaf/OGNL——插件运行时缺 ognl jar 会让 TemplateEngine.process
-     * 抛 NoClassDefFoundError 并卡住发信（线上 502 的根因）。
+     * 轻量模板渲染：只处理本项目模板用到的几种语法（[(${var})]、简单三元、th:href/text），
+     * 不依赖 Thymeleaf/OGNL——插件运行时缺 ognl jar 会让 TemplateEngine.process 抛
+     * NoClassDefFoundError 并卡住发信（线上 502 的根因）。
      */
     static String render(String template, Map<String, Object> attributes) {
         if (template == null) {
@@ -129,26 +131,23 @@ public class MemberDirectMailService {
         }
         Map<String, Object> vars = new HashMap<>(attributes == null ? Map.of() : attributes);
         vars.entrySet().removeIf(e -> e.getValue() == null);
-        // subscriber.displayName 兼容旧模板：直发没有订阅关系，用 displayName / email 兜底
+        // subscriber.displayName 兼容旧模板
         vars.putIfAbsent("subscriber", Map.of(
             "displayName", String.valueOf(vars.getOrDefault("displayName", vars.getOrDefault("email", "")))));
+
         String out = template;
-        // 1) 内联三元：显式列举本项目中出现的全部形式（含 HTML 里 [($...)] 无花括号写法）
-        boolean approved = "APPROVED".equals(vars.get("reviewResult"));
+        // 1) 内联三元表达式：显式列举模板里出现的全部三元，先替换掉
         out = out.replace("[(${autoApproved ? '已自动通过' : '待审核'})]",
             bool(vars, "autoApproved") ? "已自动通过" : "待审核");
         out = out.replace("[(${reviewResult == 'APPROVED' ? '已通过' : '未通过'})]",
-            approved ? "已通过" : "未通过");
+            "APPROVED".equals(vars.get("reviewResult")) ? "已通过" : "未通过");
         out = out.replace("[(${reviewResult == 'APPROVED' ? '已通过，成员已下架' : '未通过'})]",
-            approved ? "已通过，成员已下架" : "未通过");
-        out = out.replace("[($reviewResult == 'APPROVED' ? '已通过，成员已下架' : '未通过')]",
-            approved ? "已通过，成员已下架" : "未通过");
-        out = out.replace("[($reviewResult == 'APPROVED' ? '' : '驳回理由：' + rejectReason)]",
-            approved ? "" : "驳回理由：" + str(vars.get("rejectReason")));
-        out = out.replace("[(${reviewResult == 'APPROVED' ? '' : '驳回理由：' + rejectReason})]",
-            approved ? "" : "驳回理由：" + str(vars.get("rejectReason")));
+            "APPROVED".equals(vars.get("reviewResult")) ? "已通过，成员已下架" : "未通过");
         out = out.replace("[(${reviewResult == 'APPROVED' ? '您的下架申请已通过，成员信息已下架。' : '您的下架申请未通过，成员信息保持不变。')})]",
-            approved ? "您的下架申请已通过，成员信息已下架。" : "您的下架申请未通过，成员信息保持不变。");
+            "APPROVED".equals(vars.get("reviewResult"))
+                ? "您的下架申请已通过，成员信息已下架。" : "您的下架申请未通过，成员信息保持不变。");
+        out = out.replace("[(${reviewResult == 'APPROVED' ? '' : '驳回理由：' + rejectReason})]",
+            "APPROVED".equals(vars.get("reviewResult")) ? "" : "驳回理由：" + str(vars.get("rejectReason")));
         String approve = str(vars.get("approveUrl"));
         out = out.replace("[(${approveUrl != null and approveUrl != '' ? '通过申请（免登录）：' + approveUrl : ''})]",
             approve.isEmpty() ? "" : "通过申请（免登录）：" + approve);
@@ -157,11 +156,11 @@ public class MemberDirectMailService {
             reject.isEmpty() ? "" : "驳回申请（免登录）：" + reject);
         // 2) 简单内联变量：[(${var})] / [($var)]
         out = replaceVars(out, vars);
-        // 3) th:href -> 原生 href
+        // 3) th:href / th:text / th:utext 属性 -> 原生属性
         for (Map.Entry<String, Object> e : vars.entrySet()) {
             out = out.replace("th:href=\"${" + e.getKey() + "}\"", "href=\"" + str(e.getValue()) + "\"");
         }
-        // th:text="${var}" -> 原生文本
+        // th:text="${var}" -> 去掉属性并把变量值写进元素文本
         for (Map.Entry<String, Object> e : vars.entrySet()) {
             String attr = "th:text=\"${" + e.getKey() + "}\"";
             int idx;
@@ -169,8 +168,9 @@ public class MemberDirectMailService {
                 int gt = out.indexOf('>', idx);
                 int lt = out.indexOf('<', gt + 1);
                 if (gt < 0 || lt < 0) { out = out.replace(attr, ""); break; }
+                String val = str(e.getValue()).replace("$", "\\$").replace("\\", "\\\\");
                 out = out.substring(0, idx) + out.substring(idx + attr.length(), gt + 1)
-                    + str(e.getValue()) + out.substring(lt);
+                    + val + out.substring(lt);
             }
         }
         out = out.replaceAll("\\s+th:text=\"[^\"]*\"", "");
@@ -188,7 +188,7 @@ public class MemberDirectMailService {
         return v == null ? "" : String.valueOf(v);
     }
 
-    /** 把 [(${name})] / [($name)] 替换为变量值。 */
+    /** 把 [(${name})] / [($name)] 替换为变量值（保留已处理过的三元结果）。 */
     private static String replaceVars(String text, Map<String, Object> vars) {
         for (Map.Entry<String, Object> e : vars.entrySet()) {
             String val = str(e.getValue()).replace("$", "\\$").replace("\\", "\\\\");

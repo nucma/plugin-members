@@ -1,6 +1,5 @@
 package run.halo.members.mcp;
 
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -9,14 +8,11 @@ import run.halo.app.core.user.service.RoleService;
 import run.halo.app.extension.ReactiveExtensionClient;
 import run.halo.app.infra.ExternalLinkProcessor;
 import run.halo.members.finders.MemberFinder;
-import run.halo.members.service.AffinityRefresher;
 import run.halo.members.service.ClaimTokenService;
 import run.halo.members.service.MemberBatchService;
 import run.halo.members.service.MemberQueryService;
 import run.halo.members.service.MemberStatisticsService;
 import run.halo.members.service.MemberWithdrawReviewService;
-import run.halo.members.service.SchoolAffinityService;
-import run.halo.members.service.SchoolDictRefresher;
 import run.halo.members.service.SettingConfigMember;
 import run.halo.members.security.SecurityService;
 
@@ -83,11 +79,8 @@ public class MemberMcpConfiguration {
         ReactiveExtensionClient client,
         MemberFinder memberFinder,
         MemberStatisticsService statisticsService,
-        SettingConfigMember settingConfigMember,
-        ObjectProvider<SchoolAffinityService> affinityServiceProvider,
-        AffinityRefresher refresher,
-        SchoolDictRefresher schoolDict) {
+        SettingConfigMember settingConfigMember) {
         return new MemberMcpStatisticsProvider(roleService, client, memberFinder,
-            statisticsService, settingConfigMember, affinityServiceProvider, refresher, schoolDict);
+            statisticsService, settingConfigMember);
     }
 }
