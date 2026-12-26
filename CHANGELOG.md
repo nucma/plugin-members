@@ -1,5 +1,20 @@
 # 更新日志
 
+## 0.0.98（2026-12-26）· 官方直通密码免邮箱码自动通过 + 新成员默认无认证标 + 认证标识管理三栏分类
+
+- **官方直通密码（后台 → 设置 → 验证策略 → `officialApplyCode`）**：默认留空关闭；设 4–24 位区分大小写密码后，在申请表图形验证码输入框填入该密码提交，后端不发邮箱验证码、直接创建 `APPROVED` 成员并打上 `REVIEW_NOTIFICATION_PENDING` 走既有「审核通过」邮件模板发往 `<QQ>@qq.com`。安全设计：密码仅存服务端 ConfigMap、常量时间比对、绝不暴露于公开 `/config` 或前端；匹配成功只签发 2 分钟有效、绑定 QQ 的一次性票据（`OfficialApplyBypass`），提交接口消费票据后才免邮箱码；票据优先于邮箱验证码开关，且跳过待审核容量上限但保留字段校验与重复检测；填错不暴露密码功能，只按普通图形码报错；接口原有 IP 限流与安全检查不变。前端直通提交不播邮箱页波浪，直接原地切到绿色「申请提交成功」卡并显示已发往邮箱，清空密码输入框。
+- **新申请成员默认不显示「已认证」徽标**：`MemberServiceImpl.createMember` 新建表单成员时写入 `spec.verified = false`，审核通过后也不自动带徽标；存量成员与后台全局开关不动，管理员可在「认证标识」页随时开启。
+- **后台「认证标识」管理页按前台实际显示效果分三栏**：「黑金标 / 普通标 / 没有标」互斥标签页（带各栏人数、彩色圆点区分、分类内搜索），批量操作改为「设为黑金标 / 普通标 / 没有标」作用于当前分类与搜索结果，JSON Patch 统一 `add` 写法避免路径不存在 500。
+- 一并包含此前未推送的 `0.0.96–0.0.97` 内容：插件统一生成成员 QQ 兜底链接（`MemberVo` 新增 `contactUrl` / `contactMobileUrl` / `contactPcUrl` / `contactFallback`，公开 API 同步输出且不泄露 `spec.qq`）；后台「认领链接管理 → 信息不完善的成员」新增链接类型筛选（QQ 兜底可跳 / 无 QQ 无链接）与本组批量操作；成员缓存指纹补入 QQ 与完整链接。
+
+## 0.0.97（2026-12-26）· 成员好友兜底链接收归插件统一生成（手机 ti.qq.com / 电脑 NTQQ 协议）
+
+- 新增 `QqContactLinks` 工具与 `MemberVo` 计算字段 `contactUrl` / `contactMobileUrl` / `contactPcUrl` / `contactFallback`：有 `qm.qq.com` 主链接永远优先；成员只填了 QQ 号时，手机端自动给出 `https://ti.qq.com/open_qq/index2.html?url=mqqapi://…uin=<QQ>`，电脑端给出 `tencent://ntqq-open?subCmd=profile&action=openMiniBuddyProfile…`，无需把兜底链接写进数据库。
+- 不污染 `spec.qqFriendLink`：该字段继续只存用户上传/手填的 `qm.qq.com` 链接，`QqLinkUtils` 校验、「补全好友链接」邮件、认领页与 MCP 的 `hasFriendLink` 判定逻辑完全不变。
+- 匿名公开 API（`MemberPublicEndpoint.toPublicView`）同样输出算好的 `contactUrl` / `contactMobileUrl` / `contactPcUrl` / `contactFallback`，`spec.qq` 仍按原规则保持 `null` 脱敏。
+- `MemberFinderImpl.visibleFingerprint` 补入 `spec.qq` 与完整 `qqFriendLink`：后台修改成员 QQ 号或更换链接后前台成员缓存立即失效，不再等 TTL。
+- 后台「认领链接管理 → 信息不完善的成员」新增「链接类型」筛选下拉（全部未填主链接 / QQ 兜底可跳 / 无 QQ 无链接）与「链接类型 / 前台表现」列；`members/-/incomplete` 接口新增 `contactMode`（`FALLBACK` / `UNREACHABLE`）及 `contactMobileUrl` / `contactPcUrl` 字段并支持 `?type=` 参数。全选、生成与邮件分发只作用于当前筛出的分组，方便后续兜底协议若被收紧时精准通知这类成员补主链接。前台卡片本身不做任何外观或入口差异。
+
 ## 0.0.95（2026-12-26）· 波浪与收短节奏均匀同步 + 反向撑开平滑生效
 
 - 正向卡片高度曲线改为 `1220ms cubic-bezier(0.4, 0, 0.2, 1) 60ms`（匀加速匀减速，消除初段下坠过快），与 1.63s 波浪推进均匀同步、在波浪结束前即已基本贴合邮箱视图。

@@ -40,7 +40,12 @@ interface IncompleteMember {
   targetEmail?: string;
   groupName?: string;
   groupDisplayName?: string;
+  contactMode?: "FALLBACK" | "UNREACHABLE";
+  contactMobileUrl?: string;
+  contactPcUrl?: string;
 }
+
+type IncompleteTypeFilter = "all" | "fallback" | "unreachable";
 
 const queryClient = useQueryClient();
 const selectedIncomplete = ref<string[]>([]);
@@ -55,6 +60,32 @@ const { data: incompleteData, isLoading: incompleteLoading, isError: incompleteE
 });
 
 const incompleteMembers = computed(() => incompleteData.value || []);
+
+// 补全类型筛选：插件 0.0.97+ 未填 qm.qq.com 主链接的成员分两类——
+// FALLBACK 有合法 QQ 号（前台与普通卡一致、可直接点兜底链接跳 QQ）；
+// UNREACHABLE 连 QQ 号也没有（前台显示「待补全」，整卡开补全弹窗）。
+// 兜底协议未来存在被 QQ 收紧的风险，这里让管理员能单独把 FALLBACK 筛出来批量发补链接邮件。
+const incompleteFilter = ref<IncompleteTypeFilter>("all");
+
+const modeOf = (m: IncompleteMember): "FALLBACK" | "UNREACHABLE" => {
+  if (m.contactMode === "FALLBACK" || m.contactMode === "UNREACHABLE") return m.contactMode;
+  return /^\d{5,12}$/.test((m.qq || "").trim()) ? "FALLBACK" : "UNREACHABLE";
+};
+
+const fallbackCount = computed(() => incompleteMembers.value.filter((m) => modeOf(m) === "FALLBACK").length);
+const unreachableCount = computed(() => incompleteMembers.value.filter((m) => modeOf(m) === "UNREACHABLE").length);
+
+const filteredIncompleteMembers = computed(() => {
+  if (incompleteFilter.value === "all") return incompleteMembers.value;
+  return incompleteMembers.value.filter((m) =>
+    incompleteFilter.value === "fallback" ? modeOf(m) === "FALLBACK" : modeOf(m) === "UNREACHABLE"
+  );
+});
+
+const handleFilterChange = () => {
+  // 切换分组后清空已勾选，避免把隐藏分组的成员一起批量发信
+  selectedIncomplete.value = [];
+};
 
 const { data: claimsData, isLoading: claimsLoading, isError: claimsError, refetch: refetchClaims } = useQuery<ClaimToken[]>({
   queryKey: ["plugin:members:claims"],
@@ -257,10 +288,11 @@ function copyViaExecCommand(link: string) {
 }
 
 const handleSelectAllIncomplete = () => {
-  if (selectedIncomplete.value.length === incompleteMembers.value.length) {
+  const visible = filteredIncompleteMembers.value;
+  if (selectedIncomplete.value.length === visible.length) {
     selectedIncomplete.value = [];
   } else {
-    selectedIncomplete.value = incompleteMembers.value.map((m) => m.memberName);
+    selectedIncomplete.value = visible.map((m) => m.memberName);
   }
 };
 
@@ -303,12 +335,24 @@ const groupLabel = (item: { groupName?: string; groupDisplayName?: string }) =>
     <!-- 信息不完善的成员 -->
     <div class="bg-white rounded-lg shadow-sm">
       <div class="p-4 border-b">
-        <div class="flex items-center justify-between">
+        <div class="flex flex-wrap items-center justify-between gap-3">
           <h3 class="text-lg font-medium">
             信息不完善的成员
-            <span class="text-sm text-gray-500 ml-2">({{ incompleteMembers.length }})</span>
+            <span class="text-sm text-gray-500 ml-2">({{ filteredIncompleteMembers.length }} / {{ incompleteMembers.length }})</span>
           </h3>
-          <div class="flex items-center gap-3">
+          <div class="flex flex-wrap items-center gap-3">
+            <label class="flex items-center gap-2 text-sm text-gray-600">
+              <span>链接类型</span>
+              <select
+                v-model="incompleteFilter"
+                class="rounded-md border border-gray-300 bg-white px-3 py-1.5 text-sm text-gray-800 focus:border-primary-500 focus:outline-none"
+                @change="handleFilterChange"
+              >
+                <option value="all">全部未填主链接（{{ incompleteMembers.length }}）</option>
+                <option value="fallback">QQ 兜底可跳（前台同正常卡）（{{ fallbackCount }}）</option>
+                <option value="unreachable">无 QQ 无链接（前台显示待补全）（{{ unreachableCount }}）</option>
+              </select>
+            </label>
             <VButton
               v-if="selectedIncomplete.length > 0"
               size="xs"
@@ -330,15 +374,22 @@ const groupLabel = (item: { groupName?: string; groupDisplayName?: string }) =>
             <label class="flex items-center gap-2 text-sm">
               <input
                 type="checkbox"
-                :checked="selectedIncomplete.length === incompleteMembers.length && incompleteMembers.length > 0"
+                :checked="filteredIncompleteMembers.length > 0 && selectedIncomplete.length === filteredIncompleteMembers.length"
                 @change="handleSelectAllIncomplete"
               />
-              全选
+              全选本组
             </label>
           </div>
         </div>
-        <p class="text-sm text-gray-500 mt-2">
-          以下成员尚未填写 QQ 加好友链接。选择成员后可批量生成认领链接或发送邮件通知。
+        <p v-if="incompleteFilter === 'fallback'" class="text-sm text-amber-700 bg-amber-50 rounded-md px-3 py-2 mt-2">
+          这组「QQ 兜底可跳」成员在前台与普通成员卡<strong>没有任何外观区别</strong>，点击直接唤起 QQ（不显示「待补全」，也没有补链接按钮）。
+          但 QQ 兜底协议（ti.qq.com / tencent://ntqq-open）未来可能随 QQ 收紧失效，建议定期从这里勾选并邮件分发认领链接，引导换成 qm.qq.com 主链接。
+        </p>
+        <p v-else-if="incompleteFilter === 'unreachable'" class="text-sm text-gray-500 mt-2">
+          这组「无 QQ 无链接」成员在前台显示「待补全」徽章，点击整卡会打开补全弹窗，点击上方按钮可邮件通知他们补全。
+        </p>
+        <p v-else class="text-sm text-gray-500 mt-2">
+          以下成员尚未填写 qm.qq.com 主链接：「QQ 兜底可跳」在前台可正常点击（与正常卡无差别），「无 QQ 无链接」在前台显示待补全。可按右上角链接类型筛选后勾选，全选与批量操作只作用于当前筛出的分组。
         </p>
       </div>
 
@@ -349,8 +400,8 @@ const groupLabel = (item: { groupName?: string; groupDisplayName?: string }) =>
         <VButton size="sm" class="mt-3" @click="refetchIncomplete()">重试</VButton>
       </div>
 
-      <div v-else-if="incompleteMembers.length === 0" class="p-8 text-center text-gray-500">
-        所有成员的 QQ 链接信息已完善
+      <div v-else-if="filteredIncompleteMembers.length === 0" class="p-8 text-center text-gray-500">
+        {{ incompleteMembers.length === 0 ? "所有成员的 QQ 链接信息已完善" : "当前筛选分组下没有成员" }}
       </div>
 
       <div v-else class="overflow-x-auto">
@@ -360,13 +411,14 @@ const groupLabel = (item: { groupName?: string; groupDisplayName?: string }) =>
               <th class="px-4 py-3 text-left w-8"></th>
               <th class="px-4 py-3 text-left">成员</th>
               <th class="px-4 py-3 text-left">QQ</th>
+              <th class="px-4 py-3 text-left">链接类型 / 前台表现</th>
               <th class="px-4 py-3 text-left">邮箱</th>
               <th class="px-4 py-3 text-left">学校</th>
               <th class="px-4 py-3 text-left">分组</th>
             </tr>
           </thead>
           <tbody class="divide-y">
-            <tr v-for="member in incompleteMembers" :key="member.memberName" class="hover:bg-gray-50">
+            <tr v-for="member in filteredIncompleteMembers" :key="member.memberName" class="hover:bg-gray-50">
               <td class="px-4 py-3">
                 <input
                   type="checkbox"
@@ -379,6 +431,16 @@ const groupLabel = (item: { groupName?: string; groupDisplayName?: string }) =>
                 <div class="text-xs text-gray-500">{{ member.memberName }}</div>
               </td>
               <td class="px-4 py-3 text-sm">{{ member.qq || "-" }}</td>
+              <td class="px-4 py-3 text-sm">
+                <template v-if="modeOf(member) === 'FALLBACK'">
+                  <span class="inline-block px-2 py-0.5 text-xs rounded-full bg-amber-100 text-amber-800">QQ 兜底链接</span>
+                  <div class="text-xs text-gray-500 mt-1">前台与正常卡一致，点击跳 QQ</div>
+                </template>
+                <template v-else>
+                  <span class="inline-block px-2 py-0.5 text-xs rounded-full bg-rose-100 text-rose-700">无联系方式</span>
+                  <div class="text-xs text-gray-500 mt-1">前台显示「待补全」，开补全弹窗</div>
+                </template>
+              </td>
               <td class="px-4 py-3 text-sm font-mono">
                 <span v-if="member.targetEmail">{{ member.targetEmail }}</span>
                 <span v-else class="text-red-600">无可用邮箱</span>
