@@ -46,6 +46,8 @@ const queryClient = useQueryClient();
 const { groups } = useMemberGroupFetch();
 
 const keyword = ref("");
+type BadgeBucket = "gold" | "classic" | "none";
+const activeTab = ref<BadgeBucket>("gold");
 const savingNames = ref<string[]>([]);
 const bulkRunning = ref(false);
 
@@ -108,9 +110,30 @@ const groupLabelOf = (groupName?: string) => {
   return hit?.spec?.displayName || groupName;
 };
 
+/** 当前生效模板：成员单独设过用成员的，没设过跟全局默认模板一致。 */
+const effectiveStyleOf = (member: Member) =>
+  member.spec.verifiedStyle === "gold" || member.spec.verifiedStyle === "classic"
+    ? member.spec.verifiedStyle
+    : defaultStyle.value;
+
+/** 按前台真实显示效果归入唯一一栏：黑金标 / 普通标 / 没有标（互斥不重复）。 */
+const bucketOf = (member: Member): BadgeBucket => {
+  if (!isVisible(member)) return "none";
+  return effectiveStyleOf(member) === "gold" ? "gold" : "classic";
+};
+
+const bucketCounts = computed(() => {
+  const list = members.value || [];
+  return {
+    gold: list.filter((m) => bucketOf(m) === "gold").length,
+    classic: list.filter((m) => bucketOf(m) === "classic").length,
+    none: list.filter((m) => bucketOf(m) === "none").length,
+  };
+});
+
 const filteredMembers = computed(() => {
   const kw = keyword.value.trim().toLowerCase();
-  const list = members.value || [];
+  const list = (members.value || []).filter((member) => bucketOf(member) === activeTab.value);
   if (!kw) return list;
   return list.filter((member) => {
     const haystack = [
@@ -134,10 +157,6 @@ const isVisible = (member: Member) =>
 /** 「单独设置过」既可能是显示状态，也可能是模板 —— 两个字段任一非空都算。 */
 const isOverridden = (member: Member) =>
   member.spec.verified != null || member.spec.verifiedStyle != null;
-
-const overriddenCount = computed(
-  () => (members.value || []).filter((member) => isOverridden(member)).length
-);
 
 const writeVerified = async (member: Member, next: boolean | null) => {
   const name = member.metadata.name;
@@ -222,32 +241,65 @@ const handleReset = async (member: Member) => {
   }
 };
 
-/** 批量：只作用于「当前筛选出来的这些成员」，避免误伤没在看的人。 */
-const handleApplyAll = (value: boolean) => {
+const modeLabel = (mode: BadgeBucket) =>
+  mode === "gold" ? "黑金标" : mode === "classic" ? "普通标" : "没有标";
+
+const bucketButtonClass = (tab: BadgeBucket) =>
+  activeTab.value === tab
+    ? "border-primary bg-primary text-white shadow-sm"
+    : "border-gray-200 bg-white text-gray-700 hover:border-gray-300 hover:bg-gray-50";
+
+/**
+ * 批量把当前栏（含搜索条件）筛出的成员改成指定类别。
+ * 统一用 JSON Patch add：字段不存在时新增、存在时替换，不会像 remove 那样因路径不存在报 500。
+ * 设黑金/普通同时写 verified=true 与模板，确保改完直接落入目标栏；设没有标写 verified=false。
+ */
+const handleApplyMode = (mode: BadgeBucket) => {
   const targets = [...filteredMembers.value];
-  if (!targets.length) return;
+  if (!targets.length || bulkRunning.value) return;
   Dialog.warning({
-    title: value ? "把这些成员都设为显示？" : "把这些成员都设为不显示？",
-    description: `将对当前列表中的 ${targets.length} 位成员写入「${value ? "显示" : "不显示"}」，覆盖他们各自的设置。`,
-    confirmType: value ? "primary" : "danger",
+    title: `把当前列表 ${targets.length} 位成员都设为「${modeLabel(mode)}」？`,
+    description:
+      mode === "none"
+        ? "将写入「不显示徽标」，覆盖他们各自原来的设置。"
+        : `将同时开启徽标并设为「${modeLabel(mode) === "黑金标" ? "黑金款" : "默认款（绿色）"}」，覆盖他们各自原来的设置。`,
+    confirmType: mode === "none" ? "danger" : "primary",
     onConfirm: async () => {
       bulkRunning.value = true;
       let success = 0;
       const failed: string[] = [];
-      // 逐条写：批量接口只覆盖审核/分组/删除，这里靠小而稳的串行，失败也能说清是谁没成。
       for (const member of targets) {
+        const name = member.metadata.name;
         try {
-          await writeVerified(member, value);
+          const ops: { op: "add"; path: string; value: boolean | string }[] = [];
+          if (mode === "none") {
+            ops.push({ op: "add", path: "/spec/verified", value: false });
+          } else {
+            ops.push({ op: "add", path: "/spec/verified", value: true });
+            ops.push({
+              op: "add",
+              path: "/spec/verifiedStyle",
+              value: mode === "gold" ? "gold" : "classic",
+            });
+          }
+          await membersCoreApiClient.member.patch(name, ops);
+          member.spec.verified = mode !== "none";
+          if (mode === "none") {
+            // verifiedStyle 保留原值即可（不显示），但本地显示归属由 verified=false 决定
+          } else {
+            member.spec.verifiedStyle = mode === "gold" ? "gold" : "classic";
+          }
           success += 1;
         } catch {
-          failed.push(member.spec.displayName || member.metadata.name);
+          failed.push(member.spec.displayName || name);
         }
       }
       bulkRunning.value = false;
+      void invalidateMemberViews(queryClient);
       if (failed.length) {
         Toast.warning(`已设置 ${success} 位，失败 ${failed.length} 位：${failed.slice(0, 5).join("、")}`);
       } else {
-        Toast.success(`已设置 ${success} 位成员`);
+        Toast.success(`已把 ${success} 位成员设为「${modeLabel(mode)}」`);
       }
       void refetch();
     },
@@ -275,37 +327,69 @@ const handleApplyAll = (value: boolean) => {
       }}</span>，模板：<span class=":uno: font-semibold text-gray-900">{{ styleLabel(defaultStyle) }}</span>），
       全局默认在「设置 → 前台展示」里改。
       <div class=":uno: mt-1 text-xs text-gray-500">
-        徽标只在成员卡渲染时决定要不要输出，不影响成员的审核状态；「待补全」标识不受这里影响。
+        徽标只在成员卡渲染时决定要不要输出，不影响成员的审核状态；新申请入库的成员默认不显示徽标；上方三个分类按前台当前实际显示效果分，改完开关或模板后成员会自动归入对应分类。「待补全」标识不受这里影响。
         「模板」列把个别成员换成黑金款，就能在全局关掉徽标的前提下单独亮出这几位。
       </div>
     </div>
 
+    <!-- 三栏互斥切换：按前台当前实际显示效果分组 -->
+    <div class=":uno: flex flex-wrap items-center gap-2.5">
+      <button
+        type="button"
+        class=":uno: inline-flex items-center gap-2 rounded-full border px-4 py-1.5 text-sm font-medium transition-colors"
+        :class="bucketButtonClass('gold')"
+        @click="activeTab = 'gold'"
+      >
+        <span class=":uno: h-2.5 w-2.5 rounded-full bg-gradient-to-br from-amber-300 to-amber-600 ring-1 ring-black/20"></span>
+        黑金标
+        <span class=":uno: rounded-full bg-black/10 px-1.5 text-xs">{{ bucketCounts.gold }}</span>
+      </button>
+      <button
+        type="button"
+        class=":uno: inline-flex items-center gap-2 rounded-full border px-4 py-1.5 text-sm font-medium transition-colors"
+        :class="bucketButtonClass('classic')"
+        @click="activeTab = 'classic'"
+      >
+        <span class=":uno: h-2.5 w-2.5 rounded-full bg-emerald-500"></span>
+        普通标
+        <span class=":uno: rounded-full bg-black/10 px-1.5 text-xs">{{ bucketCounts.classic }}</span>
+      </button>
+      <button
+        type="button"
+        class=":uno: inline-flex items-center gap-2 rounded-full border px-4 py-1.5 text-sm font-medium transition-colors"
+        :class="bucketButtonClass('none')"
+        @click="activeTab = 'none'"
+      >
+        <span class=":uno: h-2.5 w-2.5 rounded-full bg-gray-400"></span>
+        没有标
+        <span class=":uno: rounded-full bg-black/10 px-1.5 text-xs">{{ bucketCounts.none }}</span>
+      </button>
+    </div>
+
     <VCard>
       <template #header>
-        <div class=":uno: flex w-full flex-wrap items-center justify-between gap-2 px-4 py-2">
+        <div class=":uno: flex w-full flex-wrap items-center justify-between gap-3 px-4 py-2">
           <div class=":uno: flex flex-wrap items-center gap-3">
             <input
               v-model="keyword"
               type="search"
-              placeholder="搜索成员名称 / 学校 / QQ / 分组"
+              placeholder="在当前分类内搜索名称 / 学校 / QQ"
               class=":uno: h-9 w-64 rounded-md border border-gray-300 px-3 text-sm outline-none focus:border-primary"
             />
             <span class=":uno: text-xs text-gray-500">
-              共 {{ filteredMembers.length }} 位
-              <template v-if="overriddenCount">· 其中 {{ overriddenCount }} 位单独设置过</template>
+              当前显示「{{ modeLabel(activeTab) }}」{{ filteredMembers.length }} 位
             </span>
           </div>
-          <div class=":uno: flex items-center gap-2">
-            <VButton size="sm" :disabled="bulkRunning || !filteredMembers.length" @click="handleApplyAll(true)">
-              全部显示
+          <div class=":uno: flex flex-wrap items-center gap-2">
+            <span class=":uno: text-xs text-gray-500">批量设为：</span>
+            <VButton size="sm" :disabled="bulkRunning || !filteredMembers.length" @click="handleApplyMode('gold')">
+              黑金标
             </VButton>
-            <VButton
-              size="sm"
-              type="danger"
-              :disabled="bulkRunning || !filteredMembers.length"
-              @click="handleApplyAll(false)"
-            >
-              全部不显示
+            <VButton size="sm" type="secondary" :disabled="bulkRunning || !filteredMembers.length" @click="handleApplyMode('classic')">
+              普通标
+            </VButton>
+            <VButton size="sm" type="danger" :disabled="bulkRunning || !filteredMembers.length" @click="handleApplyMode('none')">
+              没有标
             </VButton>
           </div>
         </div>

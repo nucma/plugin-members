@@ -20,6 +20,7 @@ import run.halo.app.extension.Metadata;
 import run.halo.app.extension.MetadataOperator;
 import run.halo.app.plugin.ApiVersion;
 import run.halo.members.Member;
+import run.halo.members.utils.QqContactLinks;
 import run.halo.members.exception.ProblemResponses;
 import run.halo.members.finders.MemberFinder;
 import run.halo.members.service.SettingConfigMember;
@@ -178,12 +179,16 @@ public class MemberPublicEndpoint implements CustomEndpoint {
         var from = source.getSpec();
         Member.MemberSpec spec = new Member.MemberSpec();
         spec.setStatus(null);
+        String qqFriendLink = null;
+        String qq = null;
         if (from != null) {
             spec.setDisplayName(from.getDisplayName());
             spec.setSchool(from.getSchool());
             spec.setAvatar(from.getAvatar());
             spec.setQqFriendLink(from.getQqFriendLink());
             spec.setGroupName(from.getGroupName());
+            qqFriendLink = from.getQqFriendLink();
+            qq = from.getQq();
         }
         Metadata metadata = new Metadata();
         MetadataOperator fromMetadata = source.getMetadata();
@@ -191,7 +196,13 @@ public class MemberPublicEndpoint implements CustomEndpoint {
             metadata.setName(fromMetadata.getName());
             metadata.setCreationTimestamp(fromMetadata.getCreationTimestamp());
         }
-        return MemberVo.builder().metadata(metadata).spec(spec).build();
+        // 兜底链接由插件统一算好给前台/公开接口用，但 spec.qq 本身仍按脱敏规则保持 null
+        return MemberVo.builder().metadata(metadata).spec(spec)
+            .contactUrl(QqContactLinks.mobileUrl(qqFriendLink, qq))
+            .contactMobileUrl(QqContactLinks.mobileUrl(qqFriendLink, qq))
+            .contactPcUrl(QqContactLinks.pcUrl(qqFriendLink, qq))
+            .contactFallback(QqContactLinks.isFallback(qqFriendLink, qq))
+            .build();
     }
 
     /**

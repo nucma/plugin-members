@@ -29,6 +29,7 @@ import run.halo.members.exception.ProblemResponses;
 import run.halo.members.service.ClaimTokenService;
 import run.halo.members.service.MailDeliveryGuard;
 import run.halo.members.utils.EmailUtils;
+import run.halo.members.utils.QqContactLinks;
 
 /**
  * 认领管理的**站内**接口：只在账号已登录且具备成员管理权限时可用。
@@ -64,7 +65,7 @@ public class MemberClaimAdminEndpoint implements CustomEndpoint {
         return route()
             .GET("members/-/incomplete", this::listIncompleteMembers,
                 builder -> builder.operationId("ListIncompleteMembers")
-                    .description("列出缺少 QQ 好友链接的成员（需成员管理权限）")
+                    .description("列出缺少 QQ 好友主链接的成员，可按 type=all/fallback/unreachable 筛选（需成员管理权限）")
                     .tag(tag))
             .GET("members/-/claims", this::listClaims,
                 builder -> builder.operationId("ListClaims")
@@ -100,10 +101,48 @@ public class MemberClaimAdminEndpoint implements CustomEndpoint {
             "invalid-claim-request", "认领管理请求无效", message);
     }
 
+    /**
+     * 未填 qm.qq.com 主链接的成员分两类，供后台「补全/认领链接」页区分筛选：
+     * <ul>
+     *   <li>{@code FALLBACK}：有合法 QQ 号，插件自动给兜底链接，前台表现与正常卡一致、可直接点击跳转；</li>
+     *   <li>{@code UNREACHABLE}：QQ 号也没有，前台显示「待补全」并走补全弹窗。</li>
+     * </ul>
+     * 兜底链接不写入数据库，因此这里只按原始字段判定，查询参数 {@code type} 支持
+     * {@code all}（默认，兼容旧前端）、{@code fallback}、{@code unreachable}。
+     */
+    static String contactModeOf(String qq) {
+        return QqContactLinks.normalizeQq(qq).isEmpty() ? "UNREACHABLE" : "FALLBACK";
+    }
+
+    static boolean isValidIncompleteType(String type) {
+        return type == null || type.isBlank() || "all".equalsIgnoreCase(type)
+            || "fallback".equalsIgnoreCase(type) || "unreachable".equalsIgnoreCase(type);
+    }
+
+    static boolean matchesIncompleteType(String qq, String type) {
+        if (type == null || type.isBlank() || "all".equalsIgnoreCase(type)) {
+            return true;
+        }
+        if ("fallback".equalsIgnoreCase(type)) {
+            return "FALLBACK".equals(contactModeOf(qq));
+        }
+        if ("unreachable".equalsIgnoreCase(type)) {
+            return "UNREACHABLE".equals(contactModeOf(qq));
+        }
+        return false;
+    }
+
     private Mono<ServerResponse> listIncompleteMembers(ServerRequest request) {
+        String type = request.queryParam("type").orElse("all");
+        if (!isValidIncompleteType(type)) {
+            return errorResponse(400, "type 参数仅支持 all / fallback / unreachable");
+        }
         return client.list(Member.class, member -> {
                 var spec = member.getSpec();
-                return spec.getQqFriendLink() == null || spec.getQqFriendLink().isBlank();
+                if (spec.getQqFriendLink() != null && !spec.getQqFriendLink().isBlank()) {
+                    return false;
+                }
+                return matchesIncompleteType(spec.getQq(), type);
             }, null)
             .collectList()
             .flatMap(members -> resolveGroupLabels(members).map(groupLabels -> members.stream()
@@ -120,6 +159,12 @@ public class MemberClaimAdminEndpoint implements CustomEndpoint {
                     item.put("emailSource", StringUtils.isNotBlank(spec.getEmail())
                         ? "MEMBER" : (target.isEmpty() ? "NONE" : "QQ"));
                     item.put("targetEmail", EmailUtils.mask(target));
+                    String contactMode = contactModeOf(qq);
+                    item.put("contactMode", contactMode);
+                    item.put("contactMobileUrl", "FALLBACK".equals(contactMode)
+                        ? QqContactLinks.mobileUrl(null, qq) : "");
+                    item.put("contactPcUrl", "FALLBACK".equals(contactMode)
+                        ? QqContactLinks.pcUrl(null, qq) : "");
                     putGroup(item, spec, groupLabels);
                     return item;
                 })

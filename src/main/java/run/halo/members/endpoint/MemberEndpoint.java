@@ -47,6 +47,7 @@ import run.halo.members.security.captcha.MemberCaptchaService;
 import run.halo.members.service.MailDeliveryGuard;
 import run.halo.members.service.MemberDirectMailService;
 import run.halo.members.service.MemberService;
+import run.halo.members.service.OfficialApplyBypass;
 import run.halo.members.service.SettingConfigMember;
 import run.halo.members.utils.AvatarUtils;
 import run.halo.members.utils.EmailUtils;
@@ -180,39 +181,53 @@ public class MemberEndpoint implements CustomEndpoint {
             .switchIfEmpty(Mono.error(new IllegalArgumentException("请求内容不能为空")))
             .flatMap(body -> settingConfigMember.getBasicConfig()
                 .flatMap(config -> {
-                    if (!config.isApplyEmailRequired()) {
-                        return problem(HttpStatus.CONFLICT,
-                            "https://halo.run/probs/member-apply-code-disabled",
-                            "邮箱验证码已关闭", "当前站点不需要申请邮箱验证码");
-                    }
                     String qq = body.qq() == null ? "" : body.qq().trim();
                     return performSecurityCheck(request, config)
-                        // 先限流再验图：图形码只能错几次，否则它本身会变成免费撞库凭证
+                        // 先限流再验图/密码：防止把官方密码入口变成免费撞库接口
                         .then(performRateLimitCheck(request, config, "send-apply-code"))
-                        .then(Mono.<ServerResponse>fromRunnable(() -> {
+                        .then(Mono.fromCallable(() -> {
                             if (!qq.matches("\\d{5,12}")) {
                                 throw new IllegalArgumentException("QQ 号格式不正确");
                             }
-                            if (config.isApplySendCaptcha()) {
+                            String typed = body.captchaCode() == null ? "" : body.captchaCode().trim();
+                            // 官方直通密码：命中则不发邮件、不消费图形码，改发一次性提交票据
+                            if (OfficialApplyBypass.matchesPassword(config.getOfficialApplyCode(), typed)) {
+                                return java.util.Optional.of(OfficialApplyBypass.issueTicket(qq));
+                            }
+                            if (config.isApplyEmailRequired() && config.isApplySendCaptcha()) {
                                 String challengeId = body.captchaChallengeId() == null
                                     ? "" : body.captchaChallengeId().trim();
-                                String challengeCode = body.captchaCode() == null
-                                    ? "" : body.captchaCode().trim();
-                                if (challengeId.isEmpty() || challengeCode.isEmpty()) {
+                                if (challengeId.isEmpty() || typed.isEmpty()) {
                                     throw new CaptchaRejectedException("请先完成图形验证码");
                                 }
-                                if (!captchaService.verifyChallenge(challengeId, challengeCode)) {
+                                if (!captchaService.verifyChallenge(challengeId, typed)) {
                                     throw new CaptchaRejectedException("图形验证码错误或已过期，请点击图片换一张");
                                 }
                             }
+                            return java.util.Optional.<String>empty();
                         }))
-                        .then(checkQQRateLimit(qq))
-                        .then(mailDeliveryGuard.unavailabilityReason())
-                        .flatMap(reason -> reason.isPresent()
-                            ? problem(HttpStatus.CONFLICT,
-                                "https://halo.run/probs/member-apply-code-unavailable",
-                                "申请暂不可用", reason.get())
-                            : deliverApplyCode(qq));
+                        .flatMap(bypassTicket -> {
+                            if (bypassTicket.isPresent()) {
+                                return ServerResponse.ok().contentType(MediaType.APPLICATION_JSON)
+                                    .bodyValue(Map.of(
+                                        "success", true,
+                                        "officialBypass", true,
+                                        "ticket", bypassTicket.get(),
+                                        "message", "校验通过，直接提交"));
+                            }
+                            if (!config.isApplyEmailRequired()) {
+                                return problem(HttpStatus.CONFLICT,
+                                    "https://halo.run/probs/member-apply-code-disabled",
+                                    "邮箱验证码已关闭", "当前站点不需要申请邮箱验证码");
+                            }
+                            return checkQQRateLimit(qq)
+                                .then(mailDeliveryGuard.unavailabilityReason())
+                                .flatMap(reason -> reason.isPresent()
+                                    ? problem(HttpStatus.CONFLICT,
+                                        "https://halo.run/probs/member-apply-code-unavailable",
+                                        "申请暂不可用", reason.get())
+                                    : deliverApplyCode(qq));
+                        });
                 }))
             .onErrorResume(CaptchaRejectedException.class, error ->
                 problem(HttpStatus.BAD_REQUEST,
@@ -309,10 +324,19 @@ public class MemberEndpoint implements CustomEndpoint {
                     .switchIfEmpty(Mono.error(new IllegalArgumentException("提交内容不能为空")))
                     // 图形验证码是「发码闸门」：在 send-apply-code 端点已校验并一次性消费，
                     // 提交阶段不再二次校验（widget 提交只带邮箱码，二次校验会让所有申请被 400 拒绝）。
-                    // 真正的提交凭据是发到 QQ 邮箱的 6 位邮箱码，仍由 requireValidApplyCode 校验。
-                    .flatMap(body -> requireValidApplyCode(config, body)
-                        .thenReturn(body))))
-            .flatMap(memberService::submitMember)
+                    // 真正的提交凭据是发到 QQ 邮箱的 6 位邮箱码，仍由 requireValidApplyCode 校验；
+                    // 唯一例外是官方直通一次性票据（由 send-apply-code 校验官方密码后签发）。
+                    .flatMap(body -> {
+                        String ticket = body.challengeId() == null ? "" : body.challengeId().trim();
+                        if (OfficialApplyBypass.consumeTicket(ticket, body.qq())) {
+                            return Mono.just(new PreparedSubmit(body, true));
+                        }
+                        return requireValidApplyCode(config, body)
+                            .thenReturn(new PreparedSubmit(body, false));
+                    })))
+            .flatMap(prepared -> prepared.officialBypass()
+                ? memberService.submitMember(prepared.request(), true)
+                : memberService.submitMember(prepared.request()))
             .flatMap(member -> {
                 log.info("成员申请提交成功: {}", member.getMetadata().getName());
                 return ServerResponse.ok().bodyValue(member);
@@ -518,6 +542,9 @@ public class MemberEndpoint implements CustomEndpoint {
         /** 发往 QQ 邮箱的 6 位邮箱验证码，验证身份的凭据（图形码只挡发码）。 */
         String code
     ) {}
+
+    /** 提交请求加上是否官方直通（跳过邮箱码、强制 APPROVED）。 */
+    private record PreparedSubmit(MemberSubmitRequest request, boolean officialBypass) {}
 
     /**
      * 解析好友链接的入参

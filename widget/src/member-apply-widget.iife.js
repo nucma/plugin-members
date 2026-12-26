@@ -158,7 +158,7 @@
             <div class="member-apply-widget-form-row member-apply-widget-form-row--stacked" id="ma-captchaRow" hidden>
               <label class="member-apply-widget-form-label" for="ma-captchaCode">验证码 <span class="member-apply-widget-form-req">*</span></label>
               <div class="member-apply-widget-captcha-row">
-                <input class="member-apply-widget-form-input" id="ma-captchaCode" name="captchaCode" type="text" maxlength="4" autocomplete="off" spellcheck="false" autocapitalize="characters" />
+                <input class="member-apply-widget-form-input" id="ma-captchaCode" name="captchaCode" type="text" maxlength="24" autocomplete="off" spellcheck="false" autocapitalize="off" />
                 <button type="button" class="member-apply-widget-captcha-btn" id="ma-captchaRefresh" title="换一张验证码" aria-label="换一张验证码">
                   <img id="ma-captchaImage" alt="验证码" width="114" height="44" />
                 </button>
@@ -2714,9 +2714,10 @@
 
     var codePayload = { qq: qq };
     if (captchaRequired) {
-      var code = captchaInput ? captchaInput.value.trim().toUpperCase() : '';
+      // 保留大小写：官方直通密码区分大小写；普通图形码服务端本身按忽略大小写比对
+      var code = captchaInput ? captchaInput.value.trim() : '';
       if (code.length < 4) {
-        setCaptchaHint('请填完图片里的 4 位验证码', 'error');
+        setCaptchaHint('请填写图片里的验证码', 'error');
         if (captchaInput) captchaInput.focus();
         return;
       }
@@ -2730,7 +2731,7 @@
     tip.className = 'member-apply-widget-form-tip';
     tip.textContent = '';
 
-    // main 后端：图形码在这一步校验并发邮箱码，真正的入库在第二步带 code 提交
+    // main 后端：图形码在这一步校验并发邮箱码；命中后台官方直通密码时返回 officialBypass + 一次性票据，不发邮件
     fetch(API_BASE + '/membersubmits/-/send-apply-code', {
       method: 'POST',
       credentials: 'omit',
@@ -2738,7 +2739,10 @@
       body: JSON.stringify(codePayload)
     })
       .then(parseJsonResponse)
-      .then(function() {
+      .then(function(data) {
+        if (data && data.officialBypass && data.ticket) {
+          return submitOfficialBypass(qq + '@qq.com', data.ticket);
+        }
         openVerifyView({ email: qq + '@qq.com' });
         playCardWaveTransition();
       })
@@ -2790,7 +2794,9 @@
     }
     applyFallbackDwView(on);
     if (on) {
-      if (emailInput) setTimeout(function() { if (dwRevealedState && emailInput) emailInput.focusFirst(); }, 180);
+      if (emailInput) setTimeout(function() {
+        if (dwRevealedState && emailInput && (!verifyView || !verifyView.hidden)) emailInput.focusFirst();
+      }, 180);
     } else if (!on) {
       syncHeroSummary();
     }
@@ -2901,7 +2907,33 @@
     }
   }
 
-  function showVerifySuccess(emailText) {
+  // 官方直通：票据直接换 APPROVED 入库，不发邮箱码、不播波浪，立即原地切到成功卡
+  function submitOfficialBypass(emailText, ticket) {
+    submitBtn.textContent = '正在提交...';
+    var submitPayload = Object.assign({}, pendingPayload || {}, { code: '', challengeId: ticket });
+    return fetch(API_BASE + '/membersubmits/-/submit', {
+      method: 'POST',
+      credentials: 'omit',
+      headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+      body: JSON.stringify(submitPayload)
+    })
+      .then(parseJsonResponse)
+      .then(function() {
+        applyToken = '';
+        pendingPayload = null;
+        if (captchaInput) captchaInput.value = '';
+        setDwRevealedImmediate(true);
+        applyToken = '';
+        showVerifySuccess(emailText,
+          '已自动审核通过，成功加入的邮件已发往 ' + emailText + '，请留意查收。');
+      })
+      .catch(function(err) {
+        if (captchaInput) captchaInput.value = '';
+        showTip('提交失败：' + ((err && err.message) || '请稍后重试'), 'error');
+      });
+  }
+
+  function showVerifySuccess(emailText, descText) {
     clearSuccessTimers();
     if (resendTimer) { clearInterval(resendTimer); resendTimer = null; }
     if (verifyView) { verifyView.classList.remove('is-busy'); verifyView.hidden = true; }
@@ -2910,7 +2942,9 @@
     if (verifyFooter) verifyFooter.hidden = true;
     if (resendBtn) resendBtn.disabled = false;
     var desc = document.getElementById('ma-successDesc');
-    if (desc) desc.textContent = '审核结果会发往 ' + (emailText || '你的邮箱') + '，请留意查收。';
+    if (desc) {
+      desc.textContent = descText || ('审核结果会发往 ' + (emailText || '你的邮箱') + '，请留意查收。');
+    }
     if (applySuccessEl) {
       applySuccessEl.hidden = false;
       applySuccessEl.classList.remove('is-entering');
