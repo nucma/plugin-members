@@ -12,6 +12,7 @@ import run.halo.app.extension.MetadataOperator;
 import run.halo.members.Member;
 import run.halo.members.utils.AvatarUtils;
 import run.halo.members.utils.EmailUtils;
+import run.halo.members.utils.QqContactLinks;
 
 /**
  * 成员视图对象
@@ -55,14 +56,36 @@ public class MemberVo {
      */
     private String avatar;
 
+    /**
+     * 加好友最终链接（手机 https 形态，也是无脚本环境的默认 href）：
+     * 有 qm.qq.com 主链接用主链接，没有但有 QQ 号时用 ti.qq.com 兜底链接。
+     * 由插件统一计算，不写回 spec.qqFriendLink。
+     */
+    private String contactUrl;
+
+    /** 手机端加好友链接（同 contactUrl，单独命名方便模板直接表达设备语义） */
+    private String contactMobileUrl;
+
+    /** 电脑端加好友链接：有主链接用主链接，没有但有 QQ 号时用 tencent://ntqq-open 兜底 */
+    private String contactPcUrl;
+
+    /** 是否使用了 QQ 号兜底链接（true 表示成员尚未填 qm.qq.com 主链接） */
+    private Boolean contactFallback;
+
     public static MemberVo from(Member member) {
         var spec = member.getSpec();
+        String qqFriendLink = spec == null ? null : spec.getQqFriendLink();
+        String qq = spec == null ? null : spec.getQq();
         return MemberVo.builder()
             .metadata(member.getMetadata())
             .spec(spec)
             .joinedAtTs(resolveJoinedAt(member))
             .email(spec == null ? "" : EmailUtils.resolveEmail(spec.getEmail(), spec.getQq()))
             .avatar(resolveAvatar(spec))
+            .contactUrl(QqContactLinks.mobileUrl(qqFriendLink, qq))
+            .contactMobileUrl(QqContactLinks.mobileUrl(qqFriendLink, qq))
+            .contactPcUrl(QqContactLinks.pcUrl(qqFriendLink, qq))
+            .contactFallback(QqContactLinks.isFallback(qqFriendLink, qq))
             .build();
     }
 

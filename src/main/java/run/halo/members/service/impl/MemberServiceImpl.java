@@ -65,13 +65,20 @@ public class MemberServiceImpl implements MemberService {
 
     @Override
     public Mono<Member> submitMember(MemberEndpoint.MemberSubmitRequest request) {
+        return submitMember(request, false);
+    }
+
+    @Override
+    public Mono<Member> submitMember(MemberEndpoint.MemberSubmitRequest request,
+                                     boolean officialBypass) {
         return Mono.fromCallable(() -> requestValidator.validateAndSanitize(request))
             .flatMap(validatedRequest -> acquireCreationPermit()
                 .flatMap(ignored -> settingConfigMember.getBasicConfig()
                     .flatMap(config -> ensureNoActiveDuplicate(validatedRequest)
-                        .then(ensurePendingCapacity(config))
+                        // 官方直通成员直接 APPROVED，不占用待审核容量
+                        .then(officialBypass ? Mono.empty() : ensurePendingCapacity(config))
                         .then(resolveGroupName(validatedRequest, config))
-                        .map(groupName -> createMember(validatedRequest, config, groupName))
+                        .map(groupName -> createMember(validatedRequest, config, groupName, officialBypass))
                         .flatMap(client::create))
                     .doFinally(signal -> applicationCreationPermit.release())));
     }
@@ -189,10 +196,11 @@ public class MemberServiceImpl implements MemberService {
     }
 
     private Member createMember(MemberEndpoint.MemberSubmitRequest request,
-        SettingConfigMember.BasicConfig config, String groupName) {
-        String status = config.isAutoApprove() ? "APPROVED" : "PENDING";
+        SettingConfigMember.BasicConfig config, String groupName, boolean officialBypass) {
+        String status = (officialBypass || config.isAutoApprove()) ? "APPROVED" : "PENDING";
 
-        log.info("提交成员申请: 分组={}, 自动审核={}", groupName, config.isAutoApprove());
+        log.info("提交成员申请: 分组={}, 自动审核={}, 官方直通={}",
+            groupName, config.isAutoApprove(), officialBypass);
 
         Member member = new Member();
         member.setMetadata(new run.halo.app.extension.Metadata());
@@ -215,6 +223,8 @@ public class MemberServiceImpl implements MemberService {
         spec.setQqFriendLink(request.qqFriendLink());
         spec.setGroupName(StringUtils.trimToNull(groupName));
         spec.setStatus(status);
+        // 新申请成员默认不显示「已认证」徽标（存量成员保持原样），后台可随时在「认证标识」页开启
+        spec.setVerified(Boolean.FALSE);
         spec.setOrigin("FORM");
         spec.setPriority(0);
         // 头像固定为 QQ 官方头像：自定义上传已下线，客户端传什么都不采用

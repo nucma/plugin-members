@@ -104,6 +104,9 @@ public class SettingConfigMemberImpl implements SettingConfigMember {
             || verificationConfig.isApplyEmailRequired());
         config.setApplySendCaptcha(verificationConfig == null
             || verificationConfig.isApplySendCaptcha());
+        config.setOfficialApplyCode(verificationConfig == null
+            || verificationConfig.getOfficialApplyCode() == null
+            ? "" : verificationConfig.getOfficialApplyCode());
         config.setClaimEmailRequired(verificationConfig == null
             || verificationConfig.isClaimEmailRequired());
         config.setWithdrawEmailRequired(verificationConfig == null

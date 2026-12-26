@@ -70,6 +70,23 @@ class MemberPublicEndpointTest {
     }
 
     @Test
+    @DisplayName("只有 QQ 号时公开视图也给出插件算好的手机/电脑兜底链接，但 spec.qq 仍脱敏为空")
+    void exposesFallbackContactLinksWithoutLeakingQqField() {
+        MemberVo source = fullMember();
+        source.getSpec().setQqFriendLink(null);
+
+        var publicMember = MemberPublicEndpoint.toPublicView(source);
+
+        assertNull(publicMember.getSpec().getQq());
+        assertNull(publicMember.getSpec().getQqFriendLink());
+        assertEquals(Boolean.TRUE, publicMember.getContactFallback());
+        org.junit.jupiter.api.Assertions.assertTrue(
+            publicMember.getContactMobileUrl().startsWith("https://ti.qq.com/open_qq/index2.html"));
+        org.junit.jupiter.api.Assertions.assertTrue(
+            publicMember.getContactPcUrl().startsWith("tencent://ntqq-open"));
+    }
+
+    @Test
     @DisplayName("公开成员列表不泄露内部标注与版本")
     void stripsInternalMetadata() {
         var publicMember = MemberPublicEndpoint.toPublicView(fullMember());
