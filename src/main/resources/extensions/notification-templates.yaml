@@ -184,6 +184,7 @@ spec:
       成员页面：[(${memberUrl})]
       工作证分享图：[(${badgeUrl})]
       （打开后自动生成分享图，点「保存图片」即可存到相册）
+      [(${claimUrlText})]
     htmlBody: |
       <div style="max-width:520px;margin:0 auto;background:#ffffff;border-radius:22px;padding:22px;color:#16131a;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','Microsoft YaHei',sans-serif;line-height:1.6;">
         <div style="display:flex;align-items:center;gap:12px;padding-bottom:16px;border-bottom:1px solid #e5e7eb;">
@@ -209,6 +210,7 @@ spec:
         <div style="margin:16px 0 2px;display:flex;gap:10px;justify-content:center;flex-wrap:wrap;">
           <a th:href="${badgeUrl}" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:11px 20px;border-radius:13px;background:#7E6E9C;color:#ffffff;text-decoration:none;font-size:14px;font-weight:600;">获取工作证</a>
           <a th:href="${memberUrl}" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:11px 20px;border-radius:13px;border:1px solid #7E6E9C;color:#7E6E9C;background:#ffffff;text-decoration:none;font-size:14px;font-weight:600;">查看成员页</a>
+          [(${claimButtonHtml})]
         </div>
         <div style="margin-top:24px;background:#faf8fb;border-radius:14px;padding:14px 16px;display:flex;align-items:center;gap:12px;">
           <img src="https://nucma.cn/themes/theme-nucma/assets/img/nucma-logo.png" width="34" alt="NUCMA" style="display:block;width:34px;height:34px;border:0;">

@@ -24,4 +24,18 @@ class MemberDirectMailServiceRenderTest {
             Map.of("school", "重庆市第八中学校"));
         assertTrue(html.contains("重庆市第八中学校"), html);
     }
+
+    @Test
+    void 补全按钮占位符原样插入或留空() {
+        String html = MemberDirectMailService.render(
+            "<div>[(${claimButtonHtml})]</div>",
+            Map.of("claimButtonHtml", "<a href=\"https://x/claim?token=t\">补全好友链接</a>",
+                "claimUrlText", ""));
+        assertTrue(html.contains("<a href=\"https://x/claim?token=t\">补全好友链接</a>"), html);
+
+        String empty = MemberDirectMailService.render(
+            "<div>[(${claimButtonHtml})]</div>",
+            Map.of("claimButtonHtml", "", "claimUrlText", ""));
+        assertEquals("<div></div>", empty);
+    }
 }

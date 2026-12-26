@@ -54,6 +54,7 @@ public class MemberApplyWidgetFooterProcessor implements TemplateFooterProcessor
     private String memberApplyWidgetScript(boolean withFloatingButton) {
         String html = """
             <!-- MemberApplyWidget start -->
+            <script src="/plugins/${pluginName}/assets/static/vendor/distortion-wave.iife.js?version=${version}" defer></script>
             <script src="/plugins/${pluginName}/assets/static/member-apply-widget.iife.js?version=${version}" defer></script>
             <link rel="stylesheet" href="/plugins/${pluginName}/assets/static/member-apply-widget.css?version=${version}" />
             <!-- MemberApplyWidget end -->

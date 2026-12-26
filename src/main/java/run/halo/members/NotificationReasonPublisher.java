@@ -28,6 +28,7 @@ import run.halo.app.infra.ExternalLinkProcessor;
 import run.halo.app.notification.NotificationCenter;
 import run.halo.app.notification.NotificationReasonEmitter;
 import run.halo.app.notification.UserIdentity;
+import run.halo.members.service.ClaimTokenService;
 import run.halo.members.service.SettingConfigMember;
 import run.halo.members.service.MemberDirectMailService;
 import run.halo.members.utils.EmailUtils;
@@ -359,13 +360,46 @@ public class NotificationReasonPublisher {
         private final MemberDirectMailService memberDirectMailService;
         private final NotificationReasonEmitter notificationReasonEmitter;
         private final ExternalLinkProcessor externalLinkProcessor;
+        private final ClaimTokenService claimTokenService;
 
+        /**
+         * 申请时没填好友链接（qm.qq.com）的新成员：审核通过邮件里多一枚「补全好友链接」按钮，
+         * 指向一次性认领页 /claim?token=...（上传二维码或手填链接，落库后即为主链接）。
+         * 已有 qm 链接的成员不发按钮，也不生成令牌。
+         */
         public void publishReasonBy(Member member, String email) {
+            var spec = member.getSpec();
+            if (StringUtils.isNotBlank(spec.getQqFriendLink())) {
+                sendMail(member, email, null);
+                return;
+            }
+            claimTokenService.generateToken(member.getMetadata().getName(), null)
+                .doOnNext(token -> sendMail(member, email, token))
+                .onErrorResume(error -> {
+                    log.warn("生成补全链接令牌失败，审核通过邮件不带补全按钮: {}", error.toString());
+                    sendMail(member, email, null);
+                    return Mono.empty();
+                })
+                .subscribe();
+        }
+
+        private void sendMail(Member member, String email, String claimToken) {
             var annotations = MetadataUtil.nullSafeAnnotations(member);
             String reviewDescription = annotations.get(REVIEW_DESCRIPTION);
             String url = externalLinkProcessor.processLink("/members");
             var spec = member.getSpec();
-            
+
+            String claimUrl = StringUtils.isBlank(claimToken)
+                ? ""
+                : externalLinkProcessor.processLink("/claim?token=" + claimToken);
+            String claimButtonHtml = claimUrl.isEmpty()
+                ? ""
+                : "<a href=\"" + claimUrl + "\" target=\"_blank\" rel=\"noopener noreferrer\" "
+                    + "style=\"display:inline-block;padding:11px 20px;border-radius:13px;border:1px solid #7E6E9C;"
+                    + "color:#7E6E9C;background:#ffffff;text-decoration:none;font-size:14px;font-weight:600;\">"
+                    + "补全好友链接</a>";
+            String claimUrlText = claimUrl.isEmpty() ? "" : "补全好友链接：" + claimUrl;
+
             var reasonSubject = Reason.Subject.builder()
                 .apiVersion(member.getApiVersion())
                 .kind(member.getKind())
@@ -373,7 +407,7 @@ public class NotificationReasonPublisher {
                 .title(spec.getDisplayName())
                 .url(url)
                 .build();
-                
+
             var attributes = ReviewSubmitReasonData.builder()
                 .email(email)
                 .displayName(spec.getDisplayName())
@@ -389,6 +423,10 @@ public class NotificationReasonPublisher {
                 成员 ID 用 metadata.name，前端卡片上的 data-member-id 就是它。 */
                 .badgeUrl(url + "?badge=" + member.getMetadata().getName() + "&share=1")
                 .joinedAt(joinedDate(member))
+                /* 审核通过邮件里的「补全好友链接」按钮：模板用 [(${claimButtonHtml})] 占位，
+                   空串时等同没有这枚按钮（轻量渲染器不支持 th:if，条件在代码里算好） */
+                .claimButtonHtml(claimButtonHtml)
+                .claimUrlText(claimUrlText)
                 .build();
             memberDirectMailService.send(REVIEW_MEMBER_SUBMIT, ReasonDataConverter.toAttributeMap(attributes), email)
                 .timeout(NOTIFY_TIMEOUT)
@@ -413,7 +451,7 @@ public class NotificationReasonPublisher {
         @Builder
         record ReviewSubmitReasonData(String email, String displayName, String school, String qq, String groupName,
                           String reviewDescription, Boolean approved, String memberUrl, String badgeUrl,
-                          String joinedAt) {
+                          String joinedAt, String claimButtonHtml, String claimUrlText) {
         }
     }
 
