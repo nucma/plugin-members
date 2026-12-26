@@ -28,6 +28,7 @@ import run.halo.app.infra.ExternalLinkProcessor;
 import run.halo.app.notification.NotificationCenter;
 import run.halo.app.notification.NotificationReasonEmitter;
 import run.halo.app.notification.UserIdentity;
+import run.halo.members.service.ClaimTokenService;
 import run.halo.members.service.SettingConfigMember;
 import run.halo.members.service.MemberDirectMailService;
 import run.halo.members.utils.EmailUtils;
@@ -355,13 +356,37 @@ public class NotificationReasonPublisher {
         private final MemberDirectMailService memberDirectMailService;
         private final NotificationReasonEmitter notificationReasonEmitter;
         private final ExternalLinkProcessor externalLinkProcessor;
+        private final ClaimTokenService claimTokenService;
 
+        /**
+         * 申请时没填好友链接（qm.qq.com）的新成员：审核通过邮件里多一枚「补全好友链接」按钮，
+         * 指向一次性认领页 /claim?token=...。已有 qm 链接的成员不发按钮，也不生成令牌。
+         */
         public void publishReasonBy(Member member, String email) {
             var annotations = MetadataUtil.nullSafeAnnotations(member);
             String reviewDescription = annotations.get(REVIEW_DESCRIPTION);
             String url = externalLinkProcessor.processLink("/members");
             var spec = member.getSpec();
-            
+
+            String claimToken = null;
+            if (StringUtils.isBlank(spec.getQqFriendLink())) {
+                try {
+                    claimToken = claimTokenService.generateToken(member.getMetadata().getName(), null).block();
+                } catch (Exception error) {
+                    log.warn("生成补全链接令牌失败，审核通过邮件不带补全按钮: {}", error.toString());
+                }
+            }
+            String claimUrl = StringUtils.isBlank(claimToken)
+                ? ""
+                : externalLinkProcessor.processLink("/claim?token=" + claimToken);
+            String claimButtonHtml = claimUrl.isEmpty()
+                ? ""
+                : "<a href=\"" + claimUrl + "\" target=\"_blank\" rel=\"noopener noreferrer\" "
+                    + "style=\"display:inline-block;padding:11px 20px;border-radius:13px;border:1px solid #7E6E9C;"
+                    + "color:#7E6E9C;background:#ffffff;text-decoration:none;font-size:14px;font-weight:600;\">"
+                    + "补全好友链接</a>";
+            String claimUrlText = claimUrl.isEmpty() ? "" : "补全好友链接：" + claimUrl;
+
             var reasonSubject = Reason.Subject.builder()
                 .apiVersion(member.getApiVersion())
                 .kind(member.getKind())
@@ -385,6 +410,8 @@ public class NotificationReasonPublisher {
                 成员 ID 用 metadata.name，前端卡片上的 data-member-id 就是它。 */
                 .badgeUrl(url + "?badge=" + member.getMetadata().getName() + "&share=1")
                 .joinedAt(joinedDate(member))
+                .claimButtonHtml(claimButtonHtml)
+                .claimUrlText(claimUrlText)
                 .build();
             memberDirectMailService.send(REVIEW_MEMBER_SUBMIT, ReasonDataConverter.toAttributeMap(attributes), email)
                 .timeout(NOTIFY_TIMEOUT).block();
@@ -407,7 +434,7 @@ public class NotificationReasonPublisher {
         @Builder
         record ReviewSubmitReasonData(String email, String displayName, String school, String qq, String groupName,
                           String reviewDescription, Boolean approved, String memberUrl, String badgeUrl,
-                          String joinedAt) {
+                          String joinedAt, String claimButtonHtml, String claimUrlText) {
         }
     }
 

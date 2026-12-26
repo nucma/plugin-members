@@ -52,6 +52,18 @@
   let groupLabel = null;
   let groupMenu = null;
   let groupsLoaded = false;
+  let testPreviewSubmit = false;
+  let nameRowCollapsed = false;
+  let dwCtrl = null;
+  let dwStage = null;
+  let dwContent = null;
+  let dwRevealed = null;
+  let dwRevealedState = false;
+  let applySuccessEl = null;
+  let verifyHeaderEl = null;
+  let successCloseTimer = null;
+  let successTickTimer = null;
+  let dwBoxMorphTimer = null;
   let captchaRow = null;
   let captchaImage = null;
   let captchaInput = null;
@@ -83,27 +95,32 @@
     const html = `
       <div id="memberApplyModal" class="member-apply-widget-modal" onclick="if(event.target===this)MemberApplyWidget.close()">
         <div class="member-apply-widget-modal-box" role="dialog" aria-modal="true" aria-labelledby="memberApplyTitle">
+          <button type="button" class="member-apply-widget-modal-close" data-dw-skip onclick="MemberApplyWidget.close()" aria-label="关闭">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+              <path d="M18 6 6 18M6 6l12 12"></path>
+            </svg>
+          </button>
+          <div class="maw-dw-stage" data-distortion-wave>
+          <div class="maw-dw-layer maw-dw-content" data-dw-layer="content">
           <div class="member-apply-widget-modal-header">
             <span class="member-apply-widget-modal-icon" aria-hidden="true">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+              <img id="ma-heroAvatar" class="member-apply-widget-hero-avatar-img" alt="" hidden />
+              <svg id="ma-heroIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
                 <circle cx="11.5" cy="8.6" r="3.3"></circle>
                 <path d="M4.8 19.1c0-2.9 3-4.8 6.7-4.8s6.7 1.9 6.7 4.8"></path>
                 <path d="M17.8 4.6v3.4M16.1 6.3h3.4"></path>
               </svg>
             </span>
+            <p class="member-apply-widget-hero-sub" id="memberApplySub">填写资料，申请加入成员公示</p>
             <h3 id="memberApplyTitle" class="member-apply-widget-modal-title">申请加入成员</h3>
-            <button type="button" class="member-apply-widget-modal-close" onclick="MemberApplyWidget.close()" aria-label="关闭">
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <path d="M18 6 6 18M6 6l12 12"></path>
-              </svg>
-            </button>
           </div>
           <form id="memberApplyForm" class="member-apply-widget-modal-form" onsubmit="return false">
+            <div class="member-apply-widget-fields-card">
             <div class="member-apply-widget-form-row">
               <label class="member-apply-widget-form-label" for="ma-qqFriendLink">好友链接</label>
               <div class="member-apply-widget-qq-field">
                 <div class="member-apply-widget-qq-row">
-                  <input class="member-apply-widget-form-input" id="ma-qqFriendLink" name="qqFriendLink" type="text" placeholder="https://qm.qq.com/..." />
+                  <input class="member-apply-widget-form-input" id="ma-qqFriendLink" name="qqFriendLink" type="text" placeholder="粘贴链接" />
                   <button type="button" class="member-apply-widget-btn-mini" onclick="document.getElementById('ma-qrFile').click()">上传二维码</button>
                 </div>
                 <div class="member-apply-widget-form-hint member-apply-widget-qq-hint" id="ma-qrHint" hidden></div>
@@ -120,22 +137,23 @@
             </div>
             <div class="member-apply-widget-form-row member-apply-widget-form-row--stacked">
               <label class="member-apply-widget-form-label" for="ma-qq">QQ账号 <span class="member-apply-widget-form-req">*</span></label>
-              <input class="member-apply-widget-form-input" id="ma-qq" name="qq" type="text" inputmode="numeric" maxlength="12" />
-              <div class="member-apply-widget-form-hint">审核结果发往QQ邮箱</div>
+              <input class="member-apply-widget-form-input" id="ma-qq" name="qq" type="text" inputmode="numeric" maxlength="12" placeholder="审核结果发往QQ邮箱" />
             </div>
-            <div class="member-apply-widget-form-row member-apply-widget-form-row--stacked">
+            <div class="member-apply-widget-form-row member-apply-widget-group-row">
               <label class="member-apply-widget-form-label" for="ma-groupName">申请分组 <span class="member-apply-widget-form-req">*</span></label>
-              <div class="member-apply-widget-select" id="ma-groupName-wrap">
-                <button type="button" class="member-apply-widget-select-trigger" id="ma-groupName-trigger" aria-haspopup="listbox" aria-expanded="false">
-                  <span class="member-apply-widget-select-value is-placeholder" id="ma-groupName-label"></span>
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
-                </button>
-                <div class="member-apply-widget-select-menu" id="ma-groupName-menu" role="listbox" hidden></div>
+              <div class="member-apply-widget-group-control">
+                <div class="member-apply-widget-form-hint" id="ma-groupHint"></div>
+                <div class="member-apply-widget-select" id="ma-groupName-wrap">
+                  <button type="button" class="member-apply-widget-select-trigger" id="ma-groupName-trigger" aria-haspopup="listbox" aria-expanded="false">
+                    <span class="member-apply-widget-select-value is-placeholder" id="ma-groupName-label"></span>
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+                  </button>
+                  <div class="member-apply-widget-select-menu" id="ma-groupName-menu" role="listbox" hidden></div>
+                </div>
               </div>
               <select class="member-apply-widget-form-input" id="ma-groupName" name="groupName" required hidden>
                 <option value="">加载中...</option>
               </select>
-              <div class="member-apply-widget-form-hint" id="ma-groupHint"></div>
             </div>
             <div class="member-apply-widget-form-row member-apply-widget-form-row--stacked" id="ma-captchaRow" hidden>
               <label class="member-apply-widget-form-label" for="ma-captchaCode">验证码 <span class="member-apply-widget-form-req">*</span></label>
@@ -145,17 +163,28 @@
                   <img id="ma-captchaImage" alt="验证码" width="114" height="44" />
                 </button>
               </div>
-              <div class="member-apply-widget-form-hint" id="ma-captchaHint">看不清？点图换一张。</div>
+              <div class="member-apply-widget-form-hint" id="ma-captchaHint"></div>
+            </div>
             </div>
             <div class="member-apply-widget-form-tip" id="ma-tip"></div>
             <div class="member-apply-widget-modal-footer">
-              <button type="button" class="member-apply-widget-btn-secondary" onclick="MemberApplyWidget.close()">取消</button>
               <button type="button" class="member-apply-widget-btn-primary" id="ma-submit" onclick="MemberApplyWidget.submit()">提交申请</button>
+              <button type="button" class="member-apply-widget-btn-secondary" onclick="MemberApplyWidget.close()">取消</button>
             </div>
           </form>
-
-          <!-- 第二步：邮箱验证码。表单已收在服务端暂存，这里只回填 6 位数字 -->
-          <div class="member-apply-widget-modal-form member-apply-widget-verify" id="ma-verifyView" hidden>
+          </div>
+          <div class="maw-dw-layer maw-dw-revealed" data-dw-layer="revealed" style="opacity:0;pointer-events:none" inert aria-hidden="true">
+          <div class="member-apply-widget-modal-header" id="ma-verifyHeader">
+            <span class="member-apply-widget-modal-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="3" y="5" width="18" height="14" rx="3"></rect>
+                <path d="m3.5 7 8.5 6 8.5-6"></path>
+              </svg>
+            </span>
+            <h3 class="member-apply-widget-modal-title">验证邮箱</h3>
+          </div>
+          <!-- 第二步：邮箱验证码（叠放在 grid 1/1，由 WaveController 控制 opacity/inert 切换） -->
+          <div class="member-apply-widget-modal-form member-apply-widget-verify" id="ma-verifyView">
             <p class="member-apply-widget-verify-sub">
               验证码已发往 <strong id="ma-verifyEmail"></strong>，5 分钟内有效。
             </p>
@@ -164,6 +193,7 @@
               <input class="member-apply-widget-code-cell" id="ma-emailCode0" type="text" inputmode="numeric" maxlength="1" autocomplete="one-time-code" spellcheck="false" aria-label="验证码第 1 位" />
               <input class="member-apply-widget-code-cell" id="ma-emailCode1" type="text" inputmode="numeric" maxlength="1" autocomplete="off" spellcheck="false" aria-label="验证码第 2 位" />
               <input class="member-apply-widget-code-cell" id="ma-emailCode2" type="text" inputmode="numeric" maxlength="1" autocomplete="off" spellcheck="false" aria-label="验证码第 3 位" />
+              <span class="member-apply-widget-code-dash" aria-hidden="true"></span>
               <input class="member-apply-widget-code-cell" id="ma-emailCode3" type="text" inputmode="numeric" maxlength="1" autocomplete="off" spellcheck="false" aria-label="验证码第 4 位" />
               <input class="member-apply-widget-code-cell" id="ma-emailCode4" type="text" inputmode="numeric" maxlength="1" autocomplete="off" spellcheck="false" aria-label="验证码第 5 位" />
               <input class="member-apply-widget-code-cell" id="ma-emailCode5" type="text" inputmode="numeric" maxlength="1" autocomplete="off" spellcheck="false" aria-label="验证码第 6 位" />
@@ -185,6 +215,22 @@
               <button type="button" class="member-apply-widget-btn-secondary" id="ma-back">返回修改</button>
               <button type="button" class="member-apply-widget-btn-primary" id="ma-confirm">确认提交</button>
             </div>
+          </div>
+          <div class="member-apply-widget-apply-success" id="ma-applySuccess" hidden>
+            <div class="member-apply-widget-success-badge" aria-hidden="true">
+              <svg viewBox="0 0 56 56" fill="none">
+                <circle class="ma-success-circle" cx="28" cy="28" r="25" />
+                <path class="ma-success-check" d="M17.5 28.5 24.5 35.5 38.5 21" />
+              </svg>
+            </div>
+            <h3 class="member-apply-widget-modal-title member-apply-widget-success-title">申请提交成功</h3>
+            <p class="member-apply-widget-success-desc" id="ma-successDesc">审核结果会发往你的邮箱，请留意查收。</p>
+            <div class="member-apply-widget-success-foot">
+              <span id="ma-successCountdownText">3 秒后自动关闭</span>
+              <button type="button" class="member-apply-widget-success-close-btn" id="ma-successDone">立即关闭</button>
+            </div>
+          </div>
+          </div>
           </div>
         </div>
       </div>
@@ -1096,6 +1142,934 @@
         :where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"]) .member-apply-widget-verify-hint { color: #9a95a4; }
         :where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"]) .member-apply-widget-resend { color: #f0eef5; }
         :where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"]) .member-apply-widget-resend:disabled { color: #6f6a7a; }
+
+        /* ============================================================
+           0.0.76 深色高级申请卡（参考 libraries.dev/waves 卡片视觉）
+           放在样式块末尾，统一用 .member-apply-widget-modal 双类选择器压过前文与 :where() 暗色规则；
+           弹窗卡片无论站点明/暗主题都保持深炭灰外观，与波浪余晖同一套氛围。
+           ============================================================ */
+        @keyframes member-apply-modal-mask-in {
+          from { background-color: rgba(14, 14, 16, 0); }
+          to { background-color: rgba(14, 14, 16, 0.82); }
+        }
+        @keyframes member-apply-modal-mask-out {
+          from { background-color: rgba(14, 14, 16, 0.82); }
+          to { background-color: rgba(14, 14, 16, 0); }
+        }
+        @keyframes maw-wave-box-in {
+          0% { opacity: 0; transform: translateY(16px) scale(0.94); }
+          55% { opacity: 1; transform: translateY(-2px) scale(1.006); }
+          100% { opacity: 1; transform: translateY(0) scale(1); }
+        }
+        /* 参考站 "leaves its colour on the edges"：波峰扫过后卡片外沿留一圈粉/青/紫彩色余晖并渐隐 */
+        @keyframes maw-wave-rim-glow {
+          0% { box-shadow: 0 0 0 0 rgba(255, 79, 168, 0), 0 32px 90px rgba(0, 0, 0, 0.6); }
+          26% {
+            box-shadow:
+              -14px -10px 52px -10px rgba(255, 79, 168, 0.58),
+              14px 10px 52px -10px rgba(72, 216, 238, 0.58),
+              0 -16px 58px -14px rgba(154, 99, 255, 0.65),
+              0 32px 90px rgba(0, 0, 0, 0.62);
+          }
+          62% {
+            box-shadow:
+              -8px -6px 38px -12px rgba(255, 79, 168, 0.24),
+              8px 6px 38px -12px rgba(72, 216, 238, 0.26),
+              0 -10px 40px -16px rgba(154, 99, 255, 0.3),
+              0 32px 90px rgba(0, 0, 0, 0.6);
+          }
+          100% { box-shadow: 0 32px 90px rgba(0, 0, 0, 0.6); }
+        }
+
+        .member-apply-widget-modal {
+          background: rgba(14, 14, 16, 0.82);
+          -webkit-backdrop-filter: blur(6px);
+          backdrop-filter: blur(6px);
+          padding: 20px;
+        }
+        .member-apply-widget-modal.is-open .member-apply-widget-modal-box {
+          animation: member-apply-modal-box-in 380ms cubic-bezier(0.32, 0.72, 0, 1) both;
+        }
+        .member-apply-widget-modal.is-open.is-wave-reveal .member-apply-widget-modal-box {
+          animation: maw-wave-box-in 560ms cubic-bezier(0.22, 0.72, 0.24, 1) both,
+                     maw-wave-rim-glow 1100ms ease-out 80ms both;
+        }
+        .member-apply-widget-modal.is-closing .member-apply-widget-modal-box {
+          animation: member-apply-modal-box-out 200ms cubic-bezier(0.4, 0, 1, 1) both;
+        }
+
+        .member-apply-widget-modal .member-apply-widget-modal-box,
+        :where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"]) .member-apply-widget-modal .member-apply-widget-modal-box {
+          position: relative;
+          width: 100%;
+          max-width: 480px;
+          max-height: calc(100vh - 40px);
+          max-height: calc(100dvh - 40px);
+          overflow-x: visible;
+          overflow-y: auto;
+          background: #212123;
+          color: #f4f4f6;
+          border: 1px solid rgba(255, 255, 255, 0.09);
+          border-radius: 32px;
+          box-shadow: 0 32px 90px rgba(0, 0, 0, 0.6);
+          scrollbar-width: thin;
+          scrollbar-color: rgba(255, 255, 255, 0.18) transparent;
+        }
+
+        .member-apply-widget-modal .member-apply-widget-modal-close {
+          position: absolute;
+          top: 16px; right: 16px;
+          z-index: 6;
+          width: 34px; height: 34px;
+          padding: 0;
+          display: flex; align-items: center; justify-content: center;
+          border: 0; border-radius: 50%;
+          background: transparent;
+          color: rgba(255, 255, 255, 0.46);
+          cursor: pointer;
+          transition: background 160ms ease, color 160ms ease;
+        }
+        .member-apply-widget-modal .member-apply-widget-modal-close:hover {
+          background: rgba(255, 255, 255, 0.09);
+          color: #ffffff;
+        }
+        .member-apply-widget-modal .member-apply-widget-modal-close:focus-visible {
+          outline: 2px solid rgba(255, 255, 255, 0.6);
+          outline-offset: 2px;
+        }
+
+        .member-apply-widget-modal .member-apply-widget-modal-header {
+          display: flex;
+          flex-direction: column;
+          align-items: center;
+          text-align: center;
+          gap: 0;
+          padding: 32px 28px 18px;
+          border-bottom: 0;
+        }
+        .member-apply-widget-modal .member-apply-widget-modal-icon,
+        :where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"]) .member-apply-widget-modal .member-apply-widget-modal-icon {
+          position: relative;
+          display: flex; align-items: center; justify-content: center;
+          flex: 0 0 auto;
+          width: 58px; height: 58px;
+          border-radius: 50%;
+          background: #2f2f33;
+          border: 1px solid rgba(255, 255, 255, 0.12);
+          color: #f4f4f6;
+          overflow: hidden;
+          margin: 0 0 16px;
+        }
+        .member-apply-widget-modal .member-apply-widget-modal-icon svg {
+          width: 27px; height: 27px; display: block;
+        }
+        .member-apply-widget-hero-avatar-img {
+          width: 100%; height: 100%; object-fit: cover; display: block;
+        }
+        .member-apply-widget-hero-avatar-img[hidden] { display: none; }
+        .member-apply-widget-modal .member-apply-widget-hero-sub {
+          margin: 0 0 7px;
+          font-size: 14px;
+          line-height: 1.5;
+          font-weight: 400;
+          color: #8f9098;
+          letter-spacing: 0.01em;
+        }
+        .member-apply-widget-modal .member-apply-widget-modal-title {
+          flex: none;
+          margin: 0;
+          font-size: 30px;
+          font-weight: 700;
+          line-height: 1.2;
+          letter-spacing: -0.5px;
+          color: #f7f7f8;
+          font-family: var(--font-sans, inherit);
+        }
+
+        .member-apply-widget-modal .member-apply-widget-modal-form {
+          padding: 6px 28px 26px;
+          display: flex;
+          flex-direction: column;
+          gap: 0;
+        }
+        .member-apply-widget-modal .member-apply-widget-modal-form[hidden] { display: none; }
+
+        .member-apply-widget-modal .member-apply-widget-fields-card {
+          background: #2a2a2d;
+          border: 1px solid rgba(255, 255, 255, 0.07);
+          border-radius: 22px;
+          padding: 3px 20px;
+          overflow: visible;
+        }
+
+        .member-apply-widget-modal .member-apply-widget-form-row,
+        .member-apply-widget-modal .member-apply-widget-form-row--stacked {
+          display: flex;
+          flex-wrap: wrap;
+          align-items: center;
+          column-gap: 12px;
+          row-gap: 4px;
+          padding: 12px 0;
+          margin: 0;
+          border: 0;
+        }
+        .member-apply-widget-modal .member-apply-widget-form-row + .member-apply-widget-form-row {
+          border-top: 1px solid rgba(255, 255, 255, 0.065);
+        }
+        .member-apply-widget-modal .member-apply-widget-form-row[hidden] { display: none; }
+
+        .member-apply-widget-modal .member-apply-widget-form-label,
+        :where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"]) .member-apply-widget-modal .member-apply-widget-form-label {
+          flex: 0 0 82px;
+          margin: 0;
+          font-size: 14px;
+          font-weight: 500;
+          line-height: 1.4;
+          color: #94959d;
+          transition: color 160ms ease;
+        }
+        .member-apply-widget-modal .member-apply-widget-form-row:focus-within .member-apply-widget-form-label {
+          color: #f0f0f4;
+        }
+        .member-apply-widget-modal .member-apply-widget-form-req,
+        :where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"]) .member-apply-widget-modal .member-apply-widget-form-req {
+          color: #d98c7a;
+          margin-left: 2px;
+        }
+
+        .member-apply-widget-modal .member-apply-widget-fields-card .member-apply-widget-form-input,
+        :where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"]) .member-apply-widget-modal .member-apply-widget-fields-card .member-apply-widget-form-input {
+          flex: 1 1 0;
+          min-width: 0;
+          width: auto;
+          height: auto;
+          min-height: 32px;
+          padding: 4px 0;
+          border: 0;
+          border-radius: 0;
+          background: transparent;
+          color: #f7f7f9;
+          font-size: 15px;
+          line-height: 1.45;
+          text-align: right;
+          box-shadow: none !important;
+        }
+        .member-apply-widget-modal .member-apply-widget-fields-card .member-apply-widget-form-input:hover,
+        .member-apply-widget-modal .member-apply-widget-fields-card .member-apply-widget-form-input:focus,
+        .member-apply-widget-modal .member-apply-widget-fields-card .member-apply-widget-form-input:focus-visible {
+          background: transparent !important;
+          border-color: transparent !important;
+          box-shadow: none !important;
+          outline: none !important;
+        }
+        .member-apply-widget-modal .member-apply-widget-fields-card .member-apply-widget-form-input::placeholder {
+          color: #63646c;
+          opacity: 1;
+        }
+
+        .member-apply-widget-modal .member-apply-widget-form-hint,
+        :where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"]) .member-apply-widget-modal .member-apply-widget-form-hint {
+          flex-basis: 100%;
+          margin: 0 0 2px;
+          font-size: 11.5px;
+          line-height: 1.45;
+          color: #7d7e88;
+          text-align: right;
+        }
+        .member-apply-widget-modal .member-apply-widget-form-hint[hidden] { display: none; }
+        .member-apply-widget-modal .member-apply-widget-form-hint.is-error { color: #ff8a80; }
+        .member-apply-widget-modal .member-apply-widget-form-hint.is-success { color: #6fe3a5; }
+
+        .member-apply-widget-modal .member-apply-widget-qq-field { gap: 0; }
+        .member-apply-widget-modal .member-apply-widget-qq-row {
+          display: flex; flex-direction: row; flex-wrap: nowrap; align-items: center;
+          gap: 8px; width: 100%; min-width: 0;
+        }
+        .member-apply-widget-modal .member-apply-widget-btn-mini {
+          flex: 0 0 auto;
+          min-height: 32px; height: 32px;
+          padding: 0 12px;
+          border: 0; border-radius: 999px;
+          background: rgba(255, 255, 255, 0.09);
+          color: #e9e9ee;
+          font-size: 12px; font-weight: 500;
+          box-shadow: none;
+        }
+        .member-apply-widget-modal .member-apply-widget-btn-mini:hover { background: rgba(255, 255, 255, 0.16); opacity: 1; }
+
+        .member-apply-widget-modal .member-apply-widget-select-trigger,
+        :where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"]) .member-apply-widget-modal .member-apply-widget-select-trigger {
+          width: 100%; min-height: 32px; height: auto;
+          padding: 4px 0;
+          justify-content: flex-end;
+          gap: 6px;
+          border: 0; border-radius: 0;
+          background: transparent;
+          color: #f7f7f9;
+          font-size: 15px;
+          text-align: right;
+          box-shadow: none !important;
+        }
+        .member-apply-widget-modal .member-apply-widget-select-trigger:hover,
+        .member-apply-widget-modal .member-apply-widget-select-trigger:focus-visible,
+        .member-apply-widget-modal .member-apply-widget-select-trigger.is-open {
+          background: transparent !important;
+          border-color: transparent !important;
+          box-shadow: none !important;
+          outline: none !important;
+        }
+        .member-apply-widget-modal .member-apply-widget-select-trigger svg { color: #8b8c95; flex: none; }
+        .member-apply-widget-modal .member-apply-widget-select-value.is-placeholder { color: #63646c; }
+        .member-apply-widget-modal .member-apply-widget-select-menu {
+          left: auto; right: 0;
+          min-width: 100%;
+          background: #262629;
+          border: 1px solid rgba(255, 255, 255, 0.1);
+          border-radius: 14px;
+          box-shadow: 0 18px 44px rgba(0, 0, 0, 0.55);
+          padding: 5px;
+          z-index: 30;
+        }
+        .member-apply-widget-modal .member-apply-widget-select-option { color: #ececf0; font-size: 14px; padding: 9px 12px; }
+        .member-apply-widget-modal .member-apply-widget-select-option:hover { background: rgba(255, 255, 255, 0.07); }
+        .member-apply-widget-modal .member-apply-widget-select-option.is-selected { background: rgba(255, 255, 255, 0.12); color: #ffffff; font-weight: 600; }
+        .member-apply-widget-modal .member-apply-widget-select-group-label { color: #8b8c95; }
+
+        .member-apply-widget-modal .member-apply-widget-captcha-row { justify-content: flex-end; }
+        .member-apply-widget-modal .member-apply-widget-captcha-btn {
+          background: rgba(255, 255, 255, 0.06);
+          border: 1px solid rgba(255, 255, 255, 0.08);
+          border-radius: 10px;
+        }
+        .member-apply-widget-modal .member-apply-widget-captcha-btn img { filter: invert(1) contrast(1.08); }
+
+        .member-apply-widget-modal .member-apply-widget-form-tip {
+          margin: 10px 0 0; min-height: 0;
+          text-align: center; font-size: 13px; line-height: 1.5;
+        }
+        .member-apply-widget-modal .member-apply-widget-form-tip:empty { margin-top: 0; }
+        .member-apply-widget-modal .member-apply-widget-form-tip-error { color: #ff8a80; }
+        .member-apply-widget-modal .member-apply-widget-form-tip-success { color: #6fe3a5; }
+
+        .member-apply-widget-modal .member-apply-widget-modal-footer {
+          display: flex;
+          flex-direction: column;
+          gap: 4px;
+          margin-top: 20px;
+        }
+        .member-apply-widget-modal .member-apply-widget-modal-footer[hidden] { display: none; }
+        .member-apply-widget-modal .member-apply-widget-btn-primary {
+          width: 100%;
+          height: 54px;
+          padding: 0 20px;
+          border: 0;
+          border-radius: 999px;
+          background: #f4f4f6;
+          color: #161618;
+          font-size: 16px;
+          font-weight: 600;
+          letter-spacing: 0.01em;
+          box-shadow: none;
+          cursor: pointer;
+        }
+        .member-apply-widget-modal .member-apply-widget-btn-primary:hover {
+          background: #ffffff;
+          color: #101012;
+          transform: translateY(-1px);
+          box-shadow: 0 10px 26px -10px rgba(255, 255, 255, 0.32);
+        }
+        .member-apply-widget-modal .member-apply-widget-btn-primary:active { transform: scale(0.985); box-shadow: none; }
+        .member-apply-widget-modal .member-apply-widget-btn-primary:disabled { opacity: 0.55; cursor: not-allowed; transform: none; box-shadow: none; }
+        .member-apply-widget-modal .member-apply-widget-btn-primary:focus-visible { outline: 0; box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.26) !important; }
+        .member-apply-widget-modal .member-apply-widget-btn-secondary {
+          width: 100%;
+          height: 34px;
+          border: 0;
+          border-radius: 10px;
+          background: transparent;
+          color: #8a8b94;
+          font-size: 13.5px;
+          font-weight: 500;
+          box-shadow: none;
+        }
+        .member-apply-widget-modal .member-apply-widget-btn-secondary:hover {
+          background: transparent;
+          color: #dcdee4;
+        }
+        .member-apply-widget-modal .member-apply-widget-btn-secondary:focus-visible { outline: 2px solid rgba(255,255,255,0.4); box-shadow: none; }
+        /* 0.0.77 精修：对齐参考卡底部单按钮，好友链接与图形码行留白 */
+        .member-apply-widget-modal #memberApplyForm .member-apply-widget-modal-footer .member-apply-widget-btn-secondary { display: none; }
+        .member-apply-widget-modal .member-apply-widget-modal-footer { margin-top: 18px; }
+        .member-apply-widget-modal .member-apply-widget-qq-field { flex: 1 1 0; min-width: 0; }
+        .member-apply-widget-modal .member-apply-widget-fields-card .member-apply-widget-captcha-row { gap: 8px; }
+        .member-apply-widget-modal .member-apply-widget-fields-card .member-apply-widget-captcha-row .member-apply-widget-form-input {
+          flex: 0 1 88px;
+          width: 88px;
+          min-height: 36px;
+          padding: 6px 10px;
+          border-radius: 10px;
+          background: rgba(255, 255, 255, 0.065) !important;
+          text-align: center;
+          letter-spacing: 0.12em;
+          font-weight: 600;
+        }
+        .member-apply-widget-modal .member-apply-widget-fields-card .member-apply-widget-captcha-row .member-apply-widget-form-input:focus,
+        .member-apply-widget-modal .member-apply-widget-fields-card .member-apply-widget-captcha-row .member-apply-widget-form-input:focus-visible {
+          background: rgba(255, 255, 255, 0.11) !important;
+        }
+        .member-apply-widget-modal .member-apply-widget-captcha-btn { padding: 0; background: rgba(255, 255, 255, 0.06); overflow: hidden; height: 36px; }
+        .member-apply-widget-modal .member-apply-widget-captcha-btn img { height: 34px !important; width: auto !important; border-radius: 8px; }
+
+        /* 第二步：邮箱验证码深色适配 */
+        .member-apply-widget-modal .member-apply-widget-verify {
+          padding: 6px 28px 26px;
+          gap: 16px;
+        }
+        .member-apply-widget-modal .member-apply-widget-verify-sub { text-align: center; font-size: 14px; color: #9a9ba4; margin: 0; }
+        .member-apply-widget-modal .member-apply-widget-verify-sub strong { color: #f7f7f9; }
+        .member-apply-widget-modal .member-apply-widget-code-cell,
+        :where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"]) .member-apply-widget-modal .member-apply-widget-code-cell {
+          height: 56px;
+          background: #2a2a2d !important;
+          color: #ffffff !important;
+          border: 1px solid rgba(255, 255, 255, 0.08);
+          border-radius: 14px;
+          font-size: 23px;
+          box-shadow: none !important;
+        }
+        .member-apply-widget-modal .member-apply-widget-code-cell:focus,
+        .member-apply-widget-modal .member-apply-widget-code-cell:focus-visible {
+          background: #2f2f34 !important;
+          border-color: transparent !important;
+          box-shadow: none !important;
+        }
+        .member-apply-widget-modal .member-apply-widget-code-ring { border: 2px solid #f4f4f6; border-radius: 14px; }
+        .member-apply-widget-modal .member-apply-widget-code-boxes.err .member-apply-widget-code-cell {
+          background: rgba(255, 107, 107, 0.14) !important;
+          color: #ffb4ab !important;
+        }
+        .member-apply-widget-modal .member-apply-widget-verify-captcha .member-apply-widget-form-input {
+          background: #2a2a2d;
+          border: 1px solid rgba(255, 255, 255, 0.08);
+          border-radius: 12px;
+          height: 46px;
+          padding: 0 14px;
+          text-align: left;
+          color: #f7f7f9;
+          font-size: 16px;
+        }
+        .member-apply-widget-modal .member-apply-widget-verify-captcha .member-apply-widget-form-input::placeholder { color: #63646c; }
+        .member-apply-widget-modal .member-apply-widget-verify-hint { text-align: center; font-size: 12.5px; color: #8a8b94; }
+        .member-apply-widget-modal .member-apply-widget-resend { color: #f4f4f6; text-decoration: none; font-weight: 600; }
+        .member-apply-widget-modal .member-apply-widget-resend:hover { text-decoration: underline; }
+        .member-apply-widget-modal .member-apply-widget-resend:disabled { color: #6a6b74; text-decoration: none; }
+
+        @media (max-width: 640px) {
+          .member-apply-widget-modal { padding: 12px; }
+          .member-apply-widget-modal .member-apply-widget-modal-box,
+          :where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"]) .member-apply-widget-modal .member-apply-widget-modal-box {
+            max-width: 100%;
+            border-radius: 26px;
+            max-height: calc(100dvh - 24px);
+          }
+          .member-apply-widget-modal .member-apply-widget-modal-header { padding: 24px 20px 14px; }
+          .member-apply-widget-modal .member-apply-widget-modal-icon { width: 52px; height: 52px; margin-bottom: 13px; }
+          .member-apply-widget-modal .member-apply-widget-modal-title { font-size: 25px; }
+          .member-apply-widget-modal .member-apply-widget-hero-sub { font-size: 13px; }
+          .member-apply-widget-modal .member-apply-widget-modal-form,
+          .member-apply-widget-modal .member-apply-widget-verify { padding: 4px 18px 20px; }
+          .member-apply-widget-modal .member-apply-widget-fields-card { padding: 2px 16px; border-radius: 18px; }
+          .member-apply-widget-modal .member-apply-widget-form-row { padding: 10px 0; column-gap: 10px; }
+          .member-apply-widget-modal .member-apply-widget-form-label { flex-basis: 74px; font-size: 13.5px; }
+          .member-apply-widget-modal .member-apply-widget-fields-card .member-apply-widget-form-input,
+          .member-apply-widget-modal .member-apply-widget-select-trigger { font-size: 16px; min-height: 34px; }
+          .member-apply-widget-modal .member-apply-widget-btn-primary { height: 50px; font-size: 15.5px; }
+          .member-apply-widget-modal .member-apply-widget-code-cell { height: 48px; font-size: 20px; }
+        }
+
+        /* 0.0.78 明暗自适应：浅色白卡配深色胶囊，深色深灰卡配白色胶囊 */
+        @keyframes maw-mask-light-in {
+          from { background-color: rgba(18, 20, 26, 0); }
+          to { background-color: rgba(18, 20, 26, 0.42); }
+        }
+        @keyframes maw-mask-light-out {
+          from { background-color: rgba(18, 20, 26, 0.42); }
+          to { background-color: rgba(18, 20, 26, 0); }
+        }
+        @keyframes maw-wave-rim-glow-light {
+          0% { box-shadow: 0 0 0 0 rgba(255, 79, 168, 0), 0 28px 80px rgba(15, 18, 30, 0.2); }
+          26% {
+            box-shadow:
+              -14px -10px 52px -10px rgba(255, 79, 168, 0.5),
+              14px 10px 52px -10px rgba(72, 216, 238, 0.52),
+              0 -16px 58px -14px rgba(154, 99, 255, 0.56),
+              0 28px 80px rgba(15, 18, 30, 0.2);
+          }
+          62% {
+            box-shadow:
+              -8px -6px 38px -12px rgba(255, 79, 168, 0.2),
+              8px 6px 38px -12px rgba(72, 216, 238, 0.22),
+              0 -10px 40px -16px rgba(154, 99, 255, 0.25),
+              0 28px 80px rgba(15, 18, 30, 0.2);
+          }
+          100% { box-shadow: 0 28px 80px rgba(15, 18, 30, 0.2); }
+        }
+
+        /* —— 浅色默认 —— */
+        .member-apply-widget-modal { background: rgba(18, 20, 26, 0.42); }
+        .member-apply-widget-modal.is-open { animation: maw-mask-light-in 200ms ease-out both; }
+        .member-apply-widget-modal.is-closing { animation: maw-mask-light-out 160ms ease-in both; }
+        .member-apply-widget-modal.is-open.is-wave-reveal .member-apply-widget-modal-box {
+          animation: maw-wave-box-in 560ms cubic-bezier(0.22, 0.72, 0.24, 1) both,
+                     maw-wave-rim-glow-light 1100ms ease-out 80ms both;
+        }
+        .member-apply-widget-modal .member-apply-widget-modal-box {
+          background: #ffffff; color: #17171a;
+          border: 1px solid rgba(17, 17, 26, 0.08);
+          box-shadow: 0 28px 80px rgba(15, 18, 30, 0.2);
+          scrollbar-color: rgba(0, 0, 0, 0.18) transparent;
+        }
+        .member-apply-widget-modal .member-apply-widget-modal-close { color: rgba(23, 23, 26, 0.42); }
+        .member-apply-widget-modal .member-apply-widget-modal-close:hover { background: rgba(17, 17, 26, 0.06); color: #17171a; }
+        .member-apply-widget-modal .member-apply-widget-modal-icon { background: #f2f2f5; border-color: rgba(17, 17, 26, 0.06); color: #3a3a44; }
+        .member-apply-widget-modal .member-apply-widget-hero-sub { color: #8a8b95; }
+        .member-apply-widget-modal .member-apply-widget-modal-title { color: #17171a; }
+
+        .member-apply-widget-modal .member-apply-widget-fields-card { background: #f4f4f6; border-color: rgba(17, 17, 26, 0.045); }
+        .member-apply-widget-modal .member-apply-widget-form-row + .member-apply-widget-form-row { border-top-color: rgba(17, 17, 26, 0.06); }
+        .member-apply-widget-modal .member-apply-widget-form-label { color: #82838d; }
+        .member-apply-widget-modal .member-apply-widget-form-row:focus-within .member-apply-widget-form-label { color: #17171a; }
+        .member-apply-widget-modal .member-apply-widget-form-req { color: #d96b5f; }
+        .member-apply-widget-modal .member-apply-widget-fields-card .member-apply-widget-form-input { color: #17171a; }
+        .member-apply-widget-modal .member-apply-widget-fields-card .member-apply-widget-form-input::placeholder { color: #9899a3; }
+        .member-apply-widget-modal .member-apply-widget-form-hint { color: #8a8b95; }
+        .member-apply-widget-modal .member-apply-widget-form-hint:empty { display: none; }
+        .member-apply-widget-modal .member-apply-widget-form-hint.is-error { color: #d94343; }
+        .member-apply-widget-modal .member-apply-widget-form-hint.is-success { color: #1f9d5c; }
+
+        .member-apply-widget-modal .member-apply-widget-btn-mini {
+          background: #ffffff; color: #2b2b32;
+          border: 1px solid rgba(17, 17, 26, 0.08);
+          box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03);
+        }
+        .member-apply-widget-modal .member-apply-widget-btn-mini:hover { background: #f1f1f5; }
+        .member-apply-widget-modal .member-apply-widget-select-trigger { color: #17171a; }
+        .member-apply-widget-modal .member-apply-widget-select-trigger svg { color: #8a8b95; }
+        .member-apply-widget-modal .member-apply-widget-select-value.is-placeholder { color: #aaabb4; }
+        .member-apply-widget-modal .member-apply-widget-select-menu {
+          background: #ffffff; border-color: rgba(17, 17, 26, 0.09);
+          box-shadow: 0 16px 40px rgba(15, 18, 30, 0.14);
+        }
+        .member-apply-widget-modal .member-apply-widget-select-option { color: #232329; }
+        .member-apply-widget-modal .member-apply-widget-select-option:hover { background: rgba(17, 17, 26, 0.045); }
+        .member-apply-widget-modal .member-apply-widget-select-option.is-selected { background: rgba(17, 17, 26, 0.08); color: #111115; }
+        .member-apply-widget-modal .member-apply-widget-select-group-label { color: #8a8b95; }
+
+        .member-apply-widget-modal .member-apply-widget-fields-card .member-apply-widget-captcha-row .member-apply-widget-form-input {
+          background: #ffffff !important; color: #17171a;
+          box-shadow: inset 0 0 0 1px rgba(17, 17, 26, 0.09) !important;
+        }
+        .member-apply-widget-modal .member-apply-widget-fields-card .member-apply-widget-captcha-row .member-apply-widget-form-input:focus,
+        .member-apply-widget-modal .member-apply-widget-fields-card .member-apply-widget-captcha-row .member-apply-widget-form-input:focus-visible {
+          background: #ffffff !important;
+          box-shadow: inset 0 0 0 1.5px rgba(23, 23, 26, 0.36) !important;
+        }
+        .member-apply-widget-modal .member-apply-widget-captcha-btn { background: #ffffff; border-color: rgba(17, 17, 26, 0.08); }
+        .member-apply-widget-modal .member-apply-widget-captcha-btn img { filter: none !important; }
+
+        .member-apply-widget-modal .member-apply-widget-btn-primary { background: #17171a; color: #ffffff; }
+        .member-apply-widget-modal .member-apply-widget-btn-primary:hover {
+          background: #000000; color: #ffffff; transform: translateY(-1px);
+          box-shadow: 0 10px 24px -10px rgba(0, 0, 0, 0.4);
+        }
+        .member-apply-widget-modal .member-apply-widget-btn-primary:focus-visible { box-shadow: 0 0 0 3px rgba(23, 23, 26, 0.2) !important; }
+
+        .member-apply-widget-modal .member-apply-widget-verify-sub { color: #8a8b95; }
+        .member-apply-widget-modal .member-apply-widget-verify-sub strong { color: #17171a; }
+        .member-apply-widget-modal .member-apply-widget-code-cell {
+          background: #f4f4f6 !important; color: #17171a !important;
+          border-color: rgba(17, 17, 26, 0.07);
+        }
+        .member-apply-widget-modal .member-apply-widget-code-cell:focus,
+        .member-apply-widget-modal .member-apply-widget-code-cell:focus-visible {
+          background: #ffffff !important;
+          border-color: rgba(23, 23, 26, 0.35) !important;
+        }
+        .member-apply-widget-modal .member-apply-widget-code-ring { border-color: #17171a; }
+        .member-apply-widget-modal .member-apply-widget-code-boxes.err .member-apply-widget-code-cell {
+          background: rgba(217, 67, 67, 0.08) !important; color: #d94343 !important;
+        }
+        .member-apply-widget-modal .member-apply-widget-verify-captcha .member-apply-widget-form-input {
+          background: #f4f4f6; border-color: rgba(17, 17, 26, 0.07); color: #17171a;
+        }
+        .member-apply-widget-modal .member-apply-widget-verify-captcha .member-apply-widget-form-input::placeholder { color: #aaabb4; }
+        .member-apply-widget-modal .member-apply-widget-verify-hint { color: #8a8b95; }
+        .member-apply-widget-modal .member-apply-widget-resend { color: #17171a; }
+        .member-apply-widget-modal .member-apply-widget-resend:disabled { color: #a5a6af; }
+        .member-apply-widget-modal #ma-verifyFooter { flex-direction: row; align-items: center; gap: 12px; }
+        .member-apply-widget-modal #ma-verifyFooter .member-apply-widget-btn-secondary {
+          flex: 0 0 auto; width: auto; height: 50px; padding: 0 22px;
+          border-radius: 999px; background: #f0f0f3; color: #3a3a44; font-size: 14.5px;
+        }
+        .member-apply-widget-modal #ma-verifyFooter .member-apply-widget-btn-secondary:hover { background: #e7e7ec; color: #17171a; }
+        .member-apply-widget-modal #ma-verifyFooter .member-apply-widget-btn-primary { flex: 1 1 0; height: 50px; font-size: 15.5px; }
+
+        /* —— 深色模式覆盖 —— */
+        :where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"], body.dark, body[data-theme="dark"]) .member-apply-widget-modal { background: rgba(14, 14, 16, 0.82); animation: member-apply-modal-mask-in 220ms ease-out both; }
+        :where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"], body.dark, body[data-theme="dark"]) .member-apply-widget-modal.is-closing { animation: member-apply-modal-mask-out 200ms ease-in both; }
+        :where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"], body.dark, body[data-theme="dark"]) .member-apply-widget-modal.is-open.is-wave-reveal .member-apply-widget-modal-box {
+          animation: maw-wave-box-in 560ms cubic-bezier(0.22, 0.72, 0.24, 1) both,
+                     maw-wave-rim-glow 1100ms ease-out 80ms both;
+        }
+        :where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"], body.dark, body[data-theme="dark"]) .member-apply-widget-modal .member-apply-widget-modal-box {
+          background: #212123; color: #f4f4f6;
+          border-color: rgba(255, 255, 255, 0.09);
+          box-shadow: 0 32px 90px rgba(0, 0, 0, 0.6);
+          scrollbar-color: rgba(255, 255, 255, 0.18) transparent;
+        }
+        :where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"], body.dark, body[data-theme="dark"]) .member-apply-widget-modal .member-apply-widget-modal-close { color: rgba(255, 255, 255, 0.46); }
+        :where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"], body.dark, body[data-theme="dark"]) .member-apply-widget-modal .member-apply-widget-modal-close:hover { background: rgba(255, 255, 255, 0.09); color: #ffffff; }
+        :where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"], body.dark, body[data-theme="dark"]) .member-apply-widget-modal .member-apply-widget-modal-icon { background: #2f2f33; border-color: rgba(255, 255, 255, 0.12); color: #f4f4f6; }
+        :where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"], body.dark, body[data-theme="dark"]) .member-apply-widget-modal .member-apply-widget-hero-sub { color: #8f9098; }
+        :where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"], body.dark, body[data-theme="dark"]) .member-apply-widget-modal .member-apply-widget-modal-title { color: #f7f7f8; }
+
+        :where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"], body.dark, body[data-theme="dark"]) .member-apply-widget-modal .member-apply-widget-fields-card { background: #2a2a2d; border-color: rgba(255, 255, 255, 0.07); }
+        :where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"], body.dark, body[data-theme="dark"]) .member-apply-widget-modal .member-apply-widget-form-row + .member-apply-widget-form-row { border-top-color: rgba(255, 255, 255, 0.065); }
+        :where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"], body.dark, body[data-theme="dark"]) .member-apply-widget-modal .member-apply-widget-form-label { color: #94959d; }
+        :where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"], body.dark, body[data-theme="dark"]) .member-apply-widget-modal .member-apply-widget-form-row:focus-within .member-apply-widget-form-label { color: #f0f0f4; }
+        :where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"], body.dark, body[data-theme="dark"]) .member-apply-widget-modal .member-apply-widget-form-req { color: #d98c7a; }
+        :where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"], body.dark, body[data-theme="dark"]) .member-apply-widget-modal .member-apply-widget-fields-card .member-apply-widget-form-input { color: #f7f7f9; }
+        :where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"], body.dark, body[data-theme="dark"]) .member-apply-widget-modal .member-apply-widget-fields-card .member-apply-widget-form-input::placeholder { color: #63646c; }
+        :where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"], body.dark, body[data-theme="dark"]) .member-apply-widget-modal .member-apply-widget-form-hint { color: #7d7e88; }
+        :where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"], body.dark, body[data-theme="dark"]) .member-apply-widget-modal .member-apply-widget-form-hint.is-error { color: #ff8a80; }
+        :where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"], body.dark, body[data-theme="dark"]) .member-apply-widget-modal .member-apply-widget-form-hint.is-success { color: #6fe3a5; }
+
+        :where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"], body.dark, body[data-theme="dark"]) .member-apply-widget-modal .member-apply-widget-btn-mini { background: rgba(255, 255, 255, 0.09); color: #e9e9ee; border-color: transparent; box-shadow: none; }
+        :where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"], body.dark, body[data-theme="dark"]) .member-apply-widget-modal .member-apply-widget-btn-mini:hover { background: rgba(255, 255, 255, 0.16); }
+        :where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"], body.dark, body[data-theme="dark"]) .member-apply-widget-modal .member-apply-widget-select-trigger { color: #f7f7f9; }
+        :where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"], body.dark, body[data-theme="dark"]) .member-apply-widget-modal .member-apply-widget-select-trigger svg { color: #8b8c95; }
+        :where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"], body.dark, body[data-theme="dark"]) .member-apply-widget-modal .member-apply-widget-select-value.is-placeholder { color: #63646c; }
+        :where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"], body.dark, body[data-theme="dark"]) .member-apply-widget-modal .member-apply-widget-select-menu { background: #262629; border-color: rgba(255, 255, 255, 0.1); box-shadow: 0 18px 44px rgba(0, 0, 0, 0.55); }
+        :where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"], body.dark, body[data-theme="dark"]) .member-apply-widget-modal .member-apply-widget-select-option { color: #ececf0; }
+        :where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"], body.dark, body[data-theme="dark"]) .member-apply-widget-modal .member-apply-widget-select-option:hover { background: rgba(255, 255, 255, 0.07); }
+        :where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"], body.dark, body[data-theme="dark"]) .member-apply-widget-modal .member-apply-widget-select-option.is-selected { background: rgba(255, 255, 255, 0.12); color: #ffffff; }
+        :where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"], body.dark, body[data-theme="dark"]) .member-apply-widget-modal .member-apply-widget-select-group-label { color: #8b8c95; }
+
+        :where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"], body.dark, body[data-theme="dark"]) .member-apply-widget-modal .member-apply-widget-fields-card .member-apply-widget-captcha-row .member-apply-widget-form-input {
+          background: rgba(255, 255, 255, 0.065) !important; color: #f7f7f9;
+          box-shadow: none !important;
+        }
+        :where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"], body.dark, body[data-theme="dark"]) .member-apply-widget-modal .member-apply-widget-fields-card .member-apply-widget-captcha-row .member-apply-widget-form-input:focus,
+        :where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"], body.dark, body[data-theme="dark"]) .member-apply-widget-modal .member-apply-widget-fields-card .member-apply-widget-captcha-row .member-apply-widget-form-input:focus-visible {
+          background: rgba(255, 255, 255, 0.11) !important;
+          box-shadow: none !important;
+        }
+        :where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"], body.dark, body[data-theme="dark"]) .member-apply-widget-modal .member-apply-widget-captcha-btn { background: rgba(255, 255, 255, 0.06); border-color: rgba(255, 255, 255, 0.08); }
+        :where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"], body.dark, body[data-theme="dark"]) .member-apply-widget-modal .member-apply-widget-captcha-btn img { filter: invert(1) contrast(1.08) !important; }
+
+        :where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"], body.dark, body[data-theme="dark"]) .member-apply-widget-modal .member-apply-widget-btn-primary { background: #f4f4f6; color: #161618; }
+        :where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"], body.dark, body[data-theme="dark"]) .member-apply-widget-modal .member-apply-widget-btn-primary:hover {
+          background: #ffffff; color: #101012;
+          box-shadow: 0 10px 26px -10px rgba(255, 255, 255, 0.32);
+        }
+        :where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"], body.dark, body[data-theme="dark"]) .member-apply-widget-modal .member-apply-widget-btn-primary:focus-visible { box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.26) !important; }
+
+        :where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"], body.dark, body[data-theme="dark"]) .member-apply-widget-modal .member-apply-widget-verify-sub { color: #9a9ba4; }
+        :where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"], body.dark, body[data-theme="dark"]) .member-apply-widget-modal .member-apply-widget-verify-sub strong { color: #f7f7f9; }
+        :where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"], body.dark, body[data-theme="dark"]) .member-apply-widget-modal .member-apply-widget-code-cell { background: #2a2a2d !important; color: #ffffff !important; border-color: rgba(255, 255, 255, 0.08); }
+        :where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"], body.dark, body[data-theme="dark"]) .member-apply-widget-modal .member-apply-widget-code-cell:focus,
+        :where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"], body.dark, body[data-theme="dark"]) .member-apply-widget-modal .member-apply-widget-code-cell:focus-visible { background: #2f2f34 !important; border-color: transparent !important; }
+        :where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"], body.dark, body[data-theme="dark"]) .member-apply-widget-modal .member-apply-widget-code-ring { border-color: #f4f4f6; }
+        :where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"], body.dark, body[data-theme="dark"]) .member-apply-widget-modal .member-apply-widget-code-boxes.err .member-apply-widget-code-cell { background: rgba(255, 107, 107, 0.14) !important; color: #ffb4ab !important; }
+        :where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"], body.dark, body[data-theme="dark"]) .member-apply-widget-modal .member-apply-widget-verify-captcha .member-apply-widget-form-input { background: #2a2a2d; border-color: rgba(255, 255, 255, 0.08); color: #f7f7f9; }
+        :where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"], body.dark, body[data-theme="dark"]) .member-apply-widget-modal .member-apply-widget-verify-captcha .member-apply-widget-form-input::placeholder { color: #63646c; }
+        :where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"], body.dark, body[data-theme="dark"]) .member-apply-widget-modal .member-apply-widget-verify-hint { color: #8a8b94; }
+        :where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"], body.dark, body[data-theme="dark"]) .member-apply-widget-modal .member-apply-widget-resend { color: #f4f4f6; }
+        :where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"], body.dark, body[data-theme="dark"]) .member-apply-widget-modal .member-apply-widget-resend:disabled { color: #6a6b74; }
+        :where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"], body.dark, body[data-theme="dark"]) .member-apply-widget-modal #ma-verifyFooter .member-apply-widget-btn-secondary { background: #2f2f34; color: #e8e8ee; }
+        :where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"], body.dark, body[data-theme="dark"]) .member-apply-widget-modal #ma-verifyFooter .member-apply-widget-btn-secondary:hover { background: #38383e; color: #ffffff; }
+
+
+        /* 0.0.81 链接输入收纳上传按钮 / 验证码输入框同上行 / 提示字重精修 */
+        .member-apply-widget-modal .member-apply-widget-qq-row { gap: 0; }
+        .member-apply-widget-modal .member-apply-widget-btn-mini {
+          max-width: 120px; opacity: 1; margin-left: 8px;
+          overflow: hidden; white-space: nowrap;
+          transition: max-width 280ms cubic-bezier(0.32, 0.72, 0, 1),
+                      opacity 180ms ease,
+                      padding 280ms cubic-bezier(0.32, 0.72, 0, 1),
+                      margin-left 280ms cubic-bezier(0.32, 0.72, 0, 1),
+                      border-color 180ms ease;
+        }
+        .member-apply-widget-modal .member-apply-widget-qq-row.is-link-filled .member-apply-widget-btn-mini {
+          max-width: 0; opacity: 0;
+          padding-left: 0; padding-right: 0; margin-left: 0;
+          border-width: 0; pointer-events: none;
+        }
+
+        /* 验证码输入框直接沿用上面普通输入框（透明右对齐） */
+        .member-apply-widget-modal .member-apply-widget-fields-card .member-apply-widget-captcha-row .member-apply-widget-form-input,
+        .member-apply-widget-modal .member-apply-widget-fields-card .member-apply-widget-captcha-row .member-apply-widget-form-input:focus,
+        .member-apply-widget-modal .member-apply-widget-fields-card .member-apply-widget-captcha-row .member-apply-widget-form-input:focus-visible {
+          flex: 1 1 0; width: auto; min-height: 32px;
+          padding: 4px 0; border: 0; border-radius: 0;
+          background: transparent !important;
+          box-shadow: none !important;
+          text-align: right; letter-spacing: 0.06em;
+          font-weight: 400;
+        }
+        @media (max-width: 640px) {
+          .member-apply-widget-modal .member-apply-widget-fields-card .member-apply-widget-captcha-row .member-apply-widget-form-input { font-size: 16px; }
+        }
+
+        /* 提示文字体统一：placeholder 13.5px 轻灰，hint 12.5px 低饱和 */
+        .member-apply-widget-modal .member-apply-widget-fields-card .member-apply-widget-form-input::placeholder {
+          font-size: 13.5px; font-weight: 400; letter-spacing: 0;
+        }
+        .member-apply-widget-modal .member-apply-widget-fields-card .member-apply-widget-form-input::placeholder { color: #a0a2ac; }
+        :where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"], body.dark, body[data-theme="dark"]) .member-apply-widget-modal .member-apply-widget-fields-card .member-apply-widget-form-input::placeholder { color: #787a85; }
+        .member-apply-widget-modal .member-apply-widget-hero-sub { font-size: 13.5px; letter-spacing: 0.02em; }
+        .member-apply-widget-modal .member-apply-widget-hero-sub:empty { display: none; }
+        .member-apply-widget-modal .member-apply-widget-hero-sub { color: #9596a0; }
+        :where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"], body.dark, body[data-theme="dark"]) .member-apply-widget-modal .member-apply-widget-hero-sub { color: #93949e; }
+        .member-apply-widget-modal .member-apply-widget-form-hint { font-size: 12.5px; line-height: 1.5; font-weight: 400; color: #8b8d97; }
+        .member-apply-widget-modal .member-apply-widget-form-hint.is-success { color: #3f7d5c; }
+        .member-apply-widget-modal .member-apply-widget-form-hint.is-error { color: #c94a4a; }
+        :where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"], body.dark, body[data-theme="dark"]) .member-apply-widget-modal .member-apply-widget-form-hint { color: #82848f; }
+        :where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"], body.dark, body[data-theme="dark"]) .member-apply-widget-modal .member-apply-widget-form-hint.is-success { color: #7cc7a0; }
+        :where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"], body.dark, body[data-theme="dark"]) .member-apply-widget-modal .member-apply-widget-form-hint.is-error { color: #f08a85; }
+
+
+        /* 0.0.83 QQ / 账号名称行自动收纳与名片式标题副标题联动 */
+        .member-apply-widget-modal .member-apply-widget-fields-card > .member-apply-widget-form-row:has(> #ma-qq),
+        .member-apply-widget-modal .member-apply-widget-fields-card > .member-apply-widget-form-row:has(> #ma-displayName) {
+          max-height: 140px;
+          overflow: hidden;
+          transition: max-height 340ms cubic-bezier(0.32, 0.72, 0, 1),
+                      padding-top 340ms cubic-bezier(0.32, 0.72, 0, 1),
+                      padding-bottom 340ms cubic-bezier(0.32, 0.72, 0, 1),
+                      opacity 220ms ease,
+                      border-top-color 220ms ease;
+        }
+        .member-apply-widget-modal .member-apply-widget-fields-card > .member-apply-widget-form-row.is-collapsed-row {
+          max-height: 0 !important;
+          padding-top: 0 !important;
+          padding-bottom: 0 !important;
+          opacity: 0 !important;
+          border-top-color: transparent !important;
+          pointer-events: none;
+        }
+        .member-apply-widget-modal .member-apply-widget-modal-title.is-name-editable {
+          cursor: pointer;
+          transition: color 160ms ease;
+        }
+        .member-apply-widget-modal .member-apply-widget-modal-title.is-name-editable:hover {
+          color: #c94b50;
+        }
+:where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"], body.dark, body[data-theme="dark"]) .member-apply-widget-modal .member-apply-widget-modal-title.is-name-editable:hover { color: #ff9aa0; }
+
+
+        /* 0.0.85 紧凑名片头部间距 + 卡片内波浪视图过渡 */
+        .member-apply-widget-modal .member-apply-widget-modal-header {
+          gap: 0 !important;
+          padding: 30px 28px 16px !important;
+        }
+        .member-apply-widget-modal .member-apply-widget-modal-icon {
+          margin: 0 0 8px !important;
+        }
+        .member-apply-widget-modal .member-apply-widget-hero-sub {
+          margin: 0 0 4px !important;
+          line-height: 1.35 !important;
+        }
+        .member-apply-widget-modal .member-apply-widget-modal-title {
+          margin: 0 !important;
+          line-height: 1.22 !important;
+        }
+        @media (max-width: 640px) {
+          .member-apply-widget-modal .member-apply-widget-modal-header { padding: 24px 20px 12px !important; }
+          .member-apply-widget-modal .member-apply-widget-modal-icon { margin-bottom: 7px !important; }
+        }
+
+        .member-apply-widget-modal .member-apply-widget-modal-form,
+        .member-apply-widget-modal .member-apply-widget-verify {
+          transition: transform 520ms cubic-bezier(0.22, 0.72, 0.24, 1),
+                      filter 520ms ease, opacity 520ms ease;
+        }
+        .member-apply-widget-modal .member-apply-widget-maw-depart {
+          transform: translateY(-18px) scale(0.985) !important;
+          filter: blur(3px) !important;
+          opacity: 0.35 !important;
+        }
+        .member-apply-widget-modal .member-apply-widget-maw-arrive {
+          transform: translateY(22px) !important;
+          filter: blur(4px) !important;
+          transition: none !important;
+        }
+
+
+        /* 0.0.88 原版 DistortionWave 双层舞台（对齐 npm distortion-waves 的 React DOM 契约） */
+        .member-apply-widget-modal .maw-dw-stage {
+          display: grid;
+          isolation: isolate;
+          position: relative;
+          width: 100%;
+          min-width: 0;
+        }
+        .member-apply-widget-modal .maw-dw-layer {
+          grid-area: 1 / 1;
+          min-width: 0;
+          min-height: 0;
+          isolation: isolate;
+          background: #ffffff;
+          border-radius: 30px;
+        }
+        .member-apply-widget-modal .member-apply-widget-modal-close {
+          z-index: 40 !important;
+        }
+        :where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"], body.dark, body[data-theme="dark"]) .member-apply-widget-modal .maw-dw-layer {
+          background: #212123;
+        }
+
+
+        /* 0.0.90 波浪结束后验证卡高度贴合内容 + 6 格码底色微调 */
+        .member-apply-widget-modal .maw-dw-stage { transition: height 360ms cubic-bezier(0.22, 0.72, 0, 1); }
+        .member-apply-widget-modal .maw-dw-stage.is-settled-verify .maw-dw-layer { align-self: start; }
+        .member-apply-widget-modal .maw-dw-stage.is-settled-verify { overflow: hidden; }
+        .member-apply-widget-modal .maw-dw-stage.is-settled-verify .maw-dw-content { overflow: hidden; }
+        .member-apply-widget-modal .member-apply-widget-code-cell { background: #efeff2 !important; border-color: rgba(17, 17, 26, 0.08); }
+        :where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"], body.dark, body[data-theme="dark"]) .member-apply-widget-modal .member-apply-widget-code-cell { background: #2a2a2d !important; border-color: rgba(255, 255, 255, 0.08); }
+
+        /* 0.0.93 分组提示与下拉同行 + 晚安计划同款 3-3 验证码格 + 提交成功反馈 + 高度柔和收拢 */
+        .member-apply-widget-modal .maw-dw-stage { transition: height 680ms cubic-bezier(0.32, 0.72, 0, 1); }
+
+        .member-apply-widget-modal .member-apply-widget-group-row { flex-wrap: nowrap !important; align-items: center !important; }
+        .member-apply-widget-modal .member-apply-widget-group-control {
+          flex: 1 1 0; min-width: 0; display: flex; align-items: center; justify-content: flex-end; gap: 10px;
+        }
+        .member-apply-widget-modal .member-apply-widget-group-control #ma-groupHint {
+          flex: 0 0 auto; margin: 0; font-size: 12.5px; line-height: 1.3; white-space: nowrap; text-align: right;
+        }
+        .member-apply-widget-modal .member-apply-widget-group-control #ma-groupHint:empty { display: none; }
+        .member-apply-widget-modal .member-apply-widget-group-control .member-apply-widget-select {
+          flex: 0 1 auto; min-width: 108px; max-width: 64%; width: auto;
+        }
+        .member-apply-widget-modal .member-apply-widget-group-control .member-apply-widget-select-value {
+          min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+        }
+
+        .member-apply-widget-modal .member-apply-widget-code-boxes { gap: 8px; align-items: center; position: relative; }
+        .member-apply-widget-modal .member-apply-widget-code-dash {
+          flex: 0 0 auto; width: 10px; height: 2px; border-radius: 1px; background: #c8c3cd;
+          font-size: 0; line-height: 0; overflow: hidden; color: transparent;
+        }
+        .member-apply-widget-modal .member-apply-widget-code-cell {
+          flex: 1 1 0; min-width: 0; height: 46px !important; padding: 0;
+          font-family: 'Helvetica Neue', Arial, sans-serif; font-size: 24px !important; font-weight: 500 !important; line-height: 1;
+          color: #1b181f !important; background: #f4f2f5 !important; border: 1.5px solid transparent !important;
+          border-radius: 11px !important; caret-color: transparent; box-shadow: none !important;
+        }
+        .member-apply-widget-modal .member-apply-widget-code-cell:focus,
+        .member-apply-widget-modal .member-apply-widget-code-cell:focus-visible {
+          background: #ffffff !important; border-color: transparent !important; box-shadow: none !important; outline: 0 !important;
+        }
+        .member-apply-widget-modal .member-apply-widget-code-ring { border: 1.5px solid #16131a !important; border-radius: 13px; }
+        .member-apply-widget-modal .member-apply-widget-code-boxes.err .member-apply-widget-code-cell {
+          background: #fdecec !important; color: #7f342d !important; border-color: transparent !important;
+        }
+        .member-apply-widget-modal .member-apply-widget-code-boxes.err .member-apply-widget-code-cell:focus,
+        .member-apply-widget-modal .member-apply-widget-code-boxes.err .member-apply-widget-code-cell:focus-visible {
+          background: #ffffff !important;
+        }
+        .member-apply-widget-modal .member-apply-widget-code-boxes.err .member-apply-widget-code-ring { border-color: #b8453c !important; }
+        .member-apply-widget-modal .member-apply-widget-code-boxes.err .member-apply-widget-code-dash { background: #e3b3ae; }
+        .member-apply-widget-modal .member-apply-widget-verify.is-busy .member-apply-widget-code-boxes { opacity: 0.55; pointer-events: none; }
+        .member-apply-widget-modal .member-apply-widget-verify-busy-tip { color: #6f7080 !important; font-size: 13px !important; }
+
+        :where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"], body.dark, body[data-theme="dark"]) .member-apply-widget-modal .member-apply-widget-code-cell { background: #232129 !important; color: #f2f0f7 !important; }
+        :where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"], body.dark, body[data-theme="dark"]) .member-apply-widget-modal .member-apply-widget-code-cell:focus,
+        :where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"], body.dark, body[data-theme="dark"]) .member-apply-widget-modal .member-apply-widget-code-cell:focus-visible { background: #2a2832 !important; }
+        :where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"], body.dark, body[data-theme="dark"]) .member-apply-widget-modal .member-apply-widget-code-ring { border-color: #e9e6f0 !important; }
+        :where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"], body.dark, body[data-theme="dark"]) .member-apply-widget-modal .member-apply-widget-code-dash { background: #4a4655; }
+        :where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"], body.dark, body[data-theme="dark"]) .member-apply-widget-modal .member-apply-widget-code-boxes.err .member-apply-widget-code-cell { background: #3a2327 !important; color: #ffb3ac !important; }
+        :where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"], body.dark, body[data-theme="dark"]) .member-apply-widget-modal .member-apply-widget-code-boxes.err .member-apply-widget-code-cell:focus,
+        :where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"], body.dark, body[data-theme="dark"]) .member-apply-widget-modal .member-apply-widget-code-boxes.err .member-apply-widget-code-cell:focus-visible { background: #2a2832 !important; }
+        :where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"], body.dark, body[data-theme="dark"]) .member-apply-widget-modal .member-apply-widget-code-boxes.err .member-apply-widget-code-ring { border-color: #ff8b82 !important; }
+        :where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"], body.dark, body[data-theme="dark"]) .member-apply-widget-modal .member-apply-widget-code-boxes.err .member-apply-widget-code-dash { background: #6a4550; }
+        :where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"], body.dark, body[data-theme="dark"]) .member-apply-widget-modal .member-apply-widget-verify-busy-tip { color: #a09bab !important; }
+
+        .member-apply-widget-modal .member-apply-widget-apply-success {
+          display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center;
+          padding: 34px 28px 30px; box-sizing: border-box;
+        }
+        .member-apply-widget-modal .member-apply-widget-apply-success[hidden] { display: none !important; }
+        .member-apply-widget-modal .member-apply-widget-success-badge {
+          width: 72px; height: 72px; border-radius: 50%; background: rgba(31, 157, 92, 0.1);
+          display: flex; align-items: center; justify-content: center; margin-bottom: 16px;
+        }
+        .member-apply-widget-modal .member-apply-widget-success-badge svg { width: 46px; height: 46px; display: block; }
+        .member-apply-widget-modal .ma-success-circle {
+          fill: none; stroke: #1f9d5c; stroke-width: 2.5; stroke-dasharray: 160; stroke-dashoffset: 160;
+          animation: maDrawCircle 0.5s cubic-bezier(0.32, 0.72, 0, 1) forwards;
+        }
+        .member-apply-widget-modal .ma-success-check {
+          fill: none; stroke: #1f9d5c; stroke-width: 3.4; stroke-linecap: round; stroke-linejoin: round;
+          stroke-dasharray: 40; stroke-dashoffset: 40;
+          animation: maDrawCheck 0.32s cubic-bezier(0.32, 0.72, 0, 1) 0.34s forwards;
+        }
+        .member-apply-widget-apply-success.is-entering .member-apply-widget-success-badge { animation: maSuccessPop 0.48s cubic-bezier(0.32, 0.72, 0, 1) both; }
+        @keyframes maDrawCircle { to { stroke-dashoffset: 0; } }
+        @keyframes maDrawCheck { to { stroke-dashoffset: 0; } }
+        @keyframes maSuccessPop { 0% { transform: scale(0.82); opacity: 0.4; } 100% { transform: scale(1); opacity: 1; } }
+        .member-apply-widget-modal .member-apply-widget-success-title { margin: 0 0 8px; }
+        .member-apply-widget-modal .member-apply-widget-success-desc { margin: 0; font-size: 13.5px; line-height: 1.65; color: #7a7b86; word-break: break-word; max-width: 330px; }
+        .member-apply-widget-modal .member-apply-widget-success-foot {
+          margin-top: 22px; display: flex; flex-direction: column; align-items: center; gap: 11px;
+          font-size: 12px; color: #a0a1aa;
+        }
+        .member-apply-widget-modal .member-apply-widget-success-close-btn {
+          height: 44px; padding: 0 32px; border: 0; border-radius: 999px; cursor: pointer;
+          background: #17171a; color: #ffffff; font-size: 14.5px; font-weight: 500; font-family: inherit;
+          box-shadow: 0 6px 16px -8px rgba(0, 0, 0, 0.35); transition: transform 120ms ease, background 160ms ease;
+        }
+        .member-apply-widget-modal .member-apply-widget-success-close-btn:hover { background: #2a2a30; }
+        .member-apply-widget-modal .member-apply-widget-success-close-btn:active { transform: scale(0.97); }
+
+        :where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"], body.dark, body[data-theme="dark"]) .member-apply-widget-modal .member-apply-widget-success-badge { background: rgba(111, 227, 165, 0.14); }
+        :where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"], body.dark, body[data-theme="dark"]) .member-apply-widget-modal .ma-success-circle,
+        :where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"], body.dark, body[data-theme="dark"]) .member-apply-widget-modal .ma-success-check { stroke: #6fe3a5; }
+        
+        :where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"], body.dark, body[data-theme="dark"]) .member-apply-widget-modal .member-apply-widget-success-desc { color: #9a9ba4; }
+        :where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"], body.dark, body[data-theme="dark"]) .member-apply-widget-modal .member-apply-widget-success-foot { color: #8a8b95; }
+        :where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"], body.dark, body[data-theme="dark"]) .member-apply-widget-modal .member-apply-widget-success-close-btn { background: #f4f4f6; color: #17171a; }
+        :where(html.dark, html[data-theme="dark"], html[data-color-scheme="dark"], body.dark, body[data-theme="dark"]) .member-apply-widget-modal .member-apply-widget-success-close-btn:hover { background: #ffffff; }
+
+
+        /* 0.0.94 卡片随波浪同步收短（外层裁剪、内层舞台尺寸不变，不触发快照重抓）+ 验证码格更高更方正 */
+        .member-apply-widget-modal .member-apply-widget-modal-box.is-dw-morph {
+          overflow: hidden !important;
+        }
+        .member-apply-widget-modal .member-apply-widget-code-boxes {
+          max-width: 392px;
+          margin-left: auto;
+          margin-right: auto;
+        }
+        .member-apply-widget-modal .member-apply-widget-verify .member-apply-widget-code-boxes {
+          max-width: 392px;
+          margin-left: auto;
+          margin-right: auto;
+        }
+        .member-apply-widget-modal .member-apply-widget-code-cell {
+          height: 58px !important;
+          font-size: 26px !important;
+          border-radius: 13px !important;
+        }
+        .member-apply-widget-modal .member-apply-widget-code-ring { border-radius: 14px; }
+        @media (max-width: 520px) {
+          .member-apply-widget-modal .member-apply-widget-code-boxes,
+          .member-apply-widget-modal .member-apply-widget-verify .member-apply-widget-code-boxes { max-width: 100%; }
+          .member-apply-widget-modal .member-apply-widget-code-cell { height: 50px !important; font-size: 23px !important; }
+        }
+
       </style>
     `;
 
@@ -1118,7 +2092,59 @@
     if (captchaRefresh) {
       captchaRefresh.addEventListener('click', function() { loadCaptcha(true); });
     }
+    var heroAvatarImg = document.getElementById('ma-heroAvatar');
+    if (heroAvatarImg) {
+      heroAvatarImg.addEventListener('error', function() {
+        heroAvatarImg.hidden = true;
+        var heroSvg = document.getElementById('ma-heroIcon');
+        if (heroSvg) heroSvg.style.display = '';
+      });
+    }
+    var heroQqInput = document.getElementById('ma-qq');
+    if (heroQqInput) heroQqInput.addEventListener('input', function() { syncHeroAvatar(); });
+    var nameInputEl = document.getElementById('ma-displayName');
+    if (nameInputEl) {
+      nameInputEl.addEventListener('blur', function() {
+        if ((nameInputEl.value || '').trim()) setNameRowCollapsed(true);
+        else { nameRowCollapsed = false; syncNameRowUi(); }
+      });
+      nameInputEl.addEventListener('keydown', function(e) {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          if ((nameInputEl.value || '').trim()) { setNameRowCollapsed(true); nameInputEl.blur(); }
+          else nameInputEl.blur();
+        }
+      });
+      nameInputEl.addEventListener('input', function() {
+        if (!(nameInputEl.value || '').trim() && nameRowCollapsed) {
+          nameRowCollapsed = false;
+          syncNameRowUi();
+        }
+      });
+    }
+    var heroTitleEl = document.getElementById('memberApplyTitle');
+    if (heroTitleEl) {
+      heroTitleEl.addEventListener('click', function() {
+        if (!nameRowCollapsed) return;
+        setNameRowCollapsed(false);
+        if (nameInputEl) {
+          nameInputEl.focus();
+          var len = (nameInputEl.value || '').length;
+          try { nameInputEl.setSelectionRange(len, len); } catch (err) {}
+        }
+      });
+    }
+    var linkInputEl = document.getElementById('ma-qqFriendLink');
+    if (linkInputEl) {
+      var onLinkChange = function() { syncLinkUploadBtn(); syncQqAutoState(); };
+      linkInputEl.addEventListener('input', onLinkChange);
+      linkInputEl.addEventListener('change', onLinkChange);
+      linkInputEl.addEventListener('blur', onLinkChange);
+    }
     verifyView = document.getElementById('ma-verifyView');
+    dwStage = modal ? modal.querySelector('.maw-dw-stage') : null;
+    dwContent = modal ? modal.querySelector('.maw-dw-content') : null;
+    dwRevealed = modal ? modal.querySelector('.maw-dw-revealed') : null;
     verifyEmailEl = document.getElementById('ma-verifyEmail');
     verifyTip = document.getElementById('ma-verifyTip');
     emailInput = createCodeInput(document.getElementById('ma-emailBoxes'), {
@@ -1137,13 +2163,17 @@
     confirmBtn = document.getElementById('ma-confirm');
     backBtn = document.getElementById('ma-back');
     verifyFooter = document.getElementById('ma-verifyFooter');
+    applySuccessEl = document.getElementById('ma-applySuccess');
+    verifyHeaderEl = document.getElementById('ma-verifyHeader');
+    var successDoneBtn = document.getElementById('ma-successDone');
+    if (successDoneBtn) successDoneBtn.addEventListener('click', function() { window.MemberApplyWidget.close(); });
     if (resendBtn) {
       resendBtn.addEventListener('click', function() {
         if (!resendBtn.disabled) resendEmailCode();
       });
     }
     if (confirmBtn) confirmBtn.addEventListener('click', function() { confirmEmailCode(); });
-    if (backBtn) backBtn.addEventListener('click', function() { showVerifyView(false); });
+    if (backBtn) backBtn.addEventListener('click', function() { reverseDwView(); });
     // 手贴链接时也自动识别：change 管粘贴/回车，blur 管慢慢敲完点走
     var linkInput = document.getElementById('ma-qqFriendLink');
     if (linkInput) {
@@ -1152,7 +2182,7 @@
       linkInput.addEventListener('paste', function() {
         setTimeout(function() {
           var cleaned = extractQqLink(linkInput.value);
-          if (cleaned) linkInput.value = cleaned;
+          if (cleaned) { linkInput.value = cleaned; syncLinkUploadBtn(); }
           if (cleaned) resolveQqFromLink(cleaned);
         }, 0);
       });
@@ -1171,6 +2201,7 @@
         closeGroupMenu();
       }
     });
+    ensureDwController();
   }
 
   // ===== 自定义下拉：展示层，值与隐藏 <select> 同步 =====
@@ -1395,7 +2426,13 @@
   }
 
   function loadGroups() {
-    if (groupsLoaded) return;
+    if (groupsLoaded) {
+      if (groupSelect && groupSelect.options.length) {
+        if (groupSelect.selectedIndex < 0) groupSelect.selectedIndex = 0;
+        setGroupSelectValue(groupSelect.options[groupSelect.selectedIndex].value);
+      }
+      return;
+    }
     fetch(API_BASE + '/membergroups', {
       credentials: 'omit',
       headers: { 'Accept': 'application/json' },
@@ -1423,6 +2460,10 @@
         });
         renderGroupMenu(sorted);
         groupsLoaded = true;
+        if (groupSelect.options.length) {
+          if (groupSelect.selectedIndex < 0) groupSelect.selectedIndex = 0;
+          setGroupSelectValue(groupSelect.options[groupSelect.selectedIndex].value);
+        }
       })
       .catch(function(err) {
         groupSelect.innerHTML = '<option value="">分组加载失败</option>';
@@ -1453,6 +2494,7 @@
       item.textContent = displayName;
       item.addEventListener('click', function() {
         setGroupSelectValue(g.metadata.name);
+        setGroupHint('', '');
         closeGroupMenu();
         var schoolInput = document.getElementById('ma-school');
         if (schoolInput) schoolInput.focus();
@@ -1492,7 +2534,7 @@
         captchaChallengeId = (data && data.challengeId) || '';
         if (captchaImage) captchaImage.src = data.image;
         showCaptchaRow(true);
-        setCaptchaHint('看不清？点图换一张。');
+        setCaptchaHint('');
       })
       .catch(function(err) {
         captchaChallengeId = '';
@@ -1540,7 +2582,98 @@
     tip.textContent = msg;
   }
 
+  function applyRowCollapse(row, inputEl, collapsed) {
+    if (!row) return;
+    row.classList.toggle('is-collapsed-row', collapsed);
+    if (inputEl) {
+      if (collapsed) {
+        if (document.activeElement === inputEl) inputEl.blur();
+        inputEl.setAttribute('tabindex', '-1');
+      } else {
+        inputEl.removeAttribute('tabindex');
+      }
+    }
+  }
+
+  function isQqCollapsed() {
+    var linkInput = document.getElementById('ma-qqFriendLink');
+    var qqInput = document.getElementById('ma-qq');
+    if (!linkInput || !qqInput) return false;
+    var linkVal = linkInput.value.trim();
+    var qqVal = qqInput.value.trim();
+    return !!(linkVal && qqVal && qqAutoFilled && qqVal === qqAutoFilled && resolvedLink && resolvedLink === linkVal);
+  }
+
+  function syncHeroSummary() {
+    if (dwRevealedState) return; // 第二步邮箱视图由独立层展示
+    var title = document.getElementById('memberApplyTitle');
+    var sub = document.getElementById('memberApplySub');
+    var nameInput = document.getElementById('ma-displayName');
+    var qqInput = document.getElementById('ma-qq');
+    var nameVal = nameInput ? nameInput.value.trim() : '';
+    if (title) {
+      title.textContent = (nameRowCollapsed && nameVal) ? nameVal : '申请加入成员';
+      title.classList.toggle('is-name-editable', !!(nameRowCollapsed && nameVal));
+      title.title = (nameRowCollapsed && nameVal) ? '点击修改账号名称' : '';
+    }
+    if (sub) {
+      sub.textContent = isQqCollapsed() ? qqInput.value.trim() : '填写资料，申请加入成员公示';
+    }
+  }
+
+  function syncQqAutoState() {
+    var qqInput = document.getElementById('ma-qq');
+    var row = qqInput ? qqInput.closest('.member-apply-widget-form-row') : null;
+    var shouldCollapse = isQqCollapsed();
+    applyRowCollapse(row, qqInput, shouldCollapse);
+    syncHeroSummary();
+  }
+
+  function setNameRowCollapsed(collapsed) {
+    var nameInput = document.getElementById('ma-displayName');
+    if (collapsed && (!nameInput || !(nameInput.value || '').trim())) collapsed = false;
+    nameRowCollapsed = !!collapsed;
+    syncNameRowUi();
+  }
+
+  function syncNameRowUi() {
+    var nameInput = document.getElementById('ma-displayName');
+    var row = nameInput ? nameInput.closest('.member-apply-widget-form-row') : null;
+    applyRowCollapse(row, nameInput, nameRowCollapsed);
+    syncHeroSummary();
+  }
+
+  function syncLinkUploadBtn() {
+    var linkInput = document.getElementById('ma-qqFriendLink');
+    if (!linkInput) return;
+    var row = linkInput.closest('.member-apply-widget-qq-row');
+    if (row) row.classList.toggle('is-link-filled', !!linkInput.value.trim());
+  }
+
+  function isLocalApplyTest() {
+    var h = window.location.hostname || '';
+    return h === 'localhost' || h === '127.0.0.1' || /[?&]mawTest=1(?:&|$)/.test(window.location.search || '');
+  }
+
   function submitForm() {
+    // 本地空提交测试：跳过必填校验，直接本地进入第二步预览，不发任何网络请求与邮件
+    if (isLocalApplyTest()) {
+      testPreviewSubmit = true;
+      var tqq = form && form.qq ? form.qq.value.trim() : '';
+      if (!/^\d{5,12}$/.test(tqq)) tqq = '123456789';
+      pendingPayload = {
+        displayName: (form.displayName.value || '').trim() || '测试成员',
+        email: tqq + '@qq.com',
+        school: (form.school.value || '').trim() || '测试大学',
+        qq: tqq,
+        qqFriendLink: extractQqLink(form.qqFriendLink.value) || null,
+        groupName: form.groupName.value || ''
+      };
+      if (submitBtn) { submitBtn.disabled = false; submitBtn.textContent = '提交申请'; }
+      openVerifyView({ email: tqq + '@qq.com' });
+      playCardWaveTransition();
+      return;
+    }
     if (!form || !form.checkValidity()) {
       if (form) form.reportValidity();
       return;
@@ -1607,6 +2740,7 @@
       .then(parseJsonResponse)
       .then(function() {
         openVerifyView({ email: qq + '@qq.com' });
+        playCardWaveTransition();
       })
       .catch(function(err) {
         showTip('发送验证码失败：' + err.message, 'error');
@@ -1628,6 +2762,7 @@
 
   // ===== 第二步：邮箱验证码 =====
   function openVerifyView(challenge) {
+    resetVerifyToEntry();
     // 没有 applyToken 了，用 QQ 号当「这一份申请」的标记
     applyToken = (pendingPayload && pendingPayload.qq) || '';
     if (verifyEmailEl) verifyEmailEl.textContent = challenge.email || '你的 QQ 邮箱';
@@ -1641,16 +2776,38 @@
     if (emailInput) emailInput.clear();
     // 每次进第二步先把兜底按钮收起来，只有自动提交出问题才露
     if (verifyFooter) verifyFooter.hidden = true;
-    showVerifyView(true);
     startResendCountdown(60);
-    if (emailInput) setTimeout(function() { emailInput.focusFirst(); }, 120);
   }
 
-  function showVerifyView(on) {
-    if (form) form.hidden = !!on;
-    if (verifyView) verifyView.hidden = !on;
-    var title = document.getElementById('memberApplyTitle');
-    if (title) title.textContent = on ? '验证邮箱' : '申请加入成员';
+  // 立即（无波浪）切到表单或邮箱视图：供打开弹窗复位、提交完成、过期退回使用
+  function setDwRevealedImmediate(on) {
+    if (!on) resetVerifyToEntry();
+    dwRevealedState = !!on;
+    settleDwStageHeight(on);
+    var ctrl = ensureDwController();
+    if (ctrl) {
+      try { ctrl.reset(); } catch (e) {}
+    }
+    applyFallbackDwView(on);
+    if (on) {
+      if (emailInput) setTimeout(function() { if (dwRevealedState && emailInput) emailInput.focusFirst(); }, 180);
+    } else if (!on) {
+      syncHeroSummary();
+    }
+  }
+
+  // 从邮箱视图用反向波浪收回到表单（「返回修改」）
+  function reverseDwView() {
+    resetVerifyToEntry();
+    dwRevealedState = false;
+    beginReverseBoxMorph();
+    var ctrl = ensureDwController();
+    if (ctrl) {
+      try { ctrl.update(dwBaseOptions()); ctrl.reverse(); } catch (e) { applyFallbackDwView(false); }
+    } else {
+      applyFallbackDwView(false);
+    }
+    syncHeroSummary();
   }
 
   function verifyMessage(msg, type) {
@@ -1719,6 +2876,63 @@
       });
   }
 
+  function clearSuccessTimers() {
+    if (successCloseTimer) { clearTimeout(successCloseTimer); successCloseTimer = null; }
+    if (successTickTimer) { clearInterval(successTickTimer); successTickTimer = null; }
+  }
+
+  function resetVerifyToEntry() {
+    clearSuccessTimers();
+    if (applySuccessEl) applySuccessEl.hidden = true;
+    if (verifyHeaderEl) verifyHeaderEl.style.display = '';
+    if (verifyView) { verifyView.hidden = false; verifyView.classList.remove('is-busy'); }
+  }
+
+  function setVerifyBusy(on) {
+    if (verifyView) verifyView.classList.toggle('is-busy', !!on);
+    if (verifyTip) {
+      if (on) {
+        verifyTip.className = 'member-apply-widget-form-tip member-apply-widget-verify-busy-tip';
+        verifyTip.textContent = '正在验证并提交，请稍候…';
+      } else if (verifyTip.classList.contains('member-apply-widget-verify-busy-tip')) {
+        verifyTip.className = 'member-apply-widget-form-tip';
+        verifyTip.textContent = '';
+      }
+    }
+  }
+
+  function showVerifySuccess(emailText) {
+    clearSuccessTimers();
+    if (resendTimer) { clearInterval(resendTimer); resendTimer = null; }
+    if (verifyView) { verifyView.classList.remove('is-busy'); verifyView.hidden = true; }
+    if (verifyHeaderEl) verifyHeaderEl.style.display = 'none';
+    if (verifyTip) { verifyTip.className = 'member-apply-widget-form-tip'; verifyTip.textContent = ''; }
+    if (verifyFooter) verifyFooter.hidden = true;
+    if (resendBtn) resendBtn.disabled = false;
+    var desc = document.getElementById('ma-successDesc');
+    if (desc) desc.textContent = '审核结果会发往 ' + (emailText || '你的邮箱') + '，请留意查收。';
+    if (applySuccessEl) {
+      applySuccessEl.hidden = false;
+      applySuccessEl.classList.remove('is-entering');
+      void applySuccessEl.offsetWidth;
+      applySuccessEl.classList.add('is-entering');
+    }
+    settleDwStageHeight(true);
+    var left = 3;
+    var label = document.getElementById('ma-successCountdownText');
+    if (label) label.textContent = left + ' 秒后自动关闭';
+    successTickTimer = setInterval(function() {
+      left -= 1;
+      if (left < 1) { clearInterval(successTickTimer); successTickTimer = null; return; }
+      if (label) label.textContent = left + ' 秒后自动关闭';
+    }, 1000);
+    successCloseTimer = setTimeout(function() {
+      successCloseTimer = null;
+      clearSuccessTimers();
+      window.MemberApplyWidget.close();
+    }, 3400);
+  }
+
   function confirmEmailCode() {
     if (!applyToken || verifying) return;
     var code = emailInput ? emailInput.getValue() : '';
@@ -1727,10 +2941,22 @@
       verifyMessage('请填完邮箱里的 6 位验证码', 'error');
       return;
     }
+    if (testPreviewSubmit) {
+      testPreviewSubmit = false;
+      verifying = true;
+      setVerifyBusy(true);
+      setTimeout(function() {
+        verifying = false;
+        applyToken = '';
+        pendingPayload = null;
+        showVerifySuccess(verifyEmailEl ? verifyEmailEl.textContent : '');
+      }, 420);
+      return;
+    }
     verifying = true;
-    if (verifyView) verifyView.classList.add('is-busy');
+    setVerifyBusy(true);
     if (confirmBtn) { confirmBtn.disabled = true; confirmBtn.textContent = '提交中...'; }
-    verifyMessage('', 'error');
+    if (verifyFooter) verifyFooter.hidden = true;
     var submitPayload = Object.assign({}, pendingPayload || {}, { code: code });
     fetch(API_BASE + '/membersubmits/-/submit', {
       method: 'POST',
@@ -1742,34 +2968,33 @@
       .then(function() {
         applyToken = '';
         pendingPayload = null;
-        showVerifyView(false);
-        showApplied();
+        showVerifySuccess(verifyEmailEl ? verifyEmailEl.textContent : '');
       })
       .catch(function(err) {
         // 6 位数字 5 分钟有效，错误次数到上限后服务端会作废这份申请，只能重来
+        setVerifyBusy(false);
         verifyMessage(err.message || '验证码错误，请重新输入。', 'error');
         // 自动提交没成功，把「返回修改 / 确认提交」露出来兜底
         if (verifyFooter) verifyFooter.hidden = false;
         if (emailInput) {
-          // 先清空再标红：clear() 里会把 err 一起清掉，顺序反了红框根本看不到
           emailInput.clear();
           emailInput.setError(true);
           emailInput.focusFirst();
         }
         if (/已过期|重新填写/.test(err.message || '')) {
-          showVerifyView(false);
+          setDwRevealedImmediate(false);
           showTip('这次申请已过期，请重新提交申请表。', 'error');
         }
       })
       .finally(function() {
         verifying = false;
-        if (verifyView) verifyView.classList.remove('is-busy');
         if (confirmBtn) { confirmBtn.disabled = false; confirmBtn.textContent = '确认提交'; }
       });
   }
 
   function setGroupHint(msg, type) {
     var hint = document.getElementById('ma-groupHint');
+    if (type === 'success' && msg) msg = String(msg).split('：')[0].split(':')[0];
     if (hint) {
       hint.className = 'member-apply-widget-form-hint' + (type ? ' is-' + type : '');
       hint.textContent = msg;
@@ -2201,6 +3426,8 @@
       qqInput.value = qq;
       qqAutoFilled = qq;
     }
+    syncHeroAvatar();
+    syncQqAutoState();
   }
 
   /* 加好友时常整段复制「点击链接加我为QQ好友：\nhttps://qm.qq.com/q/xxxx」，
@@ -2220,7 +3447,7 @@
     if (!value || !/^https:\/\/(?:qm|wpa)\.qq\.com\//i.test(value)) return Promise.resolve(null);
     // 贴进来的是整段中文时，把输入框也换成干净的链接，否则用户会以为自己填错了
     var linkInput = document.getElementById('ma-qqFriendLink');
-    if (linkInput && linkInput.value.trim() !== value) linkInput.value = value;
+    if (linkInput && linkInput.value.trim() !== value) { linkInput.value = value; syncLinkUploadBtn(); }
     if (pendingResolve) return pendingResolve;
     if (value === resolvedLink) {
       var filled = document.getElementById('ma-qq');
@@ -2242,10 +3469,12 @@
           return data.qq;
         }
         setQrHint('没能从这条链接识别出 QQ 号，请手动填写。', 'is-error');
+        syncQqAutoState();
         return null;
       })
       .catch(function() {
         setQrHint('链接识别失败，请手动填写 QQ 号。', 'is-error');
+        syncQqAutoState();
         return null;
       })
       .then(function(result) {
@@ -2282,7 +3511,7 @@
         img.onload = function() {
           var code = decodeQr(jsQR, img);
           if (code) {
-            if (linkInput) linkInput.value = code.data;
+            if (linkInput) { linkInput.value = code.data; syncLinkUploadBtn(); }
             // 解析成功不写提示，直接把号码填进 QQ 号框
             setQrHint('', '');
             resolveQqFromLink(code.data).then(function(qq) {
@@ -2301,16 +3530,282 @@
     });
   }
 
-  window.MemberApplyWidget = {
-    open: function() {
+  // ===== 申请弹窗头部头像联动与 Distortion Wave 转场（0.0.76）=====
+  function syncHeroAvatar() {
+    var img = document.getElementById('ma-heroAvatar');
+    var svg = document.getElementById('ma-heroIcon');
+    var qqInput = document.getElementById('ma-qq');
+    if (!img || !svg) return;
+    var qq = qqInput ? String(qqInput.value || '').trim() : '';
+    if (/^\d{5,12}$/.test(qq)) {
+      var url = 'https://q1.qlogo.cn/g?b=qq&nk=' + qq + '&s=160';
+      if (img.getAttribute('src') !== url) img.setAttribute('src', url);
+      img.hidden = false;
+      svg.style.display = 'none';
+    } else {
+      img.hidden = true;
+      svg.style.display = '';
+    }
+  }
+
+  var waveRafId = 0;
+  var waveCanvasEl = null;
+  var waveSource = null;
+
+  // 捕获阶段记录「申请加入」按钮（页头按钮、悬浮按钮、任意 data-widget-open 入口）的点击位置
+  document.addEventListener('click', function(e) {
+    var target = e.target && e.target.closest ? e.target.closest('[data-widget-open="MemberApplyWidget"]') : null;
+    if (!target) return;
+    var rect = target.getBoundingClientRect();
+    if (e.detail > 0 && e.clientX) {
+      waveSource = { x: e.clientX, y: e.clientY };
+    } else {
+      waveSource = { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+    }
+  }, true);
+
+  // ===== 原版 distortion-waves（npm distortion-waves v0.1.0 MIT）WaveController 驱动 =====
+  // 双层 DOM（.maw-dw-content / .maw-dw-revealed）叠在卡片内 grid 1/1 中，均为不透明背景；
+  // 引擎通过 SVG foreignObject 快照 → WebGL2 着色器做透镜弯曲、OkLab 色带、色差、边缘色晕与星点。
+
+  function dwBaseOptions() {
+    var box = document.querySelector('.member-apply-widget-modal-box');
+    var radius = 30;
+    if (box) radius = parseFloat(getComputedStyle(box).borderRadius) || 30;
+    return {
+      type: 'vertical',
+      source: submitBtn || undefined,
+      palette: 'colorful',
+      cornerRadius: radius,
+      waveStyle: {
+        anticipation: 0.28,
+        travel: 1.25,
+        linger: -0.15,
+        rimFade: 1.5,
+        hairlineLinger: 0.1,
+        hairlineFade: 1.35,
+        particleLife: 1.35,
+        returnSpeed: 1.45
+      },
+      prewarm: true,
+      reducedMotion: 'system',
+      onFinish: function(rev) {
+        dwRevealedState = !!rev;
+        if (rev) finalizeForwardBoxMorph();
+        else { clearDwBoxMorph(); settleDwStageHeight(false); }
+        if (rev && dwRevealedState && emailInput) {
+          setTimeout(function() { if (dwRevealedState && emailInput) emailInput.focusFirst(); }, 80);
+        }
+      }
+    };
+  }
+
+  function dwModalBox() {
+    return modal ? modal.querySelector('.member-apply-widget-modal-box') : null;
+  }
+
+  function dwBoxBorderY(box) {
+    var cs = getComputedStyle(box);
+    return (parseFloat(cs.borderTopWidth) || 0) + (parseFloat(cs.borderBottomWidth) || 0);
+  }
+
+  // 测量邮箱视图自然高度：临时给舞台加 align-self:start（同步读写，不绘制到屏幕）
+  function measureVerifyStageHeight() {
+    if (!dwStage || !dwRevealed) return 328;
+    var prevTransition = dwStage.style.transition;
+    var hadClass = dwStage.classList.contains('is-settled-verify');
+    var prevHeight = dwStage.style.height;
+    dwStage.style.transition = 'none';
+    dwStage.classList.add('is-settled-verify');
+    dwStage.style.height = '';
+    var vh = Math.max(dwRevealed.offsetHeight, dwRevealed.scrollHeight);
+    dwStage.classList.toggle('is-settled-verify', hadClass);
+    dwStage.style.height = prevHeight;
+    dwStage.style.transition = prevTransition;
+    return vh > 80 ? Math.round(vh) : 328;
+  }
+
+  function clearDwBoxMorph() {
+    if (dwBoxMorphTimer) { clearTimeout(dwBoxMorphTimer); dwBoxMorphTimer = null; }
+    var box = dwModalBox();
+    if (!box) return;
+    box.classList.remove('is-dw-morph');
+    box.style.transition = '';
+    box.style.height = '';
+    box.style.overflow = '';
+  }
+
+  // 波浪开始：舞台保持表单自然高度（WebGL 几何与快照尺寸全程不变），外层卡片边框随波浪同步向下收紧
+  function beginForwardBoxMorph() {
+    var box = dwModalBox();
+    if (!box || !dwStage) return false;
+    clearDwBoxMorph();
+    var startH = box.getBoundingClientRect().height;
+    var vh = measureVerifyStageHeight();
+    var targetH = vh + dwBoxBorderY(box);
+    if (Math.abs(startH - targetH) < 6) return false;
+    box.style.transition = 'none';
+    box.style.height = startH + 'px';
+    box.classList.add('is-dw-morph');
+    void box.offsetHeight;
+    box.style.transition = 'height 1220ms cubic-bezier(0.4, 0, 0.2, 1) 60ms';
+    box.style.height = Math.round(targetH) + 'px';
+    dwBoxMorphTimer = setTimeout(function() {
+      dwBoxMorphTimer = null;
+      finalizeForwardBoxMorph();
+    }, 1360);
+    return true;
+  }
+
+  // 卡片外框已收拢到位，再把舞台内高瞬时换成邮箱自然高（可见区域完全重合，零跳变）
+  function finalizeForwardBoxMorph() {
+    if (!dwStage) return;
+    var box = dwModalBox();
+    if (box && box.classList.contains('is-dw-morph')) {
+      var vh = measureVerifyStageHeight();
+      dwStage.style.transition = 'none';
+      dwStage.classList.add('is-settled-verify');
+      dwStage.style.height = vh + 'px';
+      void dwStage.offsetHeight;
+    }
+    clearDwBoxMorph();
+    if (dwStage) {
+      void dwStage.offsetHeight;
+      dwStage.style.transition = '';
+    }
+  }
+
+  // 反向返回：舞台先恢复表单自然尺寸，外层卡片从当前高度平滑撑开包住表单
+  function beginReverseBoxMorph() {
+    if (dwBoxMorphTimer) { clearTimeout(dwBoxMorphTimer); dwBoxMorphTimer = null; }
+    var box = dwModalBox();
+    if (!box || !dwStage) return;
+    var curBoxH = box.getBoundingClientRect().height;
+    dwStage.style.transition = 'none';
+    dwStage.classList.remove('is-settled-verify');
+    dwStage.style.height = '';
+    box.classList.remove('is-dw-morph');
+    box.style.transition = 'none';
+    box.style.height = '';
+    box.style.overflow = '';
+    void box.offsetHeight;
+    var naturalBoxH = box.offsetHeight;
+    if (naturalBoxH > curBoxH + 6) {
+      box.style.height = Math.round(curBoxH) + 'px';
+      box.classList.add('is-dw-morph');
+      void box.offsetHeight;
+      box.style.transition = 'height 680ms cubic-bezier(0.4, 0, 0.2, 1)';
+      box.style.height = Math.round(naturalBoxH) + 'px';
+      dwBoxMorphTimer = setTimeout(function() {
+        dwBoxMorphTimer = null;
+        box.style.transition = 'none';
+        box.style.height = '';
+        box.classList.remove('is-dw-morph');
+        box.style.overflow = '';
+        void box.offsetHeight;
+        box.style.transition = '';
+      }, 740);
+    }
+    void dwStage.offsetHeight;
+    dwStage.style.transition = '';
+  }
+
+  function settleDwStageHeight(settledVerify) {
+    if (!dwStage) return;
+    if (!settledVerify) {
+      dwStage.classList.remove('is-settled-verify');
+      dwStage.style.height = '';
+      return;
+    }
+    dwStage.classList.add('is-settled-verify');
+    var vh = dwRevealed ? Math.max(dwRevealed.offsetHeight, dwRevealed.scrollHeight) : 0;
+    if (vh > 80) dwStage.style.height = Math.round(vh) + 'px';
+  }
+
+  function resetDwStageHeightImmediate() {
+    if (dwBoxMorphTimer) { clearTimeout(dwBoxMorphTimer); dwBoxMorphTimer = null; }
+    clearDwBoxMorph();
+    if (!dwStage) return;
+    dwStage.style.transition = 'none';
+    dwStage.classList.remove('is-settled-verify');
+    dwStage.style.height = '';
+    void dwStage.offsetHeight;
+    dwStage.style.transition = '';
+  }
+
+  function applyFallbackDwView(on) {
+    if (!dwContent || !dwRevealed) return;
+    var a = on ? '0' : '1';
+    var b = on ? '1' : '0';
+    dwContent.style.opacity = a;
+    dwContent.style.pointerEvents = on ? 'none' : '';
+    dwRevealed.style.opacity = b;
+    dwRevealed.style.pointerEvents = on ? '' : 'none';
+    dwContent.toggleAttribute('inert', !!on);
+    dwRevealed.toggleAttribute('inert', !on);
+  }
+
+  function ensureDwController() {
+    if (dwCtrl) return dwCtrl;
+    if (!dwStage || !dwContent || !dwRevealed) return null;
+    var core = window.DistortionWaveCore;
+    if (!core || !core.WaveController) return null;
+    try {
+      dwCtrl = new core.WaveController(dwStage, dwContent, dwRevealed);
+      dwCtrl.update(Object.assign({ revealed: false }, dwBaseOptions()));
+    } catch (e) {
+      dwCtrl = null;
+    }
+    return dwCtrl;
+  }
+
+  function playCardWaveTransition() {
+    var ctrl = ensureDwController();
+    resetDwStageHeightImmediate();
+    beginForwardBoxMorph();
+    dwRevealedState = true;
+    if (ctrl) {
+      try {
+        ctrl.update(dwBaseOptions());
+        ctrl.play({ source: submitBtn || undefined });
+        // 保险：若浏览器环境异常未触发 onFinish，2100ms 后兜底把焦点交给验证码格
+        setTimeout(function() {
+          if (dwRevealedState && emailInput && !ctrl.debug.running) {
+            var active = document.activeElement;
+            if (active && active.closest && active.closest('#ma-verifyView')) return;
+            emailInput.focusFirst();
+          }
+        }, 2100);
+        return;
+      } catch (e) {}
+    }
+    applyFallbackDwView(true);
+    finalizeForwardBoxMorph();
+    if (emailInput) setTimeout(function() { if (emailInput) emailInput.focusFirst(); }, 300);
+  }
+
+  function stopCardWaveTransition() {
+    resetDwStageHeightImmediate();
+    if (dwCtrl) {
+      try { dwCtrl.reset(); } catch (e) {}
+    }
+    dwRevealedState = false;
+    applyFallbackDwView(false);
+  }
+
+  function doOpenApplyModal(fromWave) {
       if (!modal) createModal();
       if (form) form.reset();
+      testPreviewSubmit = false;
+      nameRowCollapsed = false;
+      syncLinkUploadBtn();
+      syncQqAutoState();
+      syncNameRowUi();
       if (tip) {
         tip.className = 'member-apply-widget-form-tip';
         tip.textContent = '';
       }
       setGroupHint('', '');
-      // 上一次的识别状态不能带进新表单：号码、链接一起清
       qqAutoFilled = '';
       resolvedLink = '';
       pendingResolve = null;
@@ -2319,7 +3814,6 @@
       captchaChallengeId = '';
       captchaRequired = false;
       showCaptchaRow(false);
-      // 第二步的状态全部清掉：令牌、倒计时、格子里残余的数字
       applyToken = '';
       pendingPayload = null;
       verifyCaptchaId = '';
@@ -2335,18 +3829,34 @@
         verifyTip.className = 'member-apply-widget-form-tip';
         verifyTip.textContent = '';
       }
-      showVerifyView(false);
-      // 上一轮退场还没播完就被重新打开：取消收尾，直接从当前状态重新入场
+      setDwRevealedImmediate(false);
+      syncHeroAvatar();
+      var heroImg = document.getElementById('ma-heroAvatar');
+      if (heroImg) heroImg.removeAttribute('src');
       if (closeTimer) {
         clearTimeout(closeTimer);
         closeTimer = null;
       }
-      modal.classList.remove('is-closing');
+      modal.classList.remove('is-closing', 'is-open', 'is-wave-reveal');
+      if (fromWave) {
+        void modal.offsetWidth;
+        modal.classList.add('is-wave-reveal');
+      }
       modal.classList.add('is-open');
       document.body.style.overflow = 'hidden';
       loadGroups();
+      if (groupsLoaded && groupSelect && groupSelect.options.length) {
+        groupSelect.selectedIndex = 0;
+        setGroupSelectValue(groupSelect.options[0].value);
+      }
       loadCaptcha(false);
-      setupSchoolListener(); // 设置学校输入监听
+      setupSchoolListener();
+  }
+
+  window.MemberApplyWidget = {
+    open: function() {
+      waveSource = null;
+      doOpenApplyModal(false);
     },
 
     close: function() {
@@ -2355,7 +3865,8 @@
       if (closeTimer || !modal.classList.contains('is-open')) {
         return;
       }
-      modal.classList.remove('is-open');
+      stopCardWaveTransition();
+      modal.classList.remove('is-open', 'is-wave-reveal');
       modal.classList.add('is-closing');
       // 重发倒计时不能跟着弹窗留在后台空转，关掉就停
       if (resendTimer) {
