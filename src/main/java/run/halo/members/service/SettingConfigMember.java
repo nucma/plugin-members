@@ -56,6 +56,8 @@ public interface SettingConfigMember {
         private boolean applyEmailRequired = true;
         /** 自助申请发码前是否先过图形验证码；仅在邮箱验证码开启时生效。 */
         private boolean applySendCaptcha = true;
+        /** 官方代录直通密码（只存在后台配置，绝不下发公开接口；为空表示关闭）。 */
+        private String officialApplyCode = "";
         /** 自助认领是否必须邮箱验证码；关闭后表单不出现邮箱码与发码图码。 */
         private boolean claimEmailRequired = true;
         /** 自助下架是否必须邮箱验证码；关闭后表单不出现邮箱码与发码图码。 */
@@ -346,6 +348,7 @@ public interface SettingConfigMember {
         public static final String GROUP = "verification";
         private boolean applyEmailRequired = true;
         private boolean applySendCaptcha = true;
+        private String officialApplyCode = "";
         private boolean claimEmailRequired = true;
         private boolean claimSendCaptcha = true;
         private boolean withdrawEmailRequired = true;

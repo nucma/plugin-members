@@ -357,6 +357,9 @@ public class MemberFinderImpl implements MemberFinder {
         var verified = spec.getVerified();
         var verifiedStyle = spec.getVerifiedStyle();
         return spec.getStatus() + "|" + spec.getGroupName() + "|" + (hasLink ? "1" : "0")
+            // QQ 号决定兜底链接与 QQ 头像，完整链接决定跳转目标，改了都要立刻刷新缓存
+            + "|" + (spec.getQq() == null ? "" : spec.getQq().trim())
+            + "|" + (link == null ? "" : link.trim())
             + "|" + (verified == null ? "d" : verified ? "1" : "0")
             // 模板同样算「可见状态」：改了模板前台要立刻换色，不能等 5 分钟 TTL
             + "|" + (verifiedStyle == null || verifiedStyle.isBlank() ? "d" : verifiedStyle)
