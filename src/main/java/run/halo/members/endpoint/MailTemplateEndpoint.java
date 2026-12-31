@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.Map;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.data.domain.Sort;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 import org.springframework.web.reactive.function.server.RouterFunction;
@@ -61,7 +62,7 @@ public class MailTemplateEndpoint implements CustomEndpoint {
     }
 
     private Mono<ServerResponse> list(ServerRequest request) {
-        return client.listAll(NotificationTemplate.class, null, null)
+        return client.listAll(NotificationTemplate.class, null, Sort.unsorted())
                 .filter(t -> TEMPLATE_NAMES.contains(stripPrefix(t.getMetadata().getName())))
                 .collectList()
                 .flatMap(list -> {
