@@ -13,6 +13,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.stream.Collectors;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
@@ -25,6 +26,7 @@ import org.springframework.stereotype.Component;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
+import run.halo.members.MemberRemovedEvent;
 import run.halo.members.MemberSchoolChangedEvent;
 import run.halo.members.service.SettingConfigMember.BasicConfig;
 import run.halo.members.service.StudentCountStore.Entry;
@@ -58,6 +60,7 @@ public class StudentCountService {
     private final ObjectProvider<AiStudentCountExtractor> extractor;
     private final AffinitySchoolResolver schoolResolver;
     private final SettingConfigMember settingConfigMember;
+    private final MemberQueryService memberQueryService;
 
     /** 正在实际执行计算的学校 key（防同校并发，跨校可并行/互不阻塞）。 */
     private final Set<String> activeSchools = ConcurrentHashMap.newKeySet();
@@ -66,6 +69,7 @@ public class StudentCountService {
 
     private volatile ScheduledExecutorService scheduler;
     private volatile String lastMonthlyRun = "";
+    private volatile Instant lastSchoolReconcileAt = Instant.EPOCH;
 
     /** 插件容器内自带守护定时器：不依赖宿主 @EnableScheduling，插件热升级随 PreDestroy 销毁。 */
     @PostConstruct
@@ -96,18 +100,72 @@ public class StudentCountService {
     @EventListener(MemberSchoolChangedEvent.class)
     public void onSchoolChanged(MemberSchoolChangedEvent event) {
         String school = schoolResolver.schoolOf(event.getMember());
-        if (school.isEmpty()) {
-            return;
-        }
         settingConfigMember.getBasicConfig()
             .flatMap(config -> {
+                Mono<Void> enqueueNew = school.isEmpty()
+                    ? Mono.empty()
+                    : enqueue(school, Duration.ofMinutes(config.effectiveStudentCountDelayMinutes()));
                 if (!config.isStudentCountEnabled() || !config.isStudentCountAiEnabled()) {
                     return Mono.empty();
                 }
-                return enqueue(school, Duration.ofMinutes(config.effectiveStudentCountDelayMinutes()));
+                // 改校后旧学校若已无 APPROVED 成员，立即对账移出，避免总数虚高
+                return enqueueNew.then(reconcileStaleSchools());
             })
             .subscribeOn(Schedulers.boundedElastic())
             .subscribe(null, error -> log.warn("[student-count] 入队失败: {}", error.toString()));
+    }
+
+    @EventListener(MemberRemovedEvent.class)
+    public void onMemberRemoved(MemberRemovedEvent event) {
+        reconcileStaleSchools()
+            .subscribeOn(Schedulers.boundedElastic())
+            .subscribe(null, error -> log.warn("[student-count] 删除对账失败: {}", error.toString()));
+    }
+
+    /**
+     * 与当前 APPROVED 成员的学校集合对账：不在集合内的条目（成员被删/改校留下的旧学校）从
+     * 统计中移除，使公开总数与在册成员一致。
+     */
+    public Mono<Void> reconcileStaleSchools() {
+        return memberQueryService.streamMembers("APPROVED", null)
+            .map(member -> member.getSpec() == null || member.getSpec().getSchool() == null
+                ? "" : StudentCountStore.normalize(member.getSpec().getSchool()))
+            .filter(key -> !key.isEmpty())
+            .collect(Collectors.toSet())
+            .flatMap(approvedSchools -> store.load().flatMap(snapshot -> {
+                var kept = snapshot.entries().stream()
+                    .filter(entry -> approvedSchools.contains(
+                        StudentCountStore.normalize(entry.school())))
+                    .toList();
+                if (kept.size() == snapshot.entries().size()) {
+                    return Mono.empty();
+                }
+                return store.save(kept, StudentCountStore.sumOf(kept),
+                    snapshot.previousTotal(), snapshot.computedAt()).then();
+            }))
+            .doOnSuccess(ignored -> lastSchoolReconcileAt = Instant.now())
+            .onErrorResume(error -> {
+                log.warn("[student-count] 学校集合对账失败: {}", error.toString());
+                return Mono.empty();
+            });
+    }
+
+    /** 定时巡检里低频（10 分钟）对账一次，兜底覆盖不经过事件路径的变更。 */
+    private void maybeReconcileStaleSchools() {
+        var now = Instant.now();
+        if (Duration.between(lastSchoolReconcileAt, now).toMinutes() < 10) {
+            return;
+        }
+        lastSchoolReconcileAt = now;
+        settingConfigMember.getBasicConfig()
+            .flatMap(config -> {
+                if (!config.isStudentCountEnabled()) {
+                    return Mono.empty();
+                }
+                return reconcileStaleSchools();
+            })
+            .subscribeOn(Schedulers.boundedElastic())
+            .subscribe(null, error -> log.warn("[student-count] 周期对账失败: {}", error.toString()));
     }
 
     /** 已有数字的学校不重复入队；人工锁定项永远跳过。 */
@@ -142,6 +200,7 @@ public class StudentCountService {
 
     /** 定时/巡检入口：检查开关 → 月度排队 → 立即唤醒队列消费。 */
     public void retryDue() {
+        maybeReconcileStaleSchools();
         kickQueue();
     }
 

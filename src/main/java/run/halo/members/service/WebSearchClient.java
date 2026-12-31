@@ -1,7 +1,11 @@
 package run.halo.members.service;
 
+import java.net.Inet4Address;
+import java.net.Inet6Address;
+import java.net.InetAddress;
 import java.net.URI;
 import java.net.URLEncoder;
+import java.net.UnknownHostException;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
@@ -42,9 +46,10 @@ public class WebSearchClient {
     private static final Pattern CHARSET_PATTERN =
         Pattern.compile("charset=[\"']?([a-zA-Z0-9_-]+)", Pattern.CASE_INSENSITIVE);
 
+    // 不自动跟随重定向：每一跳都先用 isSafe 重新校验目标地址，防止被 302 引到内网
     private final WebClient htmlClient = WebClient.builder()
         .clientConnector(new ReactorClientHttpConnector(
-            HttpClient.create().followRedirect(true).responseTimeout(Duration.ofSeconds(8))))
+            HttpClient.create().followRedirect(false).responseTimeout(Duration.ofSeconds(8))))
         .codecs(codecs -> codecs.defaultCodecs().maxInMemorySize(1536 * 1024))
         .build();
 
@@ -334,13 +339,40 @@ public class WebSearchClient {
     }
 
     private Mono<String> get(String uri) {
-        return browserHeaders(htmlClient.get().uri(URI.create(uri)))
-            .retrieve()
-            .bodyToMono(byte[].class)
-            .defaultIfEmpty(new byte[0])
-            .timeout(Duration.ofSeconds(8))
-            .map(WebSearchClient::decodeHtml)
+        return getFollowing(uri, 0)
+            .timeout(Duration.ofSeconds(10))
             .onErrorReturn("");
+    }
+
+    /** 逐跳抓取：最多 5 跳，每跳先校验目标地址，重定向到内网/私有地址直接放弃。 */
+    private Mono<String> getFollowing(String uri, int depth) {
+        if (depth > 5 || !isSafe(uri)) {
+            return Mono.just("");
+        }
+        return browserHeaders(htmlClient.get().uri(URI.create(uri)))
+            .exchangeToMono(resp -> {
+                if (resp.statusCode().is3xxRedirection()) {
+                    String location = resp.headers().asHttpHeaders().getFirst("Location");
+                    return resp.releaseBody().then(Mono.defer(() -> {
+                        String next = resolveLocation(uri, location);
+                        return next.isEmpty() ? Mono.just("") : getFollowing(next, depth + 1);
+                    }));
+                }
+                return resp.bodyToMono(byte[].class)
+                    .defaultIfEmpty(new byte[0])
+                    .map(WebSearchClient::decodeHtml);
+            });
+    }
+
+    private static String resolveLocation(String base, String location) {
+        if (location == null || location.isBlank()) {
+            return "";
+        }
+        try {
+            return URI.create(base).resolve(location.trim()).toString();
+        } catch (Exception e) {
+            return "";
+        }
     }
 
     /** 按 Content-Type / meta charset 解码（国内大量 gov.cn 老页面仍是 GBK/GB2312）。 */
@@ -363,16 +395,28 @@ public class WebSearchClient {
 
     /** 抓正文并截出含在校生关键词的片段；失败返回空串，绝不猜数字。 */
     public Mono<String> fetchExcerpt(String url, String school) {
-        if (!isSafe(url)) {
+        return fetchFollowing(url, school, 0)
+            .timeout(Duration.ofSeconds(10))
+            .onErrorReturn("");
+    }
+
+    private Mono<String> fetchFollowing(String url, String school, int depth) {
+        if (depth > 5 || !isSafe(url)) {
             return Mono.just("");
         }
         return browserHeaders(htmlClient.get().uri(URI.create(url)))
-            .retrieve()
-            .bodyToMono(byte[].class)
-            .defaultIfEmpty(new byte[0])
-            .timeout(Duration.ofSeconds(8))
-            .map(bytes -> excerpt(plainText(decodeHtml(bytes)), school))
-            .onErrorReturn("");
+            .exchangeToMono(resp -> {
+                if (resp.statusCode().is3xxRedirection()) {
+                    String location = resp.headers().asHttpHeaders().getFirst("Location");
+                    return resp.releaseBody().then(Mono.defer(() -> {
+                        String next = resolveLocation(url, location);
+                        return next.isEmpty() ? Mono.just("") : fetchFollowing(next, school, depth + 1);
+                    }));
+                }
+                return resp.bodyToMono(byte[].class)
+                    .defaultIfEmpty(new byte[0])
+                    .map(bytes -> excerpt(plainText(decodeHtml(bytes)), school));
+            });
     }
 
     private String plainText(String html) {
@@ -427,7 +471,10 @@ public class WebSearchClient {
         return URLEncoder.encode(value, StandardCharsets.UTF_8);
     }
 
-    /** 只放公网地址，挡住 127/10/192.168/172.16-31/169.254 与本地域名。 */
+    /**
+     * 只放公网地址：拦截本地域名、IPv4 私网/回环/链路本地/CGNAT/保留段（含整数、十六进制、
+     * 八进制、缩写等非常规写法）、IPv6 私网/回环/ULA/映射地址，并对域名做 DNS 解析后逐个地址校验。
+     */
     static boolean isSafe(String url) {
         try {
             var uri = URI.create(url);
@@ -440,16 +487,35 @@ public class WebSearchClient {
                 return false;
             }
             var lower = host.toLowerCase(Locale.ROOT);
-            if (lower.equals("localhost") || lower.endsWith(".local") || lower.endsWith(".internal")) {
+            if (lower.startsWith("[") && lower.endsWith("]")) {
+                lower = lower.substring(1, lower.length() - 1);
+            }
+            if (lower.equals("localhost") || lower.endsWith(".localhost")
+                || lower.endsWith(".local") || lower.endsWith(".internal")
+                || lower.equals("metadata.google.internal")) {
                 return false;
             }
-            if (isIpv4Literal(lower)) {
-                int a = Integer.parseInt(lower.split("\\.")[0]);
-                int b = Integer.parseInt(lower.split("\\.")[1]);
-                if (a == 10 || a == 127 || a == 0 || (a == 192 && b == 168)
-                    || (a == 172 && b >= 16 && b <= 31) || (a == 169 && b == 254)) {
-                    return false;
+            var ipv4 = parseLooseIpv4(lower);
+            if (ipv4 != null) {
+                return isPublicIpv4(ipv4);
+            }
+            if (lower.contains(":")) {
+                // IPv6 字面量（含方括号写法），不触发 DNS
+                var addr = InetAddress.getByName("[" + lower + "]");
+                return isPublicAddress(addr);
+            }
+            if (looksNumericHost(lower)) {
+                // 像数字地址却解析不出来：一律拒绝，避免绕过
+                return false;
+            }
+            try {
+                for (var addr : InetAddress.getAllByName(lower)) {
+                    if (!isPublicAddress(addr)) {
+                        return false;
+                    }
                 }
+            } catch (UnknownHostException ignored) {
+                // 解析不了的主机实际也连不上，交由后续 HTTP 请求失败处理
             }
             return true;
         } catch (Exception e) {
@@ -457,21 +523,168 @@ public class WebSearchClient {
         }
     }
 
-    private static boolean isIpv4Literal(String host) {
-        var parts = host.split("\\.");
-        if (parts.length != 4) {
+    /** 域名是否只由数字/点/0x 组成（可能是被编码过的 IP）。 */
+    private static boolean looksNumericHost(String host) {
+        if (host.matches("0[xX][0-9a-fA-F]+") || host.matches("[0-9]+")) {
+            return true;
+        }
+        var parts = host.split("\\.", -1);
+        if (parts.length < 2) {
             return false;
         }
-        for (String part : parts) {
-            if (part.isEmpty() || part.length() > 3) {
+        for (var part : parts) {
+            if (part.isEmpty() || !(part.matches("[0-9]+") || part.matches("0[xX][0-9a-fA-F]+"))) {
                 return false;
-            }
-            for (char c : part.toCharArray()) {
-                if (!Character.isDigit(c)) {
-                    return false;
-                }
             }
         }
         return true;
     }
+
+    /**
+     * 解析 inet_aton 风格 IPv4（1-4 段，支持十进制、八进制 0 前缀、十六进制 0x 前缀）。
+     * 返回 0.0.0.0 .. 255.255.255.255 的无符号整数值；不是合法 IPv4 返回 null。
+     */
+    static Long parseLooseIpv4(String host) {
+        if (host == null || host.isBlank()) {
+            return null;
+        }
+        var parts = host.split("\\.", -1);
+        if (parts.length < 1 || parts.length > 4) {
+            return null;
+        }
+        long[] values = new long[parts.length];
+        for (int i = 0; i < parts.length; i++) {
+            var part = parts[i];
+            if (part.isEmpty()) {
+                return null;
+            }
+            try {
+                long value;
+                if (part.startsWith("0x") || part.startsWith("0X")) {
+                    if (part.length() == 2 || !part.substring(2).matches("[0-9a-fA-F]+")) {
+                        return null;
+                    }
+                    value = Long.parseLong(part.substring(2), 16);
+                } else if (part.length() > 1 && part.startsWith("0")) {
+                    if (!part.matches("[0-7]+")) {
+                        return null;
+                    }
+                    value = Long.parseLong(part, 8);
+                } else if (part.matches("[0-9]+")) {
+                    value = Long.parseLong(part);
+                } else {
+                    return null;
+                }
+                values[i] = value;
+            } catch (NumberFormatException e) {
+                return null;
+            }
+        }
+        if (parts.length == 1) {
+            return values[0] <= 0xFFFFFFFFL ? values[0] : null;
+        }
+        long result = 0;
+        for (int i = 0; i < parts.length - 1; i++) {
+            if (values[i] > 0xFF) {
+                return null;
+            }
+            result |= values[i] << (8 * (4 - i - 1));
+        }
+        long last = values[parts.length - 1];
+        long lastMax = (1L << (8 * (5 - parts.length))) - 1;
+        if (last > lastMax) {
+            return null;
+        }
+        result |= last;
+        return result;
+    }
+
+    static boolean isPublicIpv4(long value) {
+        int a = (int) ((value >> 24) & 0xFF);
+        int b = (int) ((value >> 16) & 0xFF);
+        int c = (int) ((value >> 8) & 0xFF);
+        if (a == 0 || a == 10 || a == 127 || a >= 224) {
+            return false;
+        }
+        if (a == 100 && b >= 64 && b <= 127) { // CGNAT 100.64/10
+            return false;
+        }
+        if (a == 169 && b == 254) { // 链路本地/元数据
+            return false;
+        }
+        if (a == 172 && b >= 16 && b <= 31) {
+            return false;
+        }
+        if (a == 192 && b == 168) {
+            return false;
+        }
+        if (a == 192 && b == 0 && (c == 0 || c == 2)) { // 192.0.0/24, 192.0.2/24
+            return false;
+        }
+        if (a == 192 && b == 0 && c == 2) {
+            return false;
+        }
+        if (a == 198 && (b == 18 || b == 19)) { // 基准测试 198.18/15
+            return false;
+        }
+        if (a == 198 && b == 51 && c == 100) {
+            return false;
+        }
+        if (a == 203 && b == 0 && c == 113) {
+            return false;
+        }
+        return true;
+    }
+
+    static boolean isPublicAddress(InetAddress addr) {
+        if (addr == null) {
+            return false;
+        }
+        if (addr.isAnyLocalAddress() || addr.isLoopbackAddress() || addr.isLinkLocalAddress()
+            || addr.isSiteLocalAddress() || addr.isMulticastAddress()) {
+            return false;
+        }
+        if (addr instanceof Inet4Address) {
+            return isPublicIpv4(bytesToLong(addr.getAddress()));
+        }
+        if (addr instanceof Inet6Address) {
+            byte[] bytes = addr.getAddress();
+            int first = bytes[0] & 0xFF;
+            // fc00::/7 唯一本地地址（ULA）
+            if ((first & 0xFE) == 0xFC) {
+                return false;
+            }
+            // ::ffff:a.b.c.d IPv4 映射地址：按 IPv4 规则校验
+            boolean mapped = true;
+            for (int i = 0; i < 10; i++) {
+                if (bytes[i] != 0) {
+                    mapped = false;
+                    break;
+                }
+            }
+            if (mapped && (bytes[10] & 0xFF) == 0xFF && (bytes[11] & 0xFF) == 0xFF) {
+                long v4 = ((long) (bytes[12] & 0xFF) << 24) | ((long) (bytes[13] & 0xFF) << 16)
+                    | ((long) (bytes[14] & 0xFF) << 8) | (bytes[15] & 0xFF);
+                return isPublicIpv4(v4);
+            }
+            // 64:ff9b::/96 NAT64：取内嵌 IPv4 校验
+            if (first == 0x00 && bytes[1] == 0x64 && (bytes[2] & 0xFF) == 0xFF
+                && (bytes[3] & 0xFF) == 0x9B) {
+                long v4 = ((long) (bytes[12] & 0xFF) << 24) | ((long) (bytes[13] & 0xFF) << 16)
+                    | ((long) (bytes[14] & 0xFF) << 8) | (bytes[15] & 0xFF);
+                return isPublicIpv4(v4);
+            }
+            return true;
+        }
+        return false;
+    }
+
+    private static long bytesToLong(byte[] bytes) {
+        long value = 0;
+        for (int i = 0; i < 4 && i < bytes.length; i++) {
+            value = (value << 8) | (bytes[i] & 0xFF);
+        }
+        return value;
+    }
+
 }

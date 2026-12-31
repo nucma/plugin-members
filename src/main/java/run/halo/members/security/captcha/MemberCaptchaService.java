@@ -3,15 +3,28 @@ package run.halo.members.security.captcha;
 import org.springframework.stereotype.Component;
 import org.springframework.web.reactive.function.server.ServerRequest;
 import reactor.core.publisher.Mono;
+import run.halo.members.utils.RequestUtils;
 
 /**
  * Issue and verification facade used by the anonymous member application endpoint.
+ *
+ * <p>Every challenge is bound to the purpose of the flow that requested it and to the client
+ * IP, so an answer cannot be replayed across flows or from another address.
  *
  * @author Sky
  * @since 1.5.0
  */
 @Component
 public class MemberCaptchaService {
+
+    /** 申请提交/发码流程。 */
+    public static final String PURPOSE_APPLY = "apply";
+    /** QQ 解析流程。 */
+    public static final String PURPOSE_QQ_RESOLVE = "qq-resolve";
+    /** 成员认领流程。 */
+    public static final String PURPOSE_CLAIM = "claim";
+    /** 下架申请流程。 */
+    public static final String PURPOSE_WITHDRAW = "withdraw";
 
     private final MemberCaptchaGenerationLimiter limiter;
     private final MemberCaptchaGenerator generator;
@@ -28,13 +41,24 @@ public class MemberCaptchaService {
     }
 
     public Mono<IssueResult> issue(ServerRequest request, String previousIdentifier) {
+        return issue(request, previousIdentifier, "");
+    }
+
+    public Mono<IssueResult> issue(ServerRequest request, String previousIdentifier,
+        String purpose) {
+        var global = limiter.admitGlobal();
+        if (!global.allowed()) {
+            return Mono.just(IssueResult.rateLimited(global.retryAfterSeconds()));
+        }
         var admission = limiter.admit(request);
         if (!admission.allowed()) {
             return Mono.just(IssueResult.rateLimited(admission.retryAfterSeconds()));
         }
+        String clientIp = clientIpOf(request);
         return renderGate.execute(() -> {
                 var generated = generator.generate();
-                String identifier = store.issue(generated.answer(), previousIdentifier);
+                String identifier = store.issue(purpose, clientIp, generated.answer(),
+                    previousIdentifier);
                 return IssueResult.issued(identifier, generated.png());
             })
             .onErrorResume(Exception.class,
@@ -43,6 +67,27 @@ public class MemberCaptchaService {
 
     public boolean verifyChallenge(String identifier, String submittedAnswer) {
         return store.verifyAndConsume(identifier, submittedAnswer);
+    }
+
+    public boolean verifyChallenge(String purpose, String clientIp, String identifier,
+        String submittedAnswer) {
+        return store.verifyAndConsume(purpose, clientIp, identifier, submittedAnswer);
+    }
+
+    public boolean verifyChallenge(String purpose, ServerRequest request, String identifier,
+        String submittedAnswer) {
+        return store.verifyAndConsume(purpose, clientIpOf(request), identifier, submittedAnswer);
+    }
+
+    private static String clientIpOf(ServerRequest request) {
+        if (request == null) {
+            return "";
+        }
+        try {
+            return RequestUtils.getClientIP(request);
+        } catch (RuntimeException error) {
+            return "";
+        }
     }
 
     public enum IssueStatus {

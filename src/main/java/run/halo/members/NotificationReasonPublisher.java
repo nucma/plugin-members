@@ -6,6 +6,10 @@ import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+import jakarta.annotation.PostConstruct;
+import jakarta.annotation.PreDestroy;
 
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.context.event.EventListener;
@@ -58,6 +62,19 @@ public class NotificationReasonPublisher {
      */
     private static final Duration NOTIFY_TIMEOUT = Duration.ofSeconds(35); // 必须 > 内层 SMTP 的 25s，否则发信没完成就被外层掐断
 
+    /** 插件生命周期开关：停用后不再发起任何异步邮件（含已排队等待发送的）。 */
+    static final AtomicBoolean ACTIVE = new AtomicBoolean(true);
+
+    @PostConstruct
+    void markActive() {
+        ACTIVE.set(true);
+    }
+
+    @PreDestroy
+    void markInactive() {
+        ACTIVE.set(false);
+    }
+
     private final ExtensionClient client;
     private final MemberDirectMailService memberDirectMailService;
     private final SettingConfigMember settingConfigMember;
@@ -72,6 +89,9 @@ public class NotificationReasonPublisher {
     @Async
     @EventListener(MemberEvent.class)
     public void onMemberSubmitted(MemberEvent event) {
+        if (!ACTIVE.get()) {
+            return;
+        }
         Member member = event.getMember();
         var basicConfig = settingConfigMember.getBasicConfig().blockOptional();
 
@@ -137,6 +157,9 @@ public class NotificationReasonPublisher {
     @Async
     @EventListener(ReviewMemberEvent.class)
     public void onMemberReviewed(ReviewMemberEvent event) {
+        if (!ACTIVE.get()) {
+            return;
+        }
         Member member = event.getMember();
         // 与提交侧同一口径：没有登记邮箱时回退到 `${qq}@qq.com`。
         String email = EmailUtils.resolveEmail(member.getSpec().getEmail(),
@@ -258,10 +281,16 @@ public class NotificationReasonPublisher {
         private final ExternalLinkProcessor externalLinkProcessor;
 
         public void publishReasonBy(Member member, String adminUsername, String adminEmail) {
+            if (!ACTIVE.get()) {
+                return;
+            }
             publishReasonBy(member, adminUsername, adminEmail, "");
         }
 
         public void publishReasonBy(Member member, String adminUsername, String adminEmail, String reviewToken) {
+            if (!ACTIVE.get()) {
+                return;
+            }
             String url = externalLinkProcessor.processLink("/console/members");
             var spec = member.getSpec();
             String memberEmail = EmailUtils.resolveEmail(spec.getEmail(), spec.getQq());
@@ -321,6 +350,9 @@ public class NotificationReasonPublisher {
         private final ExternalLinkProcessor externalLinkProcessor;
 
         public void publishReasonBy(Member member, String email) {
+            if (!ACTIVE.get()) {
+                return;
+            }
             String url = externalLinkProcessor.processLink("/members");
             var spec = member.getSpec();
             
@@ -368,6 +400,9 @@ public class NotificationReasonPublisher {
          * 已有 qm 链接的成员不发按钮，也不生成令牌。
          */
         public void publishReasonBy(Member member, String email) {
+            if (!ACTIVE.get()) {
+                return;
+            }
             var spec = member.getSpec();
             if (StringUtils.isNotBlank(spec.getQqFriendLink())) {
                 sendMail(member, email, null);
@@ -465,6 +500,9 @@ public class NotificationReasonPublisher {
         private final ExternalLinkProcessor externalLinkProcessor;
 
         public void publishReasonBy(Member member, String email) {
+            if (!ACTIVE.get()) {
+                return;
+            }
             var annotations = MetadataUtil.nullSafeAnnotations(member);
             String reviewDescription = annotations.get(REVIEW_DESCRIPTION);
             String url = externalLinkProcessor.processLink("/members");
@@ -509,6 +547,9 @@ public class NotificationReasonPublisher {
         private final ExternalLinkProcessor externalLinkProcessor;
 
         public void publishReasonBy(Member member, String email) {
+            if (!ACTIVE.get()) {
+                return;
+            }
             var annotations = MetadataUtil.nullSafeAnnotations(member);
             String offlineReason = StringUtils.defaultIfBlank(
                 annotations.get(REVIEW_DESCRIPTION), "管理员未填写下架原因");

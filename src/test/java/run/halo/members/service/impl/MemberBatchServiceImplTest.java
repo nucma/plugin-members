@@ -1,6 +1,7 @@
 package run.halo.members.service.impl;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
@@ -206,15 +207,43 @@ class MemberBatchServiceImplTest {
         Member.MemberSpec spec = new Member.MemberSpec();
         spec.setDisplayName("甲同学");
         member.setSpec(spec);
-        when(client.listAll(eq(Member.class), any(ListOptions.class), any()))
-            .thenReturn(Flux.just(member));
+        when(client.fetch(Member.class, "m1")).thenReturn(Mono.just(member));
 
-        String csv = service.exportToCSV(null).block();
+        // 空选不再导出全部：只返回表头
+        String emptyCsv = service.exportToCSV(null).block();
+        assertThat(emptyCsv).isNotNull();
+        assertThat(emptyCsv).startsWith("\ufeff");
+        assertThat(emptyCsv).contains("账号名称,邮箱,所属学校");
+        assertThat(emptyCsv).doesNotContain("甲同学");
 
+        String csv = service.exportToCSV(List.of("m1")).block();
         assertThat(csv).isNotNull();
         assertThat(csv).startsWith("\ufeff");
-        assertThat(csv).contains("账号名称,邮箱,所属学校");
         assertThat(csv).contains("甲同学");
+    }
+
+    @Test
+    @DisplayName("批量操作超过条数上限返回 413 异常")
+    void batchRejectsOversizedSelection() {
+        List<String> names = new java.util.ArrayList<>();
+        for (int i = 0; i < MemberBatchServiceImpl.MAX_BATCH_ITEMS + 1; i++) {
+            names.add("m" + i);
+        }
+
+        assertThatThrownBy(() -> service.batchDelete(names).block())
+            .isInstanceOf(run.halo.members.exception.PayloadTooLargeException.class);
+    }
+
+    @Test
+    @DisplayName("导入超过条数上限返回 413 异常")
+    void importRejectsOversizedRows() {
+        StringBuilder csv = new StringBuilder(CSV_HEADER);
+        for (int i = 0; i < MemberBatchServiceImpl.MAX_IMPORT_ROWS + 1; i++) {
+            csv.append("\n学生").append(i).append(",u").append(i).append("@test.local,,,");
+        }
+
+        assertThatThrownBy(() -> service.batchImportFromCSV(csv.toString(), null).block())
+            .isInstanceOf(run.halo.members.exception.PayloadTooLargeException.class);
     }
 
     @Test

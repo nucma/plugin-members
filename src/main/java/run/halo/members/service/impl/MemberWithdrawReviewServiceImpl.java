@@ -40,6 +40,8 @@ import static run.halo.members.MemberConstant.WITHDRAW_REASON;
 import static run.halo.members.MemberConstant.WITHDRAW_REVIEW_ACTION;
 import static run.halo.members.MemberConstant.WITHDRAW_REVIEWED_AT;
 import static run.halo.members.MemberConstant.WITHDRAW_STATUS_BEFORE;
+import static run.halo.members.MemberConstant.WITHDRAW_TOKEN;
+import static run.halo.members.MemberConstant.WITHDRAW_TOKEN_AT;
 
 /**
  * 撤回申请审核服务实现。
@@ -124,6 +126,9 @@ public class MemberWithdrawReviewServiceImpl implements MemberWithdrawReviewServ
 
                 annotations.put(WITHDRAW_REVIEW_ACTION, approved ? "APPROVED" : "REJECTED");
                 annotations.put(WITHDRAW_REVIEWED_AT, reviewedAt);
+                // 审核后立即清除邮件审核令牌：后台已作出的决定不能被旧邮件链接重放覆盖
+                annotations.remove(WITHDRAW_TOKEN);
+                annotations.remove(WITHDRAW_TOKEN_AT);
                 if (approved) {
                     String reason = StringUtils.defaultIfBlank(withdrawReason, "成员主动撤回");
                     member.getSpec().setStatus("REJECTED");

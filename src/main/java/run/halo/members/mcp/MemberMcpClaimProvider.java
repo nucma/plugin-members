@@ -167,14 +167,16 @@ public class MemberMcpClaimProvider extends AbstractMemberMcpToolProvider {
     }
 
     private Map<String, Object> tokenItem(Member member) {
-        var token = annotation(member, ClaimTokenService.CLAIM_TOKEN_ANNOTATION);
+        var tokenHash = annotation(member, ClaimTokenService.CLAIM_TOKEN_ANNOTATION);
         var expiresAt = annotation(member, ClaimTokenService.CLAIM_TOKEN_EXPIRES_ANNOTATION);
         Map<String, Object> item = new LinkedHashMap<>();
         item.put("name", member.getMetadata().getName());
         item.put("displayName", member.getSpec() == null ? null
             : member.getSpec().getDisplayName());
-        item.put("token", token);
-        item.put("claimUrl", token == null ? null : buildClaimUrl(token));
+        // 注解只存 SHA-256 摘要，无法反推明文；需要链接请调用 generate_claim_tokens 轮换重发
+        item.put("token", null);
+        item.put("claimUrl", null);
+        item.put("hashed", tokenHash != null);
         item.put("expiresAt", expiresAt);
         item.put("expired", expiresAt != null && isExpired(expiresAt));
         return item;

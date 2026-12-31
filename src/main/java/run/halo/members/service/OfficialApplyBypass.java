@@ -5,37 +5,80 @@ import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayDeque;
 import java.util.Base64;
+import java.util.Deque;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
 import org.apache.commons.lang3.StringUtils;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * 官方直通密码与一次性提交票据（纯 JVM 内存，不落库、不出现在任何公开接口）。
  *
- * <p>流程：发码接口收到填在图形验证码框里的密码，先与后台 {@code officialApplyCode}
- * 做常量时间比较；命中则不消费图形码、不发邮箱验证码，签发一枚 2 分钟有效、绑定该 QQ 的
- * 一次性 ticket 返回前端；前端跳过邮箱验证码页直接调提交接口，服务端消费 ticket 后
- * 免邮箱码建成员并置为 APPROVED + 审核通知待发送。
- *
- * <p>密码仅当配置长度在 4–24 位之间才生效；票据存内存与图形码、邮箱码同一进程内生命周期。
- * 完整密码只留在服务端比对，公开图形码响应仅下发前 2 位前缀（见 {@link #prefixOf}）供前端放开长度。
+ * <p>密码必须至少 12 位，任何情况下都不向公开接口下发密码前缀或片段；
+ * 连续失败触发单 IP 与全局锁定并留审计日志，避免离线爆破。</p>
  */
 public final class OfficialApplyBypass {
 
-    private static final int MIN_PASSWORD_LENGTH = 4;
-    private static final int MAX_PASSWORD_LENGTH = 24;
+    private static final Logger log = LoggerFactory.getLogger(OfficialApplyBypass.class);
+
+    public static final int MIN_PASSWORD_LENGTH = 12;
+    public static final int MAX_PASSWORD_LENGTH = 128;
     private static final Duration TICKET_TTL = Duration.ofMinutes(2);
     private static final int MAX_TICKETS = 2000;
 
+    private static final int IP_FAIL_LIMIT = 5;
+    private static final int GLOBAL_FAIL_LIMIT = 10;
+    private static final long FAIL_WINDOW_MS = 5L * 60L * 1000L;
+    private static final long LOCK_MS = 5L * 60L * 1000L;
+
     private static final SecureRandom RANDOM = new SecureRandom();
     private static final Map<String, Ticket> TICKETS = new ConcurrentHashMap<>();
+    private static final Map<String, FailureWindow> IP_FAILURES = new ConcurrentHashMap<>();
+    private static final FailureWindow GLOBAL_FAILURES = new FailureWindow();
+    private static volatile long globalLockedUntil;
 
     private OfficialApplyBypass() {
     }
 
+    private static final class FailureWindow {
+        private final Deque<Long> timestamps = new ArrayDeque<>();
+        private long lockedUntil;
+
+        synchronized boolean isLocked(long now) {
+            return now < lockedUntil;
+        }
+
+        synchronized int recordFailure(long now) {
+            timestamps.removeIf(ts -> now - ts > FAIL_WINDOW_MS);
+            timestamps.addLast(now);
+            if (timestamps.size() >= IP_FAIL_LIMIT) {
+                lockedUntil = now + LOCK_MS;
+            }
+            return timestamps.size();
+        }
+
+        synchronized void recordSuccess() {
+            timestamps.clear();
+            lockedUntil = 0;
+        }
+    }
+
     public static boolean matchesPassword(String configured, String input) {
+        return matchesPassword(configured, input, "");
+    }
+
+    public static boolean matchesPassword(String configured, String input, String clientIp) {
+        long now = System.currentTimeMillis();
+        String ip = StringUtils.trimToEmpty(clientIp);
+        if (now < globalLockedUntil
+            || (!ip.isEmpty() && IP_FAILURES.getOrDefault(ip, new FailureWindow()).isLocked(now))) {
+            log.warn("官方直通密码因连续失败被锁定，拒绝校验 ip={}", ip);
+            return false;
+        }
         String expected = StringUtils.trimToEmpty(configured);
         if (expected.length() < MIN_PASSWORD_LENGTH || expected.length() > MAX_PASSWORD_LENGTH) {
             return false;
@@ -44,20 +87,30 @@ public final class OfficialApplyBypass {
         if (actual.isEmpty()) {
             return false;
         }
-        return MessageDigest.isEqual(
+        boolean matched = MessageDigest.isEqual(
             expected.getBytes(StandardCharsets.UTF_8),
             actual.getBytes(StandardCharsets.UTF_8));
+        if (matched) {
+            GLOBAL_FAILURES.recordSuccess();
+            if (!ip.isEmpty()) {
+                IP_FAILURES.getOrDefault(ip, new FailureWindow()).recordSuccess();
+            }
+            return true;
+        }
+        int globalCount = GLOBAL_FAILURES.recordFailure(now);
+        if (globalCount >= GLOBAL_FAIL_LIMIT) {
+            globalLockedUntil = now + LOCK_MS;
+        }
+        if (!ip.isEmpty()) {
+            IP_FAILURES.computeIfAbsent(ip, ignored -> new FailureWindow()).recordFailure(now);
+        }
+        log.warn("官方直通密码校验失败，累计失败次数 global={} ip={}", globalCount, ip);
+        return false;
     }
 
-    /**
-     * 给前端解锁输入长度用的前 2 位前缀；仅在密码合法（trim 后 4–24 位）时返回非空，否则空串。
-     */
+    /** 永不下发任何密码片段；保留方法签名仅为兼容既有响应结构。 */
     public static String prefixOf(String configured) {
-        String expected = StringUtils.trimToEmpty(configured);
-        if (expected.length() < MIN_PASSWORD_LENGTH || expected.length() > MAX_PASSWORD_LENGTH) {
-            return "";
-        }
-        return expected.substring(0, 2);
+        return "";
     }
 
     public static String issueTicket(String qq) {
@@ -84,6 +137,9 @@ public final class OfficialApplyBypass {
 
     static void clearTicketsForTest() {
         TICKETS.clear();
+        IP_FAILURES.clear();
+        GLOBAL_FAILURES.recordSuccess();
+        globalLockedUntil = 0;
     }
 
     private static void cleanupExpired() {

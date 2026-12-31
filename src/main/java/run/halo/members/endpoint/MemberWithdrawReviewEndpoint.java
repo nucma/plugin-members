@@ -218,6 +218,10 @@ public class MemberWithdrawReviewEndpoint implements CustomEndpoint {
         return client.fetch(Member.class, memberName)
             .switchIfEmpty(Mono.error(new TokenException("找不到这条申请的成员记录。")))
             .flatMap(member -> {
+                if (!"WITHDRAW_REQUESTED".equals(member.getSpec() == null
+                    ? "" : member.getSpec().getStatus())) {
+                    return Mono.error(new TokenException("这条申请已经处理过了。"));
+                }
                 var annotations = MetadataUtil.nullSafeAnnotations(member);
                 String stored = annotations.get(WITHDRAW_TOKEN);
                 if (StringUtils.isBlank(stored)) {

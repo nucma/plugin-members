@@ -8,6 +8,10 @@ import run.halo.app.extension.SchemeManager;
 import run.halo.app.extension.index.IndexSpecs;
 import run.halo.app.plugin.BasePlugin;
 import run.halo.app.plugin.PluginContext;
+import run.halo.members.cache.CacheService;
+import run.halo.members.cache.VerificationCodeService;
+import run.halo.members.security.RateLimitService;
+import run.halo.members.security.captcha.MemberCaptchaStore;
 
 /**
  * 成员管理插件主类
@@ -17,10 +21,20 @@ import run.halo.app.plugin.PluginContext;
 public class MemberPlugin extends BasePlugin {
 
     private final SchemeManager schemeManager;
+    private final CacheService cacheService;
+    private final VerificationCodeService verificationCodeService;
+    private final RateLimitService rateLimitService;
+    private final MemberCaptchaStore captchaStore;
 
-    public MemberPlugin(PluginContext pluginContext, SchemeManager schemeManager) {
+    public MemberPlugin(PluginContext pluginContext, SchemeManager schemeManager,
+        CacheService cacheService, VerificationCodeService verificationCodeService,
+        RateLimitService rateLimitService, MemberCaptchaStore captchaStore) {
         super(pluginContext);
         this.schemeManager = schemeManager;
+        this.cacheService = cacheService;
+        this.verificationCodeService = verificationCodeService;
+        this.rateLimitService = rateLimitService;
+        this.captchaStore = captchaStore;
     }
 
     @Override
@@ -65,8 +79,33 @@ public class MemberPlugin extends BasePlugin {
 
     @Override
     public void stop() {
-        schemeManager.unregister(Scheme.buildFromType(Member.class));
-        schemeManager.unregister(Scheme.buildFromType(MemberGroup.class));
-        schemeManager.unregister(Scheme.buildFromType(CronMemberSubmit.class));
+        // 统一生命周期清理：停用后不再保留缓存、验证码与限流窗口，
+        // 避免残留状态继续影响后续发信/校验或占用内存
+        try {
+            schemeManager.unregister(Scheme.buildFromType(Member.class));
+            schemeManager.unregister(Scheme.buildFromType(MemberGroup.class));
+            schemeManager.unregister(Scheme.buildFromType(CronMemberSubmit.class));
+        } finally {
+            try {
+                cacheService.cleanup();
+            } catch (RuntimeException error) {
+                // 清理失败不阻断停用流程
+            }
+            try {
+                verificationCodeService.cleanup();
+            } catch (RuntimeException error) {
+                // 同上
+            }
+            try {
+                rateLimitService.cleanup();
+            } catch (RuntimeException error) {
+                // 同上
+            }
+            try {
+                captchaStore.clear();
+            } catch (RuntimeException error) {
+                // 同上
+            }
+        }
     }
 }

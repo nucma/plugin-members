@@ -54,17 +54,32 @@ public class MemberQueryService {
             optionsBuilder.andQuery(equal("spec.groupName", normalizedQuery.groupName()));
         }
 
-        return listByOptions(optionsBuilder.build())
+        Flux<Member> filtered = listByOptions(optionsBuilder.build())
             // 先过滤实体、最后再转 VO：MemberVo.from 要解析加入时间、算摘要，
             // 对不匹配的记录做这些纯属白干（关键词搜索时尤其明显）。
             // 索引查询缩小范围后，matchesStatus / matchesGroup 退化成兜底校验：
             // 索引重建或字段为空时仍能保证结果集正确。
             .filter(member -> matchesStatus(member, normalizedQuery.status()))
             .filter(member -> matchesGroup(member, normalizedQuery.groupName()))
-            .filter(member -> matchesKeyword(member, normalizedQuery.keyword()))
-            .map(MemberVo::from)
-            .collectList()
-            .map(members -> toListResult(members, normalizedQuery));
+            .filter(member -> matchesKeyword(member, normalizedQuery.keyword()));
+
+        // 不再 collectList 后再内存 subList：总数与分页分别流式计算，
+        // 分页用 long 计算偏移并夹到 [0, total]，避免大页码溢出。
+        return filtered.count().flatMap(total -> {
+            int safeTotal = (int) Math.min(total, Integer.MAX_VALUE);
+            long offset = (long) (normalizedQuery.page() - 1) * normalizedQuery.size();
+            if (offset < 0 || offset >= safeTotal) {
+                return Mono.just(new ListResult<>(normalizedQuery.page(),
+                    normalizedQuery.size(), safeTotal, List.<MemberVo>of()));
+            }
+            return filtered.map(MemberVo::from)
+                .sort(comparator(normalizedQuery.sort()))
+                .skip(offset)
+                .take(normalizedQuery.size())
+                .collectList()
+                .map(items -> new ListResult<>(normalizedQuery.page(),
+                    normalizedQuery.size(), safeTotal, items));
+        });
     }
 
     /**
@@ -131,24 +146,6 @@ public class MemberQueryService {
             });
     }
 
-    private ListResult<MemberVo> toListResult(List<MemberVo> members, MemberQuery query) {
-        members.sort(comparator(query.sort()));
-
-        int total = members.size();
-        // page 只做了「< 1 归一」，没有上限：(page-1)*size 在 int 下溢出为负数，
-        // subList(负数, ...) 会直接抛 IndexOutOfBoundsException。用 long 计算并夹到 [0, total]。
-        long offset = (long) (query.page() - 1) * query.size();
-        int fromIndex = (int) Math.min(Math.max(offset, 0L), total);
-        int toIndex = Math.min(fromIndex + query.size(), total);
-
-        return new ListResult<>(
-            query.page(),
-            query.size(),
-            total,
-            members.subList(fromIndex, toIndex)
-        );
-    }
-
     private boolean matchesStatus(Member member, String status) {
         return StringUtils.isBlank(status)
             || status.equals(member.getSpec() == null ? null : member.getSpec().getStatus());
@@ -178,13 +175,22 @@ public class MemberQueryService {
     }
 
     private Comparator<MemberVo> comparator(String sort) {
+        // 次级键用资源名保证全序：排序值相同（同一秒创建、同名）时跨页不会重复或遗漏
+        Comparator<MemberVo> tieBreaker = Comparator.comparing(
+            (MemberVo member) -> member.getMetadata() == null ? ""
+                : StringUtils.defaultString(member.getMetadata().getName()),
+            String.CASE_INSENSITIVE_ORDER);
         return switch (sort) {
-            case "createdTime-asc" -> Comparator.comparing(this::createdAt);
-            case "name-asc" -> Comparator.comparing(this::displayName);
-            case "name-desc" -> Comparator.comparing(this::displayName).reversed();
-            case "createdTime-desc" -> Comparator.comparing(this::createdAt).reversed();
+            case "createdTime-asc" -> Comparator.comparing(this::createdAt).thenComparing(tieBreaker);
+            case "name-asc" -> Comparator.comparing(this::displayName,
+                String.CASE_INSENSITIVE_ORDER).thenComparing(tieBreaker);
+            case "name-desc" -> Comparator.comparing(this::displayName,
+                String.CASE_INSENSITIVE_ORDER).reversed().thenComparing(tieBreaker);
+            case "createdTime-desc" -> Comparator.comparing(this::createdAt)
+                .reversed().thenComparing(tieBreaker);
             case "sortOrder-asc" -> manualOrder();
-            default -> Comparator.comparing(this::createdAt).reversed();
+            default -> Comparator.comparing(this::createdAt)
+                .reversed().thenComparing(tieBreaker);
         };
     }
 
