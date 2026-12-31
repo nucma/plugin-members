@@ -3,23 +3,23 @@ kind: Plugin
 metadata:
   name: PluginMembers
 spec:
-  version: 0.0.107
+  version: 0.0.108
   requires: ">=2.27.0"
   pluginDependencies:
     mcp-server?: ">=1.3.0 & <2.0.0"
     ai-foundation?: ">=1.0.0 & <2.0.0"
   author:
-    name: chenhufei
-    website: https://github.com/chenhufei
+    name: NUCMA
+    website: https://github.com/nucma
   logo: logo.svg
-  homepage: https://github.com/chenhufei/plugin-members
-  repo: https://github.com/chenhufei/plugin-members
-  issues: https://github.com/chenhufei/plugin-members/issues
+  homepage: https://github.com/nucma/plugin-members
+  repo: https://github.com/nucma/plugin-members
+  issues: https://github.com/nucma/plugin-members/issues
   displayName: "成员管理"
   description: "为 Halo 提供成员分组、公示与访客自助申请，包含审核、撤回、通知、限流和主题集成能力。"
   license:
     - name: "GPL-3.0"
-      url: "https://github.com/chenhufei/plugin-members/blob/main/LICENSE"
+      url: "https://github.com/nucma/plugin-members/blob/main/LICENSE"
   configMapName: plugin-members-configmap
   settingName: plugin-members-settings
   enabled: true

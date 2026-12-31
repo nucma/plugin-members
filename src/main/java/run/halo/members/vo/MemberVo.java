@@ -89,6 +89,51 @@ public class MemberVo {
             .build();
     }
 
+    /**
+     * 返回一份独立副本（含 metadata 与 spec 的拷贝）：调用方（主题模板/后台）拿到后可随意
+     * 修改，不会写穿到 Finder 缓存里的共享实例。
+     */
+    public MemberVo copy() {
+        return MemberVo.builder()
+            .metadata(copyMetadata(metadata))
+            .spec(copySpec(spec))
+            .joinedAtTs(joinedAtTs)
+            .email(email)
+            .avatar(avatar)
+            .contactUrl(contactUrl)
+            .contactMobileUrl(contactMobileUrl)
+            .contactPcUrl(contactPcUrl)
+            .contactFallback(contactFallback)
+            .build();
+    }
+
+    private static MetadataOperator copyMetadata(MetadataOperator source) {
+        if (source == null) {
+            return null;
+        }
+        var copied = new run.halo.app.extension.Metadata();
+        copied.setName(source.getName());
+        copied.setVersion(source.getVersion());
+        copied.setCreationTimestamp(source.getCreationTimestamp());
+        copied.setDeletionTimestamp(source.getDeletionTimestamp());
+        if (source.getLabels() != null) {
+            copied.setLabels(new java.util.HashMap<>(source.getLabels()));
+        }
+        if (source.getAnnotations() != null) {
+            copied.setAnnotations(new java.util.HashMap<>(source.getAnnotations()));
+        }
+        return copied;
+    }
+
+    private static Member.MemberSpec copySpec(Member.MemberSpec source) {
+        if (source == null) {
+            return null;
+        }
+        var copied = new Member.MemberSpec();
+        org.springframework.beans.BeanUtils.copyProperties(source, copied);
+        return copied;
+    }
+
     private static String resolveAvatar(Member.MemberSpec spec) {
         if (spec == null) {
             return "";

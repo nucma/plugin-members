@@ -92,11 +92,34 @@ public class RequestUtils {
         return "unknown";
     }
 
+    /**
+     * 仅默认信任本机回环/链路本地反代；私网对端不再一律信任 XFF。
+     * 反代在其它固定地址时通过 -Dmember.trustedProxies 或 MEMBER_TRUSTED_PROXIES 显式配置前缀。
+     */
     private static boolean isTrustedProxy(InetSocketAddress remoteAddress) {
         InetAddress address = remoteAddress.getAddress();
-        return address.isAnyLocalAddress() || address.isLoopbackAddress()
-            || address.isLinkLocalAddress() || address.isSiteLocalAddress()
-            || isUniqueLocalIpv6(address);
+        if (address.isAnyLocalAddress() || address.isLoopbackAddress()
+            || address.isLinkLocalAddress()) {
+            return true;
+        }
+        String configured = System.getProperty("member.trustedProxies");
+        if (configured == null || configured.isBlank()) {
+            configured = System.getenv("MEMBER_TRUSTED_PROXIES");
+        }
+        if (configured == null || configured.isBlank()) {
+            return false;
+        }
+        String host = address.getHostAddress();
+        for (var raw : configured.split(",")) {
+            var prefix = raw.trim();
+            if (prefix.isEmpty()) continue;
+            if (prefix.endsWith("*")) {
+                if (host.startsWith(prefix.substring(0, prefix.length() - 1))) return true;
+            } else if (host.equals(prefix) || host.startsWith(prefix + ".")) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static boolean isUniqueLocalIpv6(InetAddress address) {
@@ -160,7 +183,16 @@ public class RequestUtils {
         if (value.indexOf(':') < 2) {
             return null;
         }
-        return value.toLowerCase(Locale.ROOT);
+        // 真正解析并按规范形式归一 IPv6，防同一地址多种写法绕过限流
+        try {
+            InetAddress parsed = InetAddress.getByName("[" + value + "]");
+            if (!(parsed instanceof java.net.Inet6Address)) {
+                return null;
+            }
+            return parsed.getHostAddress().toLowerCase(Locale.ROOT);
+        } catch (Exception e) {
+            return null;
+        }
     }
 
     private static String normalizeIpv4(String value) {

@@ -231,13 +231,30 @@ public abstract class AbstractMemberMcpToolProvider implements McpToolProvider {
         return result.isEmpty() ? null : result;
     }
 
+    /**
+     * 严格布尔参数解析：只接受布尔值或字符串 true/false（不区分大小写），
+     * 缺失时取默认值；其它非法值（如 "yes"）直接报参数错误，避免被当成 false 而把
+     * dryRun 预览误判成真实执行。
+     */
     static boolean booleanArg(Map<String, Object> args, String key,
         boolean defaultValue) {
-        return switch (args.get(key)) {
-            case Boolean value -> value;
-            case String value -> "true".equalsIgnoreCase(value.trim());
-            case null, default -> defaultValue;
-        };
+        var value = args.get(key);
+        if (value == null) {
+            return defaultValue;
+        }
+        if (value instanceof Boolean bool) {
+            return bool;
+        }
+        if (value instanceof String text) {
+            var normalized = text.trim().toLowerCase(java.util.Locale.ROOT);
+            if ("true".equals(normalized)) {
+                return true;
+            }
+            if ("false".equals(normalized)) {
+                return false;
+            }
+        }
+        throw invalidArgument("Argument '" + key + "' must be a boolean (true or false).");
     }
 
     /**

@@ -29,6 +29,7 @@ import run.halo.app.extension.MetadataUtil;
 import run.halo.app.extension.ReactiveExtensionClient;
 import run.halo.members.Member;
 import run.halo.members.MemberGroup;
+import run.halo.members.exception.PayloadTooLargeException;
 import run.halo.members.finders.impl.MemberFinderImpl;
 import run.halo.members.service.MemberBatchService;
 import static run.halo.members.MemberConstant.REVIEW_NOTIFICATION;
@@ -52,6 +53,17 @@ public class MemberBatchServiceImpl implements MemberBatchService {
     private static final ObjectMapper MAPPER = new ObjectMapper();
     private static final int BATCH_CONCURRENCY = 8;
 
+    /** 批量审核/删除/改分组单次最多处理的资源名条数。 */
+    public static final int MAX_BATCH_ITEMS = 500;
+    /** 导出单次最多导出的成员条数。 */
+    public static final int MAX_EXPORT_ITEMS = 5_000;
+    /** 导出内容字符上限（CSV/JSON），超过返回 413 而不是无限拼接。 */
+    public static final int MAX_EXPORT_CHARS = 8_000_000;
+    /** 单次导入最多接受的行数。 */
+    public static final int MAX_IMPORT_ROWS = 2_000;
+    /** 导入请求体字符上限（CSV/JSON）。 */
+    public static final int MAX_IMPORT_CHARS = 4_000_000;
+
     /** 资源名白名单：{@code metadata.name} 同时是 URL 路径片段，只能是这个字符集。 */
     private static final String NAME_ILLEGAL_CHARS = "[^a-z0-9-]";
     private static final int NAME_MAX_LENGTH = 63;
@@ -64,10 +76,16 @@ public class MemberBatchServiceImpl implements MemberBatchService {
         log.info("批量审核成员: count={}, approved={}", sizeOf(memberNames), approved);
 
         return executeBatch(memberNames, "审核成员失败", member -> {
-            member.getSpec().setStatus(approved ? "APPROVED" : "REJECTED");
+            // 状态守卫：只有待审（PENDING）成员才能被批准/拒绝。
+            // 撤回中、已批准、已拒绝等状态保持不变，也不再置待发通知，避免重复发信。
+            var spec = member.getSpec();
+            if (spec == null || !"PENDING".equals(spec.getStatus())) {
+                return Mono.just(false);
+            }
+            spec.setStatus(approved ? "APPROVED" : "REJECTED");
             MetadataUtil.nullSafeAnnotations(member)
                 .put(REVIEW_NOTIFICATION, REVIEW_NOTIFICATION_PENDING);
-            return client.update(member);
+            return client.update(member).thenReturn(true);
         });
     }
 
@@ -75,7 +93,7 @@ public class MemberBatchServiceImpl implements MemberBatchService {
     public Mono<BatchOperationResult> batchDelete(List<String> memberNames) {
         log.info("批量删除成员: count={}", sizeOf(memberNames));
 
-        return executeBatch(memberNames, "删除成员失败", client::delete);
+        return executeBatch(memberNames, "删除成员失败", member -> client.delete(member).thenReturn(true));
     }
 
     @Override
@@ -88,20 +106,25 @@ public class MemberBatchServiceImpl implements MemberBatchService {
 
         return executeBatch(memberNames, "修改成员分组失败", member -> {
             member.getSpec().setGroupName(groupName);
-            return client.update(member);
+            return client.update(member).thenReturn(true);
         });
     }
 
     private Mono<BatchOperationResult> executeBatch(List<String> memberNames, String errorMessage,
-        Function<Member, Mono<?>> operation) {
+        Function<Member, Mono<Boolean>> operation) {
         List<String> normalizedNames = normalizeMemberNames(memberNames);
         if (normalizedNames.isEmpty()) {
             return Mono.just(BatchOperationResult.failed(0, "成员列表为空"));
         }
+        if (normalizedNames.size() > MAX_BATCH_ITEMS) {
+            return Mono.error(new PayloadTooLargeException(
+                "批量操作单次最多 " + MAX_BATCH_ITEMS + " 条，当前 " + normalizedNames.size() + " 条"));
+        }
 
         return Flux.fromIterable(normalizedNames)
             .flatMap(name -> client.fetch(Member.class, name)
-                .flatMap(member -> operation.apply(member).thenReturn(name))
+                .flatMap(member -> operation.apply(member)
+                    .flatMap(applied -> Boolean.TRUE.equals(applied) ? Mono.just(name) : Mono.empty()))
                 .switchIfEmpty(Mono.defer(() -> {
                     log.warn("成员不存在，跳过: {}", name);
                     return Mono.<String>empty();
@@ -155,65 +178,96 @@ public class MemberBatchServiceImpl implements MemberBatchService {
         return memberNames == null ? 0 : memberNames.size();
     }
 
+    private static void requireImportSize(String data) {
+        if (data != null && data.length() > MAX_IMPORT_CHARS) {
+            throw new PayloadTooLargeException(
+                "导入数据超过 " + MAX_IMPORT_CHARS + " 字符上限，请拆分后重试");
+        }
+    }
+
     @Override
     public Mono<String> exportToCSV(List<String> memberNames) {
-        log.info("导出成员数据为CSV: count={}", memberNames != null ? memberNames.size() : "全部");
+        List<String> names = normalizeMemberNames(memberNames);
+        log.info("导出成员数据为CSV: count={}", names.size());
+        if (names.isEmpty()) {
+            // 空选不再导出整表：只回表头，避免误操作把全部成员资料导出
+            return Mono.just("\ufeff" + CSV_HEADER + "\n");
+        }
+        if (names.size() > MAX_EXPORT_ITEMS) {
+            return Mono.error(new PayloadTooLargeException(
+                "单次最多导出 " + MAX_EXPORT_ITEMS + " 名成员，当前 " + names.size() + " 名"));
+        }
+        DateTimeFormatter formatter = DateTimeFormatter.ISO_LOCAL_DATE_TIME;
+        return Flux.fromIterable(names)
+            .concatMap(this::fetchForExport)
+            .reduce(new StringBuilder("\ufeff" + CSV_HEADER + "\n"),
+                (csv, member) -> appendCsvRow(csv, member, formatter))
+            .map(StringBuilder::toString);
+    }
 
-        return membersFor(memberNames)
-            .collectList()
-            .map(members -> {
-                StringBuilder csv = new StringBuilder();
-                // UTF-8 BOM：缺了它，Windows 下的 Excel 会按本地代码页解码，中文整列乱码。
-                // 导入端 sanitizeCsvText 会把 BOM 再剥掉，往返一次不会累积。
-                csv.append('\ufeff');
-                // CSV 头部
-                csv.append("账号名称,邮箱,所属学校,QQ号,分组,状态,QQ加好友链接,创建时间\n");
+    private static final String CSV_HEADER = "账号名称,邮箱,所属学校,QQ号,分组,状态,QQ加好友链接,创建时间";
 
-                // CSV 数据行
-                DateTimeFormatter formatter = DateTimeFormatter.ISO_LOCAL_DATE_TIME;
-                for (Member member : members) {
-                    Member.MemberSpec spec = member.getSpec();
-                    csv.append(escapeCsv(spec.getDisplayName())).append(",");
-                    csv.append(escapeCsv(spec.getEmail())).append(",");
-                    csv.append(escapeCsv(spec.getSchool())).append(",");
-                    csv.append(escapeCsv(spec.getQq())).append(",");
-                    csv.append(escapeCsv(spec.getGroupName())).append(",");
-                    csv.append(escapeCsv(spec.getStatus())).append(",");
-                    csv.append(escapeCsv(spec.getQqFriendLink())).append(",");
+    private Mono<Member> fetchForExport(String name) {
+        return client.fetch(Member.class, name);
+    }
 
-                    // 修复 Instant 格式化
-                    Instant creationTime = member.getMetadata().getCreationTimestamp();
-                    if (creationTime != null) {
-                        csv.append(creationTime.atZone(java.time.ZoneId.systemDefault())
-                            .toLocalDateTime().format(formatter));
-                    }
-                    csv.append("\n");
-                }
-
-                return csv.toString();
-            });
+    private static StringBuilder appendCsvRow(StringBuilder csv, Member member,
+        DateTimeFormatter formatter) {
+        Member.MemberSpec spec = member.getSpec();
+        if (spec == null) {
+            return csv;
+        }
+        csv.append(escapeCsv(spec.getDisplayName())).append(",");
+        csv.append(escapeCsv(spec.getEmail())).append(",");
+        csv.append(escapeCsv(spec.getSchool())).append(",");
+        csv.append(escapeCsv(spec.getQq())).append(",");
+        csv.append(escapeCsv(spec.getGroupName())).append(",");
+        csv.append(escapeCsv(spec.getStatus())).append(",");
+        csv.append(escapeCsv(spec.getQqFriendLink())).append(",");
+        Instant creationTime = member.getMetadata() == null
+            ? null : member.getMetadata().getCreationTimestamp();
+        if (creationTime != null) {
+            csv.append(creationTime.atZone(java.time.ZoneId.systemDefault())
+                .toLocalDateTime().format(formatter));
+        }
+        csv.append("\n");
+        if (csv.length() > MAX_EXPORT_CHARS) {
+            throw new PayloadTooLargeException("导出内容超过 " + MAX_EXPORT_CHARS + " 字符上限，请缩小导出范围");
+        }
+        return csv;
     }
 
     @Override
     public Mono<String> exportToJSON(List<String> memberNames) {
-        log.info("导出成员数据为JSON: count={}", memberNames != null ? memberNames.size() : "全部");
-
-        return membersFor(memberNames)
-            .collectList()
-            .map(members -> {
-                try {
-                    return MAPPER.writerWithDefaultPrettyPrinter().writeValueAsString(members);
-                } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
-                    log.error("导出JSON失败", e);
-                    throw new RuntimeException("导出JSON失败: " + e.getMessage(), e);
-                }
-            });
-    }
-
-    private Flux<Member> membersFor(List<String> memberNames) {
-        return memberNames != null && !memberNames.isEmpty()
-            ? Flux.fromIterable(memberNames).flatMap(name -> client.fetch(Member.class, name))
-            : client.listAll(Member.class, new ListOptions(), ExtensionUtil.defaultSort());
+        List<String> names = normalizeMemberNames(memberNames);
+        log.info("导出成员数据为JSON: count={}", names.size());
+        if (names.isEmpty()) {
+            return Mono.just("[]");
+        }
+        if (names.size() > MAX_EXPORT_ITEMS) {
+            return Mono.error(new PayloadTooLargeException(
+                "单次最多导出 " + MAX_EXPORT_ITEMS + " 名成员，当前 " + names.size() + " 名"));
+        }
+        var writer = MAPPER.writerWithDefaultPrettyPrinter();
+        return Flux.fromIterable(names)
+            .concatMap(this::fetchForExport)
+            .reduce(new StringBuilder("["),
+                (json, member) -> {
+                    try {
+                        if (json.length() > 1) {
+                            json.append(',');
+                        }
+                        json.append(writer.writeValueAsString(member));
+                    } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+                        throw new RuntimeException("导出JSON失败: " + e.getMessage(), e);
+                    }
+                    if (json.length() > MAX_EXPORT_CHARS) {
+                        throw new PayloadTooLargeException(
+                            "导出内容超过 " + MAX_EXPORT_CHARS + " 字符上限，请缩小导出范围");
+                    }
+                    return json;
+                })
+            .map(json -> json.append(']').toString());
     }
 
     @Override
@@ -221,9 +275,14 @@ public class MemberBatchServiceImpl implements MemberBatchService {
         log.info("从JSON批量导入成员: defaultGroup={}", defaultGroup);
 
         return Mono.fromCallable(() -> {
+            requireImportSize(jsonData);
             var rootNode = MAPPER.readTree(jsonData);
             if (!rootNode.isArray()) {
                 throw new IllegalArgumentException("JSON数据必须是数组格式");
+            }
+            if (rootNode.size() > MAX_IMPORT_ROWS) {
+                throw new PayloadTooLargeException(
+                    "单次最多导入 " + MAX_IMPORT_ROWS + " 行，当前 " + rootNode.size() + " 行");
             }
 
             List<ImportRow> rows = new ArrayList<>();
@@ -263,6 +322,7 @@ public class MemberBatchServiceImpl implements MemberBatchService {
         log.info("从CSV批量导入成员: defaultGroup={}", defaultGroup);
 
         return Mono.fromCallable(() -> {
+            requireImportSize(csvData);
             String[] lines = sanitizeCsvText(csvData).split("\n");
             if (lines.length < 2) {
                 throw new IllegalArgumentException("CSV数据必须包含头部和至少一行数据");
@@ -313,6 +373,10 @@ public class MemberBatchServiceImpl implements MemberBatchService {
                 }
                 spec.setStatus("PENDING");
                 rows.add(new ImportRow(rowLabel(spec, i), spec));
+                if (rows.size() > MAX_IMPORT_ROWS) {
+                    throw new PayloadTooLargeException(
+                        "单次最多导入 " + MAX_IMPORT_ROWS + " 行");
+                }
             }
             return rows;
         })

@@ -1,6 +1,7 @@
 package run.halo.members.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -42,6 +43,8 @@ class StudentCountServiceTest {
     private AffinitySchoolResolver schoolResolver;
     @Mock
     private SettingConfigMember settingConfigMember;
+    @Mock
+    private MemberQueryService memberQueryService;
 
     private AtomicReference<Snapshot> state;
 
@@ -70,7 +73,10 @@ class StudentCountServiceTest {
     }
 
     private StudentCountService service() {
-        return new StudentCountService(store, web, extractorProvider, schoolResolver, settingConfigMember);
+        lenient().when(memberQueryService.streamMembers(anyString(), any()))
+            .thenReturn(reactor.core.publisher.Flux.empty());
+        return new StudentCountService(store, web, extractorProvider, schoolResolver,
+            settingConfigMember, memberQueryService);
     }
 
     @Test

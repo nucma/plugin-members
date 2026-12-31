@@ -1,5 +1,7 @@
 package run.halo.members.service;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.time.Instant;
 import java.time.format.DateTimeParseException;
@@ -47,12 +49,9 @@ public class ClaimTokenService {
     /**
      * 为成员生成认领 token
      *
-     * <p>令牌以明文存进成员注解 {@code member.plugin.halo.run/claim-token}，是有意为之：
-     * 管理端的「认领链接」列表要能把链接整条复制出来重新分发，存散列就变成"只在生成时显示一次"，
-     * 与现有运营流程冲突。可控之处在别处——令牌 256 位随机（{@link SecureRandom}）、
-     * 默认 7 天过期、可按成员作废，且读取它的接口已全部收进需要登录 + RBAC 的
-     * {@code api.member.plugin.halo.run}；公开端点 {@code MemberPublicEndpoint} 只回传
-     * name/creationTimestamp 的裁剪 metadata，不回注解，所以令牌不会随成员列表外泄。
+     * <p>成员注解 {@code member.plugin.halo.run/claim-token} 只保存令牌的 SHA-256 摘要，
+     * 明文令牌仅在生成时返回一次（写入通知邮件或由管理员复制分发）；重新分发请调用本方法轮换。
+     * 令牌 256 位随机（{@link SecureRandom}）、默认 7 天过期、可按成员作废。
      *
      * @param memberName 成员名称（metadata.name）
      * @param expiresAt 过期时间（可选，默认 7 天后）
@@ -71,7 +70,7 @@ public class ClaimTokenService {
                     annotations = new java.util.HashMap<>();
                     member.getMetadata().setAnnotations(annotations);
                 }
-                annotations.put(CLAIM_TOKEN_ANNOTATION, token);
+                annotations.put(CLAIM_TOKEN_ANNOTATION, hashOf(token));
                 annotations.put(CLAIM_TOKEN_EXPIRES_ANNOTATION, expiry.toString());
 
                 return client.update(member).thenReturn(token);
@@ -93,7 +92,7 @@ public class ClaimTokenService {
         // 索引未就绪/查询异常时回退到内存过滤——认领链接不能因索引问题整体失效；
         // 但「查不到」不触发回退，避免无效令牌变成全表扫描的入口。
         var options = ListOptions.builder()
-            .andQuery(equal("annotations.claimToken", token))
+            .andQuery(equal("annotations.claimToken", hashOf(token)))
             .build();
         return client.listAll(Member.class, options, ExtensionUtil.defaultSort())
             .filter(member -> matchesToken(member, token))
@@ -111,8 +110,11 @@ public class ClaimTokenService {
         if (annotations == null) {
             return false;
         }
-        String storedToken = annotations.get(CLAIM_TOKEN_ANNOTATION);
-        if (storedToken == null || !storedToken.equals(token)) {
+        String storedHash = annotations.get(CLAIM_TOKEN_ANNOTATION);
+        String expectedHash = hashOf(token);
+        if (storedHash == null || !MessageDigest.isEqual(
+            storedHash.getBytes(StandardCharsets.UTF_8),
+            expectedHash.getBytes(StandardCharsets.UTF_8))) {
             return false;
         }
         // 检查过期时间
@@ -149,36 +151,24 @@ public class ClaimTokenService {
     }
 
     /**
-     * 检查成员是否已有有效 token
-     *
-     * @param memberName 成员名称
-     * @return token（如果存在且有效），否则 empty
+     * 令牌已改为哈希存储，无法反推出明文；需要新链接请调用 {@link #generateToken} 重发轮换。
      */
     public Mono<String> getExistingToken(String memberName) {
-        return client.fetch(Member.class, memberName)
-            .flatMap(member -> {
-                var annotations = member.getMetadata().getAnnotations();
-                if (annotations == null) {
-                    return Mono.empty();
-                }
-                String token = annotations.get(CLAIM_TOKEN_ANNOTATION);
-                if (token == null) {
-                    return Mono.empty();
-                }
-                // 检查是否过期
-                String expiresStr = annotations.get(CLAIM_TOKEN_EXPIRES_ANNOTATION);
-                if (expiresStr != null) {
-                    try {
-                        Instant expires = Instant.parse(expiresStr);
-                        if (Instant.now().isAfter(expires)) {
-                            return Mono.empty();
-                        }
-                    } catch (DateTimeParseException e) {
-                        return Mono.empty();
-                    }
-                }
-                return Mono.just(token);
-            });
+        return Mono.empty();
+    }
+
+    private static String hashOf(String token) {
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256")
+                .digest(token.getBytes(StandardCharsets.UTF_8));
+            var sb = new StringBuilder(digest.length * 2);
+            for (byte b : digest) {
+                sb.append(String.format("%02x", b & 0xff));
+            }
+            return sb.toString();
+        } catch (Exception e) {
+            throw new IllegalStateException("无法计算认领令牌摘要", e);
+        }
     }
 
     private String generateSecureToken() {

@@ -53,22 +53,22 @@
 ### 2.3 拉取
 
 ```bash
-git clone https://gitee.com/nucma/plugin-members.git
+git clone https://github.com/nucma/plugin-members.git
 ```
 
 ### 2.4 远程约定（重要）
 
 | 平台 | 地址形态 | 用途 |
 |---|---|---|
-| **Gitee（主）** | `gitee` → `https://gitee.com/nucma/plugin-members.git` | 日常协作、分支、PR、发版，**全部在这里** |
-| GitHub（镜像） | `origin` | 只读分发，由 Gitee 的 Push 镜像自动同步（约 5 分钟） |
+| **GitHub（主）** | `origin` → `https://github.com/nucma/plugin-members.git` | 日常协作、分支、PR、发版，**全部在这里** |
+| Gitee（镜像） | `gitee` → `https://gitee.com/nucma/plugin-members.git` | 镜像同步，供国内访问与备份 |
 
 两条铁律：
 
-- **不要推 GitHub。** GitHub 侧由 Gitee 镜像强制覆盖，直推的提交下次同步就被冲掉。
-- **不要在 GitHub 提 PR。** 同上，会被镜像覆盖。
+- **主仓库在 GitHub。** 日常开发、PR、发版以 GitHub 为准，Gitee 作为镜像同步。
+- 需要同时更新两端时，按双端 `xiui → main` PR 流程操作，避免覆盖对方。
 
-镜像只同步**分支与 tag**，不同步 Release 资产——GitHub 上没有 jar 属正常现象。
+镜像同步**分支与 tag**；发行版与安装包资产以 GitHub Release 为准。
 
 ---
 

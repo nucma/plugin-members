@@ -1,6 +1,12 @@
 package run.halo.members.task;
 
-import org.springframework.scheduling.annotation.Scheduled;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
+
+import jakarta.annotation.PostConstruct;
+import jakarta.annotation.PreDestroy;
+
 import org.springframework.stereotype.Component;
 
 import lombok.RequiredArgsConstructor;
@@ -24,11 +30,48 @@ public class ScheduledTasks {
     private final CacheService cacheService;
     private final RateLimitService rateLimitService;
     private final VerificationCodeService verificationCodeService;
+
+    /**
+     * 插件容器不保证宿主开启 @EnableScheduling（与 StudentCountService 同因），
+     * 这里自带守护调度器，随插件生命周期启停。
+     */
+    private volatile ScheduledExecutorService scheduler;
+
+    @PostConstruct
+    void start() {
+        scheduler = Executors.newSingleThreadScheduledExecutor(r -> {
+            Thread thread = new Thread(r, "plugin-members-scheduled-cleanup");
+            thread.setDaemon(true);
+            return thread;
+        });
+        scheduler.scheduleWithFixedDelay(() -> safeRun(this::cleanupExpiredCache),
+            1, 300, TimeUnit.SECONDS);
+        scheduler.scheduleWithFixedDelay(() -> safeRun(this::cleanupRateLimitRecords),
+            1, 600, TimeUnit.SECONDS);
+        scheduler.scheduleWithFixedDelay(() -> safeRun(this::logSystemStats),
+            1, 3600, TimeUnit.SECONDS);
+    }
+
+    @PreDestroy
+    void stop() {
+        ScheduledExecutorService current = scheduler;
+        scheduler = null;
+        if (current != null) {
+            current.shutdownNow();
+        }
+    }
+
+    private static void safeRun(Runnable action) {
+        try {
+            action.run();
+        } catch (Exception error) {
+            log.warn("定时清理任务执行失败: {}", error.toString());
+        }
+    }
     
     /**
      * 每5分钟清理一次过期缓存
      */
-    @Scheduled(fixedRate = 300000) // 5分钟
     public void cleanupExpiredCache() {
         try {
             cacheService.cleanup();
@@ -41,7 +84,6 @@ public class ScheduledTasks {
     /**
      * 每10分钟清理一次过期的频率限制记录
      */
-    @Scheduled(fixedRate = 600000) // 10分钟
     public void cleanupRateLimitRecords() {
         try {
             rateLimitService.cleanup();
@@ -55,7 +97,6 @@ public class ScheduledTasks {
     /**
      * 每小时输出系统统计信息
      */
-    @Scheduled(fixedRate = 3600000) // 1小时
     public void logSystemStats() {
         try {
             var cacheStats = cacheService.getStats();

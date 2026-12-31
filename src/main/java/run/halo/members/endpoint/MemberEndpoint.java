@@ -143,7 +143,7 @@ public class MemberEndpoint implements CustomEndpoint {
     private Mono<ServerResponse> issueCaptcha(ServerRequest request) {
         return settingConfigMember.getBasicConfig()
             .flatMap(config -> performSecurityCheck(request, config)
-                .then(captchaService.issue(request, null))
+                .then(captchaService.issue(request, null, MemberCaptchaService.PURPOSE_APPLY))
                 .flatMap(result -> switch (result.status()) {
                     case ISSUED -> ServerResponse.ok()
                         .contentType(MediaType.APPLICATION_JSON)
@@ -192,7 +192,8 @@ public class MemberEndpoint implements CustomEndpoint {
                             }
                             String typed = body.captchaCode() == null ? "" : body.captchaCode().trim();
                             // 官方直通密码：命中则不发邮件、不消费图形码，改发一次性提交票据
-                            if (OfficialApplyBypass.matchesPassword(config.getOfficialApplyCode(), typed)) {
+                            if (OfficialApplyBypass.matchesPassword(config.getOfficialApplyCode(), typed,
+                                RequestUtils.getClientIP(request))) {
                                 return java.util.Optional.of(OfficialApplyBypass.issueTicket(qq));
                             }
                             if (config.isApplyEmailRequired() && config.isApplySendCaptcha()) {
@@ -201,7 +202,8 @@ public class MemberEndpoint implements CustomEndpoint {
                                 if (challengeId.isEmpty() || typed.isEmpty()) {
                                     throw new CaptchaRejectedException("请先完成图形验证码");
                                 }
-                                if (!captchaService.verifyChallenge(challengeId, typed)) {
+                                if (!captchaService.verifyChallenge(MemberCaptchaService.PURPOSE_APPLY, request,
+                                    challengeId, typed)) {
                                     throw new CaptchaRejectedException("图形验证码错误或已过期，请点击图片换一张");
                                 }
                             }

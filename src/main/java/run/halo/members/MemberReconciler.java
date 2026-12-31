@@ -73,6 +73,8 @@ public class MemberReconciler implements Reconciler<Reconciler.Request> {
                     removeFinalizers(member.getMetadata(), Set.of(FINALIZER_NAME));
                     client.update(member);
                     memberFinder.evictCache();
+                    // 删除后通知在校生统计对账，旧学校不再计入公开总数
+                    eventPublisher.publishEvent(new MemberRemovedEvent(this, member));
                     return;
                 }
 
@@ -104,8 +106,10 @@ public class MemberReconciler implements Reconciler<Reconciler.Request> {
                 // 一次性塞进增量队列。真正的变更是「原来有值、现在不同」。
                 boolean schoolChanged = "APPROVED".equals(status) && hadTrackedSchool
                     && !school.equals(trackedSchool == null ? "" : trackedSchool);
+                boolean schoolAnnotationAdded = false;
                 if ("APPROVED".equals(status) && !hadTrackedSchool) {
                     annotations.put(AFFINITY_SCHOOL, school);
+                    schoolAnnotationAdded = true;
                 }
                 if (schoolChanged) {
                     annotations.put(AFFINITY_SCHOOL, school);
@@ -164,10 +168,12 @@ public class MemberReconciler implements Reconciler<Reconciler.Request> {
 
                 /* 审核路径下面还要消费通知标记并再 update 一次；学校变更若撞上同一轮审核，
                    注解由那次 update 一起落库，事件也由 ReviewMemberEvent 统一安排，避免重复。 */
-                if (schoolChanged
+                // 仅补齐学校注解、无其他变化的老成员也必须落库：
+                // 不落库的话下次改校时库里仍没有基线，学校变更事件不会触发
+                if ((schoolChanged || schoolAnnotationAdded)
                     && !REVIEW_NOTIFICATION_PENDING.equals(annotations.get(REVIEW_NOTIFICATION))) {
                     client.update(member);
-                    if (!school.isEmpty()) {
+                    if (schoolChanged && !school.isEmpty()) {
                         eventPublisher.publishEvent(new MemberSchoolChangedEvent(this, member));
                     }
                     return;

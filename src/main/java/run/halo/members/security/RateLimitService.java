@@ -64,6 +64,11 @@ public class RateLimitService {
         // 判定路径上只做 O(1) 的容量检查：对上万条窗口做排序不能在事件循环里做
         if (requestWindows.size() >= MAX_TRACKED_CLIENTS) {
             schedulePrune();
+            // 表满且该 key 不存在时直接拒绝新 key（fail-closed）：不再淘汰活跃窗口，
+            // 防止攻击者用大量可控标识把其他人的限流/全局计数挤掉重置。
+            if (!requestWindows.containsKey(clientId)) {
+                return false;
+            }
         }
         int normalizedMaxRequests = normalizeMaxRequests(maxRequests);
         Duration normalizedWindow = normalizeWindow(window);
@@ -126,21 +131,9 @@ public class RateLimitService {
         if (requestWindows.size() < MAX_TRACKED_CLIENTS) {
             return;
         }
+        // 只清理确实过期的窗口；不再按最旧顺序淘汰活跃窗口（尤其不淘汰全局限流键），
+        // 防止单 IP 灌入可控 key 把别人的限流计数挤掉重置。
         requestWindows.entrySet().removeIf(entry -> entry.getValue().isExpired(now));
-        if (requestWindows.size() < MAX_TRACKED_CLIENTS) {
-            return;
-        }
-        // 一次性清到低水位：原来每次只淘汰 1 条，表满之后每个请求都要做一次全量排序
-        // （1 万条 × 每次请求），等于把限流本身变成 CPU 放大器。批量淘汰后，
-        // 排序大约每 PRUNE_BATCH 个新客户端才发生一次。
-        int target = MAX_TRACKED_CLIENTS - PRUNE_BATCH;
-        int removeCount = requestWindows.size() - target;
-        requestWindows.entrySet().stream()
-            .sorted(Comparator.comparing(entry -> entry.getValue().windowStart()))
-            .limit(removeCount)
-            .map(Map.Entry::getKey)
-            .toList()
-            .forEach(requestWindows::remove);
     }
 
     private int normalizeMaxRequests(int maxRequests) {
