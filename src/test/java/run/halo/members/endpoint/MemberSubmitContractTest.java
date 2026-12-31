@@ -80,7 +80,7 @@ class MemberSubmitContractTest {
         when(securityService.isRequestAllowed(any(), any(), any())).thenReturn(true);
         when(rateLimitService.isRequestAllowed(any(), anyInt(), any(Duration.class)))
             .thenReturn(true);
-        when(captchaService.verifyChallenge(any(), any())).thenReturn(true);
+        when(captchaService.verifyChallenge(any(), any(org.springframework.web.reactive.function.server.ServerRequest.class), any(), any())).thenReturn(true);
         when(codeService.verifyCode(any(), any())).thenReturn(true);
     }
 
@@ -101,7 +101,7 @@ class MemberSubmitContractTest {
     void invalidCaptchaDoesNotBlockSubmit() {
         // widget 提交不回传图码且图码已在发码步骤消费；提交端不得再校验它，
         // 否则开启 enableSubmitCaptcha 的站点所有申请都会被 400 拒绝。
-        when(captchaService.verifyChallenge(any(), any())).thenReturn(false);
+        when(captchaService.verifyChallenge(any(), any(org.springframework.web.reactive.function.server.ServerRequest.class), any(), any())).thenReturn(false);
         when(memberService.submitMember(any())).thenReturn(Mono.empty());
 
         submit().expectStatus().is2xxSuccessful();
@@ -195,7 +195,7 @@ class MemberSubmitContractTest {
     @Test
     @DisplayName("验证码被限流返回 429、验证码服务不可用返回 503")
     void captchaIssueStatusCodes() {
-        when(captchaService.issue(any(), any())).thenReturn(
+        when(captchaService.issue(any(), any(), any())).thenReturn(
             Mono.just(captchaIssue(MemberCaptchaService.IssueStatus.RATE_LIMITED)));
 
         client.post().uri(CAPTCHA).exchange()
@@ -203,7 +203,7 @@ class MemberSubmitContractTest {
             .expectBody().jsonPath("$.type")
             .isEqualTo("https://halo.run/probs/request-not-permitted");
 
-        when(captchaService.issue(any(), any())).thenReturn(
+        when(captchaService.issue(any(), any(), any())).thenReturn(
             Mono.just(captchaIssue(MemberCaptchaService.IssueStatus.UNAVAILABLE)));
 
         client.post().uri(CAPTCHA).exchange()
@@ -215,7 +215,7 @@ class MemberSubmitContractTest {
     @Test
     @DisplayName("验证码下发成功返回 200 与 base64 图片")
     void captchaIssueSucceeds() {
-        when(captchaService.issue(any(), any())).thenReturn(
+        when(captchaService.issue(any(), any(), any())).thenReturn(
             Mono.just(new MemberCaptchaService.IssueResult(
                 MemberCaptchaService.IssueStatus.ISSUED, "challenge-1",
                 new byte[] {1, 2, 3}, 300, 0)));

@@ -151,7 +151,7 @@ public class MemberClaimEndpoint implements CustomEndpoint {
                         // 图形验证码只挡「发码」这一步：认领凭据始终是邮箱验证码，
                         // 这里拦的是把发码接口当免费邮件发送器刷的行为。校验即消费。
                         String captchaError = config.isClaimSendCaptcha()
-                            ? verifySendCaptcha(body) : null;
+                            ? verifySendCaptcha(request, body) : null;
                         if (captchaError != null) {
                             return errorResponse(400, captchaError);
                         }
@@ -175,14 +175,15 @@ public class MemberClaimEndpoint implements CustomEndpoint {
      *
      * @return 通过返回 {@code null}；否则返回可直接回给前端的错误文案
      */
-    private String verifySendCaptcha(SendClaimCodeRequest body) {
+    private String verifySendCaptcha(ServerRequest request, SendClaimCodeRequest body) {
         String challengeId = body.captchaChallengeId() == null
             ? "" : body.captchaChallengeId().trim();
         String code = body.captchaCode() == null ? "" : body.captchaCode().trim();
         if (challengeId.isEmpty() || code.isEmpty()) {
             return "请输入图形验证码";
         }
-        return captchaService.verifyChallenge(challengeId, code)
+        return captchaService.verifyChallenge(MemberCaptchaService.PURPOSE_CLAIM, request,
+            challengeId, code)
             ? null : "图形验证码错误或已过期，请刷新后重试";
     }
 

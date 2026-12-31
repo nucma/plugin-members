@@ -70,7 +70,7 @@ public class AiStudentCountExtractor {
             .flatMap(AiModelService::languageModel)
             .flatMap(model -> model.generateText(request))
             .timeout(Duration.ofSeconds(35))
-            .map(result -> parse(result.getText(), allowed))
+            .map(result -> parse(result.getText(), allowed, evidence))
             .doOnError(error -> log.warn("[student-count] AI 提取失败: {}", error.toString()));
     }
 
@@ -99,6 +99,14 @@ public class AiStudentCountExtractor {
     }
 
     private Extraction parse(String raw, Set<String> allowed) {
+        return parse(raw, allowed, "");
+    }
+
+    /**
+     * 解析模型输出并做证据核验：直接取数要求数字精确出现在检索证据中；
+     * 估算（estimated=true）要求依据里列出的每个数字都出现在证据中，且其和等于 count。
+     */
+    private Extraction parse(String raw, Set<String> allowed, String evidence) {
         if (raw == null || raw.isBlank()) {
             return new Extraction(null, "", "", "", false, "");
         }
@@ -119,6 +127,11 @@ public class AiStudentCountExtractor {
             if (estimated && basis.length() < 8) {
                 return new Extraction(null, "", "", "", false, "估算缺少依据");
             }
+            var evidenceCheck = verifyAgainstEvidence(count, estimated, basis,
+                evidence == null ? "" : evidence);
+            if (evidenceCheck != null) {
+                return new Extraction(null, "", "", "", false, evidenceCheck);
+            }
             var title = node.path("sourceTitle").asText("").trim();
             var date = node.path("sourceDate").asText("").trim();
             return new Extraction(count,
@@ -131,6 +144,52 @@ public class AiStudentCountExtractor {
             log.warn("[student-count] AI 返回无法解析: {}", e.getMessage());
             return new Extraction(null, "", "", "", false, "AI 返回格式错误");
         }
+    }
+
+    /**
+     * 数字核验：返回 null 表示通过，否则返回拒绝原因。
+     */
+    static String verifyAgainstEvidence(int count, boolean estimated, String basis, String evidence) {
+        if (evidence == null || evidence.isBlank()) {
+            return "缺少检索证据，数字不予采信";
+        }
+        var normalizedEvidence = normalizeDigits(evidence);
+        if (!estimated) {
+            return normalizedEvidence.contains(String.valueOf(count))
+                ? null : "数字未在检索证据中出现";
+        }
+        if (basis == null || basis.isBlank()) {
+            return "估算缺少依据";
+        }
+        var numbers = new java.util.ArrayList<Long>();
+        var matcher = java.util.regex.Pattern.compile("(\\d{1,3}(?:,\\d{3})+|\\d{1,6})")
+            .matcher(normalizeDigits(basis));
+        while (matcher.find()) {
+            try {
+                numbers.add(Long.parseLong(matcher.group(1).replace(",", "")));
+            } catch (NumberFormatException ignored) {
+                // skip
+            }
+        }
+        if (numbers.isEmpty()) {
+            return "估算依据中未列出可核对的数字";
+        }
+        long sum = 0;
+        for (var number : numbers) {
+            if (!normalizedEvidence.contains(String.valueOf(number))) {
+                return "估算依据中的数字未在证据中出现: " + number;
+            }
+            sum += number;
+        }
+        if (sum != count) {
+            return "估算汇总值与依据数字之和不一致";
+        }
+        return null;
+    }
+
+    /** 去掉数字之间的千分位逗号/空格，便于做「数字是否出现」的精确匹配。 */
+    private static String normalizeDigits(String text) {
+        return text == null ? "" : text.replaceAll("(?<=\\d)[,，\\s](?=\\d)", "");
     }
 
     private static String stripCodeFence(String raw) {

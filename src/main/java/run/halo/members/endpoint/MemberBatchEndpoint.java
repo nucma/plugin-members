@@ -3,6 +3,9 @@ package run.halo.members.endpoint;
 import java.util.List;
 
 import static org.springdoc.webflux.core.fn.SpringdocRouteBuilder.route;
+import java.util.Map;
+
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
 import org.springframework.web.reactive.function.server.RouterFunction;
@@ -14,6 +17,7 @@ import lombok.extern.slf4j.Slf4j;
 import reactor.core.publisher.Mono;
 import run.halo.app.core.extension.endpoint.CustomEndpoint;
 import run.halo.app.extension.GroupVersion;
+import run.halo.members.exception.PayloadTooLargeException;
 import run.halo.members.service.MemberBatchService;
 import run.halo.members.service.MemberBatchService.BatchOperationResult;
 import run.halo.members.service.MemberQueryService;
@@ -99,7 +103,8 @@ public class MemberBatchEndpoint implements CustomEndpoint {
         return request.bodyToMono(BatchApproveRequest.class)
             .flatMap(req -> batchService.batchApprove(req.memberNames(), req.approved()))
             .flatMap(result -> ServerResponse.ok().bodyValue(result))
-            .doOnError(error -> log.error("批量审核失败", error));
+            .doOnError(error -> log.error("批量审核失败", error))
+            .onErrorResume(PayloadTooLargeException.class, this::payloadTooLarge);
     }
 
     /**
@@ -109,7 +114,8 @@ public class MemberBatchEndpoint implements CustomEndpoint {
         return request.bodyToMono(BatchRequest.class)
             .flatMap(req -> batchService.batchDelete(req.memberNames()))
             .flatMap(result -> ServerResponse.ok().bodyValue(result))
-            .doOnError(error -> log.error("批量删除失败", error));
+            .doOnError(error -> log.error("批量删除失败", error))
+            .onErrorResume(PayloadTooLargeException.class, this::payloadTooLarge);
     }
 
     /**
@@ -119,7 +125,8 @@ public class MemberBatchEndpoint implements CustomEndpoint {
         return request.bodyToMono(BatchChangeGroupRequest.class)
             .flatMap(req -> batchService.batchChangeGroup(req.memberNames(), req.groupName()))
             .flatMap(result -> ServerResponse.ok().bodyValue(result))
-            .doOnError(error -> log.error("批量修改分组失败", error));
+            .doOnError(error -> log.error("批量修改分组失败", error))
+            .onErrorResume(PayloadTooLargeException.class, this::payloadTooLarge);
     }
 
     /**
@@ -133,7 +140,8 @@ public class MemberBatchEndpoint implements CustomEndpoint {
                 .contentType(MediaType.parseMediaType("text/csv;charset=UTF-8"))
                 .header("Content-Disposition", "attachment; filename=members.csv")
                 .bodyValue(csv))
-            .doOnError(error -> log.error("导出CSV失败", error));
+            .doOnError(error -> log.error("导出CSV失败", error))
+            .onErrorResume(PayloadTooLargeException.class, this::payloadTooLarge);
     }
 
     /**
@@ -147,7 +155,8 @@ public class MemberBatchEndpoint implements CustomEndpoint {
                 .contentType(MediaType.APPLICATION_JSON)
                 .header("Content-Disposition", "attachment; filename=members.json")
                 .bodyValue(json))
-            .doOnError(error -> log.error("导出JSON失败", error));
+            .doOnError(error -> log.error("导出JSON失败", error))
+            .onErrorResume(PayloadTooLargeException.class, this::payloadTooLarge);
     }
 
     /**
@@ -163,7 +172,8 @@ public class MemberBatchEndpoint implements CustomEndpoint {
                 return batchService.batchImportFromCSV(req.csvData(), req.defaultGroup())
                     .flatMap(result -> ServerResponse.ok().bodyValue(result));
             })
-            .doOnError(error -> log.error("导入CSV失败", error));
+            .doOnError(error -> log.error("导入CSV失败", error))
+            .onErrorResume(PayloadTooLargeException.class, this::payloadTooLarge);
     }
 
     // 请求对象
@@ -172,6 +182,12 @@ public class MemberBatchEndpoint implements CustomEndpoint {
     public record BatchChangeGroupRequest(List<String> memberNames, String groupName) {}
     public record ExportRequest(List<String> memberNames) {}
     public record ImportCsvRequest(String csvData, String defaultGroup) {}
+
+    private Mono<ServerResponse> payloadTooLarge(PayloadTooLargeException error) {
+        return ServerResponse.status(HttpStatus.PAYLOAD_TOO_LARGE)
+            .contentType(MediaType.APPLICATION_JSON)
+            .bodyValue(Map.of("message", String.valueOf(error.getMessage())));
+    }
 
     private int queryInt(ServerRequest request, String name, int defaultValue) {
         return request.queryParam(name)

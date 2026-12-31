@@ -79,13 +79,17 @@ public class StudentCountStore {
                            String computedAt) {
     }
 
+    /**
+     * 读取快照。ConfigMap 不存在视为首次安装返回空快照；
+     * 读取失败或内容损坏时抛错（fail-closed），绝不当成空快照返回，避免后续整份覆盖丢数据。
+     */
     public Mono<Snapshot> load() {
         return client.fetch(ConfigMap.class, NAME)
             .map(cm -> parse(cm.getData() == null ? "" : cm.getData().getOrDefault("snapshot", "")))
             .defaultIfEmpty(new Snapshot(List.of(), 0, 0, ""))
-            .onErrorResume(e -> {
-                log.warn("[student-count] 读取失败，按空处理: {}", e.toString());
-                return Mono.just(new Snapshot(List.of(), 0, 0, ""));
+            .onErrorMap(e -> !(e instanceof IllegalStateException), e -> {
+                log.warn("[student-count] 读取快照失败，已拒绝按空快照处理: {}", e.toString());
+                return new IllegalStateException("读取在校生统计快照失败，已暂停更新以保护已有数据", e);
             });
     }
 
@@ -106,13 +110,14 @@ public class StudentCountStore {
                 node.path("previousTotal").asLong(0),
                 node.path("computedAt").asText(""));
         } catch (Exception e) {
-            log.warn("[student-count] snapshot 解析失败，按空处理: {}", e.getMessage());
-            return new Snapshot(List.of(), 0, 0, "");
+            log.warn("[student-count] snapshot 解析失败，按拒绝覆盖处理: {}", e.getMessage());
+            throw new IllegalStateException("在校生统计快照损坏，已暂停更新以保护已有数据", e);
         }
     }
 
     /**
-     * 写入整份快照。并发写用 409 重试兜底，避免成员批量通过时互相覆盖。
+     * 写入快照：按学校合并（本次传入的学校覆盖旧条目，未传入的学校保留），
+     * 写冲突（409）时重新读取最新快照再合并重试，避免并发修改互相覆盖。
      */
     public Mono<Snapshot> save(List<Entry> entries, long total, long previousTotal) {
         return save(entries, total, previousTotal, Instant.now().toString());
@@ -121,32 +126,74 @@ public class StudentCountStore {
     /** 队列状态变化（入队 / 标记 RUNNING / 失败重试）用指定 computedAt，不冒充成功计算时间。 */
     public Mono<Snapshot> save(List<Entry> entries, long total, long previousTotal,
                                String computedAt) {
-        var snapshot = new Snapshot(List.copyOf(entries), total, previousTotal,
-            computedAt == null ? "" : computedAt);
-        String json;
-        try {
-            json = MAPPER.writeValueAsString(snapshot);
-        } catch (Exception e) {
-            return Mono.error(e);
-        }
-        var payload = new LinkedHashMap<String, String>();
-        payload.put("snapshot", json);
+        return saveAttempt(entries, previousTotal, computedAt, 0);
+    }
+
+    private Mono<Snapshot> saveAttempt(List<Entry> entries, long previousTotal,
+                                       String computedAt, int attempt) {
+        final String stamp = computedAt == null ? "" : computedAt;
         return client.fetch(ConfigMap.class, NAME)
             .flatMap(existing -> {
-                existing.setData(payload);
-                return client.update(existing);
+                var existingJson = existing.getData() == null ? ""
+                    : existing.getData().getOrDefault("snapshot", "");
+                var mergedEntries = mergeEntries(existingJson, entries);
+                var merged = new Snapshot(List.copyOf(mergedEntries), sumOf(mergedEntries),
+                    previousTotal, stamp);
+                existing.setData(payloadOf(merged));
+                return client.update(existing).thenReturn(merged);
             })
             .switchIfEmpty(Mono.defer(() -> {
+                var merged = new Snapshot(List.copyOf(entries), sumOf(entries), previousTotal, stamp);
                 var cm = new ConfigMap();
                 var metadata = new Metadata();
                 metadata.setName(NAME);
                 cm.setMetadata(metadata);
-                cm.setData(payload);
-                return client.create(cm);
+                cm.setData(payloadOf(merged));
+                return client.create(cm).thenReturn(merged);
             }))
-            .retryWhen(Retry.backoff(3, Duration.ofMillis(250))
-                .filter(e -> String.valueOf(e).contains("409")))
-            .map(cm -> snapshot);
+            .onErrorResume(error -> isConflict(error) && attempt < 3
+                ? Mono.delay(Duration.ofMillis(150L * (attempt + 1)))
+                    .then(saveAttempt(entries, previousTotal, computedAt, attempt + 1))
+                : Mono.error(error));
+    }
+
+    /** 合并：先放最新快照里的全部学校，再用本次传入的学校逐条覆盖（同校以本次为准）。 */
+    private List<Entry> mergeEntries(String existingJson, List<Entry> incoming) {
+        var merged = new LinkedHashMap<String, Entry>();
+        if (existingJson != null && !existingJson.isBlank()) {
+            var latest = parse(existingJson);
+            for (var entry : latest.entries()) {
+                merged.put(normalize(entry.school()), entry);
+            }
+        }
+        if (incoming != null) {
+            for (var entry : incoming) {
+                merged.put(normalize(entry.school()), entry);
+            }
+        }
+        return new ArrayList<>(merged.values());
+    }
+
+    private Map<String, String> payloadOf(Snapshot snapshot) {
+        try {
+            var payload = new LinkedHashMap<String, String>();
+            payload.put("snapshot", MAPPER.writeValueAsString(snapshot));
+            return payload;
+        } catch (Exception e) {
+            throw new IllegalStateException("序列化在校生统计快照失败", e);
+        }
+    }
+
+    private static boolean isConflict(Throwable error) {
+        Throwable cursor = error;
+        while (cursor != null) {
+            var text = String.valueOf(cursor.getMessage());
+            if (text.contains("409") || text.contains("OptimisticLock")) {
+                return true;
+            }
+            cursor = cursor.getCause();
+        }
+        return false;
     }
 
     /** 当前总数按「有有效数字的学校」重新累加，同一学校只记一次。 */

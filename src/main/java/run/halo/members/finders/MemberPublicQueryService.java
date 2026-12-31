@@ -1,8 +1,13 @@
 package run.halo.members.finders;
 
+import java.time.Duration;
+import java.util.List;
+
 import org.springframework.stereotype.Component;
 
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import run.halo.app.extension.ListResult;
 import run.halo.app.theme.finders.Finder;
 import run.halo.members.service.SettingConfigMember;
 
@@ -13,7 +18,11 @@ import run.halo.members.service.SettingConfigMember;
 @Finder("memberFinder")
 @Component
 @RequiredArgsConstructor
+@Slf4j
 public class MemberPublicQueryService {
+
+    /** Finder 在模板渲染线程里同步调用，外部存储卡住时必须限时降级而不是无限等待。 */
+    private static final Duration BLOCK_TIMEOUT = Duration.ofSeconds(10);
 
     private final MemberFinder memberFinder;
     private final SettingConfigMember settingConfigMember;
@@ -23,7 +32,12 @@ public class MemberPublicQueryService {
      * 在模板中使用: ${memberFinder.listApprovedMembers()}
      */
     public Object listApprovedMembers() {
-        return memberFinder.listApprovedMembers().block();
+        try {
+            return memberFinder.listApprovedMembers().block(BLOCK_TIMEOUT);
+        } catch (RuntimeException error) {
+            log.warn("memberFinder.listApprovedMembers 超时或失败，降级为空列表: {}", error.toString());
+            return new ListResult<>(List.of());
+        }
     }
 
     /**
@@ -31,7 +45,12 @@ public class MemberPublicQueryService {
      * 在模板中使用: ${memberFinder.listAllGroups()}
      */
     public Object listAllGroups() {
-        return memberFinder.listAllGroups().collectList().block();
+        try {
+            return memberFinder.listAllGroups().collectList().block(BLOCK_TIMEOUT);
+        } catch (RuntimeException error) {
+            log.warn("memberFinder.listAllGroups 超时或失败，降级为空列表: {}", error.toString());
+            return List.of();
+        }
     }
 
     /**
@@ -39,9 +58,14 @@ public class MemberPublicQueryService {
      * 在模板中使用: ${memberFinder.schoolDisplayMode()}
      */
     public String schoolDisplayMode() {
-        return settingConfigMember.getBasicConfig()
-            .map(SettingConfigMember.BasicConfig::effectiveSchoolDisplayMode)
-            .block();
+        try {
+            return settingConfigMember.getBasicConfig()
+                .map(SettingConfigMember.BasicConfig::effectiveSchoolDisplayMode)
+                .block(BLOCK_TIMEOUT);
+        } catch (RuntimeException error) {
+            log.warn("memberFinder.schoolDisplayMode 读取配置失败，使用默认值: {}", error.toString());
+            return "name_school";
+        }
     }
 
     /**
@@ -49,9 +73,14 @@ public class MemberPublicQueryService {
      * 在模板中使用: ${memberFinder.cardColumns()}
      */
     public Integer cardColumns() {
-        return settingConfigMember.getBasicConfig()
-            .map(SettingConfigMember.BasicConfig::effectiveCardColumns)
-            .block();
+        try {
+            return settingConfigMember.getBasicConfig()
+                .map(SettingConfigMember.BasicConfig::effectiveCardColumns)
+                .block(BLOCK_TIMEOUT);
+        } catch (RuntimeException error) {
+            log.warn("memberFinder.cardColumns 读取配置失败，使用默认值: {}", error.toString());
+            return 4;
+        }
     }
 
     /**
@@ -62,9 +91,14 @@ public class MemberPublicQueryService {
      * {@code pluginFinder.available('PluginMembers', '>=0.0.33')} 再调，否则老插件会渲染失败。
      */
     public Boolean showVerifiedBadge() {
-        return settingConfigMember.getBasicConfig()
-            .map(SettingConfigMember.BasicConfig::effectiveShowVerifiedBadge)
-            .block();
+        try {
+            return settingConfigMember.getBasicConfig()
+                .map(SettingConfigMember.BasicConfig::effectiveShowVerifiedBadge)
+                .block(BLOCK_TIMEOUT);
+        } catch (RuntimeException error) {
+            log.warn("memberFinder.showVerifiedBadge 读取配置失败，使用默认值: {}", error.toString());
+            return true;
+        }
     }
 
     /**
@@ -78,8 +112,13 @@ public class MemberPublicQueryService {
      * {@code pluginFinder.available('PluginMembers', '>=0.0.34')} 再调，否则老插件会渲染失败。
      */
     public String verifiedStyle() {
-        return settingConfigMember.getBasicConfig()
-            .map(SettingConfigMember.BasicConfig::effectiveVerifiedStyle)
-            .block();
+        try {
+            return settingConfigMember.getBasicConfig()
+                .map(SettingConfigMember.BasicConfig::effectiveVerifiedStyle)
+                .block(BLOCK_TIMEOUT);
+        } catch (RuntimeException error) {
+            log.warn("memberFinder.verifiedStyle 读取配置失败，使用默认值: {}", error.toString());
+            return "classic";
+        }
     }
 }

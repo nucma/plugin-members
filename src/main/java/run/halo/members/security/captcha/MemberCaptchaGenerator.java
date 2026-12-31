@@ -17,7 +17,7 @@ import javax.imageio.ImageIO;
 import org.springframework.stereotype.Component;
 
 /**
- * Renders the 4-character graphic challenge used by the anonymous member application.
+ * Renders the 5-character graphic challenge used by the anonymous member application.
  *
  * @author Sky
  * @since 1.5.0
@@ -28,7 +28,7 @@ public class MemberCaptchaGenerator {
     static final String ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
     static final int WIDTH = 160;
     static final int HEIGHT = 48;
-    static final int ANSWER_LENGTH = 4;
+    static final int ANSWER_LENGTH = 5;
     private static final String FONT_RESOURCE = "/fonts/JetBrainsMono-Bold.ttf";
 
     private final RandomGenerator random;
@@ -96,27 +96,36 @@ public class MemberCaptchaGenerator {
     }
 
     private void drawNoise(Graphics2D graphics) {
-        for (int index = 0; index < 5; index++) {
-            graphics.setColor(randomColor(150, 205));
+        // 背景干扰：曲线 + 斜线 + 噪点，提高批量 OCR 的分割与识别成本
+        for (int index = 0; index < 4; index++) {
+            graphics.setColor(randomColor(130, 195));
+            int arcWidth = 60 + random.nextInt(WIDTH - 60);
+            int arcHeight = 24 + random.nextInt(HEIGHT - 24);
+            graphics.drawArc(random.nextInt(WIDTH) - arcWidth / 2,
+                random.nextInt(HEIGHT) - arcHeight / 2, arcWidth, arcHeight,
+                random.nextInt(360), 90 + random.nextInt(180));
+        }
+        for (int index = 0; index < 9; index++) {
+            graphics.setColor(randomColor(140, 200));
             graphics.drawLine(random.nextInt(WIDTH), random.nextInt(HEIGHT),
                 random.nextInt(WIDTH), random.nextInt(HEIGHT));
         }
-        for (int index = 0; index < 28; index++) {
-            graphics.setColor(randomColor(120, 205));
-            int size = 1 + random.nextInt(2);
+        for (int index = 0; index < 60; index++) {
+            graphics.setColor(randomColor(110, 200));
+            int size = 1 + random.nextInt(3);
             graphics.fillOval(random.nextInt(WIDTH), random.nextInt(HEIGHT), size, size);
         }
     }
 
     private void drawAnswer(Graphics2D graphics, Font renderingFont, String answer) {
-        graphics.setFont(renderingFont.deriveFont(Font.BOLD, 30f));
+        graphics.setFont(renderingFont.deriveFont(Font.BOLD, 28f));
         int step = (WIDTH - 20) / answer.length();
         for (int index = 0; index < answer.length(); index++) {
             AffineTransform original = graphics.getTransform();
-            double angle = Math.toRadians(random.nextInt(17) - 8);
-            int x = 10 + index * step + random.nextInt(5);
+            double angle = Math.toRadians(random.nextInt(25) - 12);
+            int x = 10 + index * step + random.nextInt(4);
             int y = 34 + random.nextInt(7) - 3;
-            graphics.rotate(angle, x + 12, y - 12);
+            graphics.rotate(angle, x + 10, y - 12);
             graphics.setColor(randomColor(25, 100));
             graphics.drawString(String.valueOf(answer.charAt(index)), x, y);
             graphics.setTransform(original);

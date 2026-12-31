@@ -14,28 +14,38 @@ class OfficialApplyBypassTest {
     }
 
     @Test
-    @DisplayName("密码长度限 4–24 位且区分大小写，空配置关闭功能")
+    @DisplayName("密码长度限 12–128 位且区分大小写，短口令与空配置关闭功能")
     void passwordRules() {
-        assertThat(OfficialApplyBypass.matchesPassword("", "Nucma2026")).isFalse();
-        assertThat(OfficialApplyBypass.matchesPassword(null, "Nucma2026")).isFalse();
+        assertThat(OfficialApplyBypass.matchesPassword("", "Nucma2026Secure")).isFalse();
+        assertThat(OfficialApplyBypass.matchesPassword(null, "Nucma2026Secure")).isFalse();
         assertThat(OfficialApplyBypass.matchesPassword("abc", "abc")).isFalse();
-        assertThat(OfficialApplyBypass.matchesPassword("a".repeat(25), "a".repeat(25))).isFalse();
+        assertThat(OfficialApplyBypass.matchesPassword("Nucma2026", "Nucma2026")).isFalse();
+        assertThat(OfficialApplyBypass.matchesPassword("a".repeat(129), "a".repeat(129))).isFalse();
 
-        assertThat(OfficialApplyBypass.matchesPassword("Nucma2026", "Nucma2026")).isTrue();
-        assertThat(OfficialApplyBypass.matchesPassword("Nucma2026", "nucma2026")).isFalse();
-        assertThat(OfficialApplyBypass.matchesPassword("AbCd", "abcd")).isFalse();
+        assertThat(OfficialApplyBypass.matchesPassword("Nucma2026Secure", "Nucma2026Secure")).isTrue();
+        assertThat(OfficialApplyBypass.matchesPassword("Nucma2026Secure", "nucma2026secure")).isFalse();
+        assertThat(OfficialApplyBypass.matchesPassword("AbCdEfGhIjKl", "abcdefghijkl")).isFalse();
     }
 
     @Test
-    @DisplayName("公开前缀只给前两位：合法 4-24 位密码才返回，区分大小写")
-    void prefixOfReturnsOnlyFirstTwoChars() {
+    @DisplayName("公开前缀永不下发任何密码片段")
+    void prefixNeverLeaks() {
         assertThat(OfficialApplyBypass.prefixOf(null)).isEmpty();
         assertThat(OfficialApplyBypass.prefixOf("")).isEmpty();
-        assertThat(OfficialApplyBypass.prefixOf("abc")).isEmpty();
-        assertThat(OfficialApplyBypass.prefixOf("a".repeat(25))).isEmpty();
-        assertThat(OfficialApplyBypass.prefixOf("Nucma2026")).isEqualTo("Nu");
-        assertThat(OfficialApplyBypass.prefixOf("  Nucma2026  ")).isEqualTo("Nu");
-        assertThat(OfficialApplyBypass.prefixOf("AbCd")).isEqualTo("Ab");
+        assertThat(OfficialApplyBypass.prefixOf("Nucma2026")).isEmpty();
+        assertThat(OfficialApplyBypass.prefixOf("Nucma2026Secure")).isEmpty();
+        assertThat(OfficialApplyBypass.prefixOf("  Nucma2026Secure  ")).isEmpty();
+    }
+
+    @Test
+    @DisplayName("连续失败触发单 IP 与全局锁定")
+    void repeatedFailuresLockOut() {
+        String configured = "Nucma2026Secure";
+        for (int i = 0; i < 5; i++) {
+            assertThat(OfficialApplyBypass.matchesPassword(configured, "wrong-" + i, "1.2.3.4")).isFalse();
+        }
+        assertThat(OfficialApplyBypass.matchesPassword(configured, configured, "1.2.3.4")).isFalse();
+        assertThat(OfficialApplyBypass.matchesPassword(configured, configured, "5.6.7.8")).isTrue();
     }
 
     @Test

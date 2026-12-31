@@ -9,6 +9,11 @@
 (function(window) {
   'use strict';
 
+  // 单例守卫：脚本被重复注入时直接跳过，避免重复挂 document 监听和重复创建弹窗
+  if (window.MemberApplyWidget && window.MemberApplyWidget.__mawInstalled) {
+    return;
+  }
+
   const API_BASE = '/apis/api.member.plugin.halo.run/v1alpha1';
   const widgetScriptUrl = document.currentScript && document.currentScript.src;
   const WIDGET_ASSET_BASE = widgetScriptUrl
@@ -96,7 +101,7 @@
     const html = `
       <div id="memberApplyModal" class="member-apply-widget-modal">
         <div class="member-apply-widget-modal-box" role="dialog" aria-modal="true" aria-labelledby="memberApplyTitle">
-          <button type="button" class="member-apply-widget-modal-close" data-dw-skip onclick="MemberApplyWidget.close()" aria-label="关闭">
+          <button type="button" class="member-apply-widget-modal-close" data-dw-skip aria-label="关闭">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
               <path d="M18 6 6 18M6 6l12 12"></path>
             </svg>
@@ -115,17 +120,17 @@
             <p class="member-apply-widget-hero-sub" id="memberApplySub">填写资料，申请加入成员公示</p>
             <h3 id="memberApplyTitle" class="member-apply-widget-modal-title">申请加入成员</h3>
           </div>
-          <form id="memberApplyForm" class="member-apply-widget-modal-form" onsubmit="return false">
+          <form id="memberApplyForm" class="member-apply-widget-modal-form">
             <div class="member-apply-widget-fields-card">
             <div class="member-apply-widget-form-row">
               <label class="member-apply-widget-form-label" for="ma-qqFriendLink">好友链接</label>
               <div class="member-apply-widget-qq-field">
                 <div class="member-apply-widget-qq-row">
                   <input class="member-apply-widget-form-input" id="ma-qqFriendLink" name="qqFriendLink" type="text" placeholder="粘贴链接" />
-                  <button type="button" class="member-apply-widget-btn-mini" onclick="document.getElementById('ma-qrFile').click()">上传二维码</button>
+                  <button type="button" class="member-apply-widget-btn-mini" id="ma-qrUploadBtn">上传二维码</button>
                 </div>
                 <div class="member-apply-widget-form-hint member-apply-widget-qq-hint" id="ma-qrHint" hidden></div>
-                <input type="file" id="ma-qrFile" accept="image/*" style="display:none" onchange="MemberApplyWidget.parseQrCode(this)" />
+                <input type="file" id="ma-qrFile" accept="image/*" style="display:none" />
               </div>
             </div>
             <div class="member-apply-widget-form-row">
@@ -169,7 +174,7 @@
             </div>
             <div class="member-apply-widget-form-tip" id="ma-tip"></div>
             <div class="member-apply-widget-modal-footer">
-              <button type="button" class="member-apply-widget-btn-primary" id="ma-submit" onclick="MemberApplyWidget.submit()">提交申请</button>
+              <button type="button" class="member-apply-widget-btn-primary" id="ma-submit">提交申请</button>
               <button type="button" class="member-apply-widget-btn-secondary">取消</button>
             </div>
           </form>
@@ -2081,6 +2086,29 @@
     form = document.getElementById('memberApplyForm');
     tip = document.getElementById('ma-tip');
     submitBtn = document.getElementById('ma-submit');
+    // 严格 CSP 下不能依赖内联 onclick/onsubmit，这里统一用 addEventListener 绑定
+    if (form) {
+      form.addEventListener('submit', function(e) { e.preventDefault(); });
+    }
+    var closeBtnEl = modal ? modal.querySelector('.member-apply-widget-modal-close') : null;
+    if (closeBtnEl) {
+      closeBtnEl.addEventListener('click', function() {
+        if (window.MemberApplyWidget && window.MemberApplyWidget.close) {
+          window.MemberApplyWidget.close();
+        }
+      });
+    }
+    var qrUploadBtnEl = document.getElementById('ma-qrUploadBtn');
+    var qrFileEl = document.getElementById('ma-qrFile');
+    if (qrUploadBtnEl && qrFileEl) {
+      qrUploadBtnEl.addEventListener('click', function() { qrFileEl.click(); });
+    }
+    if (qrFileEl) {
+      qrFileEl.addEventListener('change', function() { parseQrCode(qrFileEl); });
+    }
+    if (submitBtn) {
+      submitBtn.addEventListener('click', function() { submitForm(); });
+    }
     groupSelect = document.getElementById('ma-groupName');
     groupTrigger = document.getElementById('ma-groupName-trigger');
     groupLabel = document.getElementById('ma-groupName-label');
@@ -2691,8 +2719,11 @@
   }
 
   function isLocalApplyTest() {
+    // 测试模式只在本地主机且显式带 ?mawTest=1 时启用：
+    // 生产域名带该参数绝不能假装提交成功，否则会误导用户以为已提交
     var h = window.location.hostname || '';
-    return h === 'localhost' || h === '127.0.0.1' || /[?&]mawTest=1(?:&|$)/.test(window.location.search || '');
+    var isLocalHost = h === 'localhost' || h === '127.0.0.1' || h === '::1' || h === '[::1]';
+    return isLocalHost && /[?&]mawTest=1(?:&|$)/.test(window.location.search || '');
   }
 
   function submitForm() {
@@ -3023,7 +3054,8 @@
         verifying = false;
         applyToken = '';
         pendingPayload = null;
-        showVerifySuccess(verifyEmailEl ? verifyEmailEl.textContent : '');
+        showVerifySuccess(verifyEmailEl ? verifyEmailEl.textContent : '',
+          '本地测试模式：仅预览界面，未提交任何申请数据。');
       }, 420);
       return;
     }
@@ -3187,6 +3219,9 @@
   function setupSchoolListener() {
     var schoolInput = document.getElementById('ma-school');
     if (!schoolInput) return;
+    // 每次 open 都会调用这里：已绑定过就直接返回，避免监听累积
+    if (schoolInput.dataset.mawSchoolBound === '1') return;
+    schoolInput.dataset.mawSchoolBound = '1';
 
     // 防抖，避免频繁触发
     var debounceTimer = null;
@@ -3962,7 +3997,8 @@
     },
 
     parseQrCode: parseQrCode,
-    autoSelectGroup: autoSelectGroup
+    autoSelectGroup: autoSelectGroup,
+    __mawInstalled: true
   };
 
 

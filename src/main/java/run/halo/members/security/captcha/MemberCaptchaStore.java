@@ -6,7 +6,8 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Base64;
-import java.util.HashMap;
+import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
 import java.util.function.Supplier;
@@ -15,6 +16,11 @@ import org.springframework.stereotype.Component;
 /**
  * In-memory store for issued challenges. Every answer is consumed on the first verification
  * attempt, so a captured identifier cannot be replayed or brute forced.
+ *
+ * <p>Challenges are bound to the purpose (self-service flow) and client IP that requested
+ * them: an answer issued for one flow cannot be replayed against another flow or from a
+ * different address. When the store reaches capacity the oldest live challenge is evicted
+ * instead of rejecting the whole site with 503.
  *
  * @author Sky
  * @since 1.5.0
@@ -26,7 +32,8 @@ public class MemberCaptchaStore {
     static final int MAX_CHALLENGES = 10_000;
     private static final int IDENTIFIER_BYTES = 24;
 
-    private final Map<String, Challenge> challenges = new HashMap<>();
+    /** Insertion-ordered so capacity eviction can drop the oldest live challenge. */
+    private final Map<String, Challenge> challenges = new LinkedHashMap<>();
     private final Clock clock;
     private final int capacity;
     private final Supplier<String> identifierSupplier;
@@ -48,31 +55,50 @@ public class MemberCaptchaStore {
         this.identifierSupplier = identifierSupplier;
     }
 
-    public synchronized String issue(String answer, String previousIdentifier) {
+    public synchronized String issue(String purpose, String clientIp, String answer,
+        String previousIdentifier) {
         Instant now = clock.instant();
         removeExpired(now);
         if (previousIdentifier != null) {
             challenges.remove(previousIdentifier);
         }
-        if (challenges.size() >= capacity) {
-            throw new CapacityExceededException();
+        // 满时淘汰最旧的在有效期内的验证码，而不是抛异常让整个发码接口 503
+        while (challenges.size() >= Math.max(1, capacity)) {
+            Iterator<String> oldest = challenges.keySet().iterator();
+            if (!oldest.hasNext()) {
+                break;
+            }
+            oldest.next();
+            oldest.remove();
         }
 
         String identifier;
         do {
             identifier = identifierSupplier.get();
         } while (challenges.containsKey(identifier));
-        challenges.put(identifier,
-            new Challenge(answer.toUpperCase(Locale.ROOT), now.plus(CHALLENGE_TTL)));
+        challenges.put(identifier, new Challenge(
+            String.valueOf(purpose), String.valueOf(clientIp),
+            answer.toUpperCase(Locale.ROOT), now.plus(CHALLENGE_TTL)));
         return identifier;
     }
 
-    public synchronized boolean verifyAndConsume(String identifier, String submittedAnswer) {
+    /** Legacysignature without purpose/IP binding. */
+    public synchronized String issue(String answer, String previousIdentifier) {
+        return issue("", "", answer, previousIdentifier);
+    }
+
+    public synchronized boolean verifyAndConsume(String purpose, String clientIp,
+        String identifier, String submittedAnswer) {
         if (identifier == null) {
             return false;
         }
         Challenge challenge = challenges.remove(identifier);
         if (challenge == null || !clock.instant().isBefore(challenge.expiresAt())) {
+            return false;
+        }
+        // 用途或来源 IP 不匹配：直接作废，不给出「验证码存在但用错地方」的区别信号
+        if (!challenge.purpose().equals(String.valueOf(purpose))
+            || !challenge.clientIp().equals(String.valueOf(clientIp))) {
             return false;
         }
         String normalized = submittedAnswer == null ? "" : submittedAnswer.trim();
@@ -81,6 +107,11 @@ public class MemberCaptchaStore {
             return false;
         }
         return challenge.normalizedAnswer().equalsIgnoreCase(normalized);
+    }
+
+    /** Legacy signature without purpose/IP binding. */
+    public synchronized boolean verifyAndConsume(String identifier, String submittedAnswer) {
+        return verifyAndConsume("", "", identifier, submittedAnswer);
     }
 
     @PreDestroy
@@ -96,7 +127,8 @@ public class MemberCaptchaStore {
         challenges.values().removeIf(challenge -> !now.isBefore(challenge.expiresAt()));
     }
 
-    private record Challenge(String normalizedAnswer, Instant expiresAt) {
+    private record Challenge(String purpose, String clientIp, String normalizedAnswer,
+                             Instant expiresAt) {
     }
 
     public static final class CapacityExceededException extends RuntimeException {

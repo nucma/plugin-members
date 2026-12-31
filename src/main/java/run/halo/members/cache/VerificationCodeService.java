@@ -32,6 +32,9 @@ public class VerificationCodeService {
      */
     private static final int MAX_ATTEMPTS = 5;
 
+    /** 同时跟踪的验证码条目上限：防止不同 key 灌满内存。 */
+    static final int MAX_TRACKED_EMAILS = 2_000;
+
     private static final SecureRandom RANDOM = new SecureRandom();
 
     private final ConcurrentHashMap<String, VerificationCodeEntry> codeStore = new ConcurrentHashMap<>();
@@ -43,6 +46,7 @@ public class VerificationCodeService {
      * @return 6位数字验证码
      */
     public String generateCode(String email) {
+        pruneIfNeeded();
         String code = generateRandomCode();
         VerificationCodeEntry entry = new VerificationCodeEntry(code, Instant.now());
         codeStore.put(email, entry);
@@ -134,6 +138,17 @@ public class VerificationCodeService {
 
     public void cleanup() {
         codeStore.entrySet().removeIf(entry -> entry.getValue().isExpired());
+    }
+
+    /** 清理过期条目；仍超上限时整体清空最旧（防 key 膨胀）。 */
+    private void pruneIfNeeded() {
+        if (codeStore.size() < MAX_TRACKED_EMAILS) {
+            return;
+        }
+        cleanup();
+        if (codeStore.size() >= MAX_TRACKED_EMAILS) {
+            codeStore.clear();
+        }
     }
 
     /**

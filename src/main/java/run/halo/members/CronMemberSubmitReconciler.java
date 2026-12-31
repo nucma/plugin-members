@@ -19,12 +19,19 @@ import run.halo.app.extension.controller.Controller;
 import run.halo.app.extension.controller.ControllerBuilder;
 import run.halo.app.extension.controller.Reconciler;
 import run.halo.app.extension.router.selector.FieldSelector;
+import run.halo.app.extension.index.query.Queries;
+import run.halo.app.extension.PageRequestImpl;
 
 @Slf4j
 @Component
 public class CronMemberSubmitReconciler implements Reconciler<Reconciler.Request> {
 
     static final ZoneId ZONE_ID = ZoneId.of("Asia/Shanghai");
+
+    /** 配置的 Cron 最小执行周期：小于该间隔视为过频，拒绝执行并提示。 */
+    static final Duration MIN_INTERVAL = Duration.ofMinutes(5);
+    static final int CLEAN_PAGE_SIZE = 200;
+    static final int CLEAN_MAX_BATCHES = 10;
 
     private final ExtensionClient client;
     private Clock clock = Clock.systemUTC();
@@ -88,6 +95,15 @@ public class CronMemberSubmitReconciler implements Reconciler<Reconciler.Request
         }
 
         CronExpression expression = CronExpression.parse(cron);
+        if (intervalTooShort(expression, now)) {
+            String message = "执行周期过短，最小间隔为 " + MIN_INTERVAL.toMinutes() + " 分钟";
+            if (!Objects.equals(status.getLastMessage(), message)) {
+                status.setNextSchedulingTimestamp(null);
+                status.setLastMessage(message);
+                client.update(task);
+            }
+            return Result.doNotRetry();
+        }
         ZonedDateTime dueAt = expression.next(reference.atZone(ZONE_ID));
         if (dueAt == null) {
             return Result.doNotRetry();
@@ -103,30 +119,95 @@ public class CronMemberSubmitReconciler implements Reconciler<Reconciler.Request
             return requeueAt(now, next);
         }
 
-        int cleanedCount = cleanupExpiredSubmissions(spec, now);
+        CleanResult cleanResult = cleanupExpiredSubmissions(spec, now);
+        int cleanedCount = cleanResult.cleaned();
         Instant next = nextExecution(expression, now);
         status.setLastScheduledTimestamp(now);
         status.setNextSchedulingTimestamp(next);
         status.setLastCleanedCount(cleanedCount);
-        status.setLastMessage("本次清理 " + cleanedCount + " 条过期申请");
+        status.setLastMessage(cleanResult.truncated()
+            ? "本次清理 " + cleanedCount + " 条过期申请，剩余将在稍后继续"
+            : "本次清理 " + cleanedCount + " 条过期申请");
         client.update(task);
         log.info("Cleaned {} expired member submissions, next execution at {}", cleanedCount, next);
+        if (cleanResult.truncated()) {
+            // 单轮只处理有限批次，剩余记录退避后再继续，避免长时间占住 Reconciler worker
+            return new Result(true, Duration.ofSeconds(30));
+        }
         return next == null ? Result.doNotRetry() : requeueAt(now, next);
     }
 
-    private int cleanupExpiredSubmissions(CronMemberSubmit.Spec spec, Instant now) {
-        var options = new ListOptions();
-        options.setFieldSelector(FieldSelector.of(notDeleting()));
+    /**
+     * 走 status 索引分页分批清理（每批 {@value #CLEAN_PAGE_SIZE} 条，批次间短暂退避），
+     * 单轮最多 {@value #CLEAN_MAX_BATCHES} 批，超出部分由下一轮继续。
+     */
+    private CleanResult cleanupExpiredSubmissions(CronMemberSubmit.Spec spec, Instant now) {
         int cleaned = 0;
-        for (Member member : client.listAll(Member.class, options, defaultSort())) {
-            Instant createdAt = member.getMetadata().getCreationTimestamp();
-            String memberStatus = member.getSpec() == null ? null : member.getSpec().getStatus();
-            if (shouldClean(memberStatus, createdAt, spec, now)) {
-                client.delete(member);
-                cleaned++;
+        int batches = 0;
+        boolean truncated = false;
+        for (String status : new String[] {"REJECTED", "PENDING"}) {
+            if ("REJECTED".equals(status) && !spec.isCleanupRejected()) {
+                continue;
+            }
+            if ("PENDING".equals(status) && !spec.isCleanupPending()) {
+                continue;
+            }
+            while (true) {
+                if (batches >= CLEAN_MAX_BATCHES) {
+                    truncated = true;
+                    break;
+                }
+                var options = ListOptions.builder()
+                    .andQuery(Queries.equal("spec.status", status))
+                    .build();
+                var page = client.listBy(Member.class, options,
+                    PageRequestImpl.of(1, CLEAN_PAGE_SIZE, defaultSort())).getItems();
+                int batchCleaned = 0;
+                for (Member member : page) {
+                    Instant createdAt = member.getMetadata() == null
+                        ? null : member.getMetadata().getCreationTimestamp();
+                    String memberStatus = member.getSpec() == null
+                        ? null : member.getSpec().getStatus();
+                    if (shouldClean(memberStatus, createdAt, spec, now)) {
+                        try {
+                            client.delete(member);
+                            batchCleaned++;
+                        } catch (RuntimeException error) {
+                            log.warn("清理过期成员失败: {}", error.toString());
+                        }
+                    }
+                }
+                cleaned += batchCleaned;
+                batches++;
+                // 一整页都不需要清理说明后续页也不会满足（按默认排序遍历完毕后退出）
+                if (page.size() < CLEAN_PAGE_SIZE || batchCleaned == 0) {
+                    break;
+                }
+                try {
+                    Thread.sleep(20);
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    truncated = true;
+                    break;
+                }
             }
         }
-        return cleaned;
+        return new CleanResult(cleaned, truncated);
+    }
+
+    private record CleanResult(int cleaned, boolean truncated) {
+    }
+
+    static boolean intervalTooShort(CronExpression expression, Instant now) {
+        ZonedDateTime first = expression.next(now.atZone(ZONE_ID));
+        if (first == null) {
+            return false;
+        }
+        ZonedDateTime second = expression.next(first);
+        if (second == null) {
+            return false;
+        }
+        return Duration.between(first, second).compareTo(MIN_INTERVAL) < 0;
     }
 
     static boolean shouldClean(String status, Instant createdAt, CronMemberSubmit.Spec spec,

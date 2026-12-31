@@ -393,6 +393,12 @@ public class MemberMcpReviewProvider extends AbstractMemberMcpToolProvider {
                     return Mono.error(new McpToolException("INVALID_STATE",
                         "Member '" + name + "' has no spec."));
                 }
+                // 状态守卫：仅待审（PENDING）可审核，避免覆盖撤回中/已审状态并重复发通知
+                if (!"PENDING".equals(spec.getStatus())) {
+                    return Mono.error(new McpToolException("INVALID_STATE",
+                        "Member '" + name + "' is not PENDING (current: "
+                            + spec.getStatus() + "); only pending applications can be reviewed."));
+                }
                 spec.setStatus(approved ? "APPROVED" : "REJECTED");
                 var annotations = run.halo.app.extension.MetadataUtil
                     .nullSafeAnnotations(member);

@@ -34,11 +34,18 @@ public class MemberApplyWidgetFooterProcessor implements TemplateFooterProcessor
 
     private final RouteMatcher routeMatcher = createRouteMatcher();
 
+    /** 单次请求已注入标记：同一页面模板多次触发 footer 时不重复输出脚本。 */
+    static final String INJECTED_ATTR = MemberApplyWidgetFooterProcessor.class.getName() + ".injected";
+    static final String INJECTED_VAR = "__mawFooterInjected";
+
     @Override
     public Mono<Void> process(ITemplateContext context, IProcessableElementTag tag,
         IElementTagStructureHandler structureHandler, IModel model) {
         return Mono.just(true)
             .doOnNext(ignored -> {
+                if (!markInjectedOnce(context)) {
+                    return;
+                }
                 // 脚本与样式在全站注入，供任意页面调用 MemberApplyWidget；
                 // 悬浮申请按钮仅在 /members 页面注入，避免全站出现浮动按钮。
                 boolean onMembersPage = isRouteMatched(context, "/members");
@@ -49,6 +56,21 @@ public class MemberApplyWidgetFooterProcessor implements TemplateFooterProcessor
                 log.error("MemberApplyWidgetFooterProcessor process failed", e);
                 return Mono.empty();
             }).then();
+    }
+
+    private static boolean markInjectedOnce(ITemplateContext context) {
+        if (!Contexts.isWebContext(context)) {
+            return true;
+        }
+        // 模板上下文内变量：同一次渲染里多个 footer 只注入一次
+        Object injected = context.getVariable(INJECTED_VAR);
+        if (Boolean.TRUE.equals(injected)) {
+            return false;
+        }
+        if (context instanceof org.thymeleaf.context.IEngineContext engineContext) {
+            engineContext.setVariable(INJECTED_VAR, Boolean.TRUE);
+        }
+        return true;
     }
 
     private String memberApplyWidgetScript(boolean withFloatingButton) {

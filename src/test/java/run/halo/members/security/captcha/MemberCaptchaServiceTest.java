@@ -25,8 +25,8 @@ class MemberCaptchaServiceTest {
         assertThat(issued.png()).isNotEmpty();
         assertThat(issued.expiresInSeconds())
             .isEqualTo(MemberCaptchaStore.CHALLENGE_TTL.toSeconds());
-        assertThat(service.verifyChallenge(issued.identifier(), "AAAA")).isTrue();
-        assertThat(service.verifyChallenge(issued.identifier(), "AAAA")).isFalse();
+        assertThat(service.verifyChallenge(issued.identifier(), "AAAAA")).isTrue();
+        assertThat(service.verifyChallenge(issued.identifier(), "AAAAA")).isFalse();
     }
 
     @Test
@@ -53,13 +53,29 @@ class MemberCaptchaServiceTest {
     }
 
     @Test
-    void shouldReportUnavailableWhenChallengeStoreIsFull() {
+    void shouldEvictOldestChallengeInsteadOfFailingWhenStoreIsFull() {
         var service = service(4, 1);
 
-        assertThat(service.issue(null, null).block().status())
-            .isEqualTo(MemberCaptchaService.IssueStatus.ISSUED);
-        assertThat(service.issue(null, null).block().status())
-            .isEqualTo(MemberCaptchaService.IssueStatus.UNAVAILABLE);
+        var first = service.issue(null, null).block();
+        var second = service.issue(null, null).block();
+
+        assertThat(first.status()).isEqualTo(MemberCaptchaService.IssueStatus.ISSUED);
+        assertThat(second.status()).isEqualTo(MemberCaptchaService.IssueStatus.ISSUED);
+        assertThat(service.verifyChallenge(first.identifier(), "AAAAA")).isFalse();
+        assertThat(service.verifyChallenge(second.identifier(), "AAAAA")).isTrue();
+    }
+
+    @Test
+    void shouldRejectChallengeFromAnotherPurposeOrIp() {
+        var service = service(4, 10);
+
+        var issued = service.issue(null, null, "withdraw").block();
+
+        assertThat(service.verifyChallenge("claim", "192.0.2.10",
+            issued.identifier(), "AAAAA")).isFalse();
+        var again = service.issue(null, null, "withdraw").block();
+        assertThat(service.verifyChallenge("withdraw", "192.0.2.11",
+            again.identifier(), "AAAAA")).isFalse();
     }
 
     @Test

@@ -104,9 +104,9 @@ spec:
           name: officialApplyCode
           key: officialApplyCode
           label: 官方直通密码（内部代录专用）
-          placeholder: 留空即关闭，建议 8-24 位字母数字组合
+          placeholder: 留空即关闭，必须 12-128 位随机字母数字组合（不向公开接口下发任何片段）
           autocomplete: new-password
-          validation: length:4,24
+          validation: length:12,128
           help: 仅供官方人员代录成员使用：在申请表「图形验证码」输入框里填入此密码并提交，不发邮箱验证码、成员直接审核通过，并自动向 <QQ号>@qq.com 发送成功加入邮件。密码 4-24 位、区分大小写；填错只按普通图形码报错。需开启「发码前校验图形验证码」才会在申请表显示该输入框；密码只保存在服务端，不会下发公开接口。
         - $formkit: switch
           id: claimEmailRequired

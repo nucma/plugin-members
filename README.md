@@ -152,24 +152,24 @@ build/libs/plugin-members-<version>.jar
 ## 参与开发
 
 三仓（主题 + 本插件 + 友链插件）共用一套协同流程，**动手前先读**
-<https://gitee.com/nucma/theme-nucma/blob/main/CONTRIBUTING.md>：
+<https://github.com/nucma/theme-nucma/blob/main/CONTRIBUTING.md>：
 
 - 改前先同步；协作者不推 `main`，一律开分支提 PR。
 - 只改源码，`console/**`、`static/**` 由 Gradle 任务生成。
 - 自检 `./gradlew cleanTest test`，打包 `./gradlew.bat build -x test`，出了 jar 才算完成。
 - 版本三处一致：`build.gradle` + `plugin.yaml` + `ui/package.json`；会进包才升版本。
-- 只推 Gitee，GitHub 由镜像自动同步。
+- 主仓库在 GitHub，Gitee 作为镜像同步。
 
 ## 来源与致谢
 
-- 原始项目与首版实现：[chenhufei/plugin-members](https://github.com/chenhufei/plugin-members)，原作者为 [chenhufei](https://github.com/chenhufei)。
-- 当前维护：chenhufei / NUCMA。成员审核、撤回、通知、定时清理和主题集成均在此仓库持续维护。
+- 原始项目与首版实现：[nucma/plugin-members](https://github.com/nucma/plugin-members)，原作者为 [NUCMA](https://github.com/nucma)。
+- 当前维护：NUCMA。成员审核、撤回、通知、定时清理和主题集成均在此仓库持续维护。
 - 插件基于 Halo 的官方插件 API、Finder、通知和权限机制实现；Halo 是其运行平台，不是本项目的代码上游。
 
 ## 反馈与许可
 
-- 仓库（主）：<https://gitee.com/nucma/plugin-members>
-- 镜像：<https://github.com/chenhufei/plugin-members>
-- 问题反馈：<https://gitee.com/nucma/plugin-members/issues>
+- 仓库（主）：<https://github.com/nucma/plugin-members>
+- 镜像：<https://gitee.com/nucma/plugin-members>
+- 问题反馈：<https://github.com/nucma/plugin-members/issues>
 - API 文档：[docs/API.md](docs/API.md)
 - 许可证：GPL-3.0

@@ -49,5 +49,5 @@ A：批量接口只提供审核、删除、改组与导出（CSV/JSON）。批�
 
 ## 反馈与支持
 
-- 提交 [Issue](https://github.com/chenhufei/plugin-members/issues)
-- 查看 [仓库](https://github.com/chenhufei/plugin-members)
+- 提交 [Issue](https://github.com/nucma/plugin-members/issues)
+- 查看 [仓库](https://github.com/nucma/plugin-members)
