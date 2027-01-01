@@ -206,4 +206,24 @@ class StudentCountServiceTest {
         assertThat(state.get().entries().get(0).status()).isEqualTo("DONE");
         assertThat(state.get().total()).isEqualTo(1500);
     }
+
+    @Test
+    void mergeBySchoolRespectsDeletionTombstones() {
+        var older = new Entry("已删除学校", 3000, "ai", "DONE", "", "", "",
+            false, "", 0, "", "2026-01-01T00:00:00Z", "");
+        var newer = new Entry("已删除学校", 4000, "ai", "DONE", "", "", "",
+            false, "", 0, "", "2026-02-01T00:00:00Z", "");
+        var kept = new Entry("保留学校", 1000, "manual", "DONE", "", "", "",
+            false, "", 0, "", "2026-01-01T00:00:00Z", "");
+
+        var merged = StudentCountStore.mergeBySchool(
+            List.of(kept), List.of(older, newer), java.util.Set.of("已删除学校"));
+        assertThat(merged).extracting(Entry::school).containsExactly("保留学校");
+
+        var withoutTombstone = StudentCountStore.mergeBySchool(
+            List.of(kept), List.of(older, newer), java.util.Set.of());
+        assertThat(withoutTombstone).extracting(Entry::school)
+            .containsExactly("保留学校", "已删除学校");
+        assertThat(withoutTombstone.get(1).count()).isEqualTo(4000);
+    }
 }

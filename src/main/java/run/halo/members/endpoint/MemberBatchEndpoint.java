@@ -1,10 +1,13 @@
 package run.halo.members.endpoint;
 
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 
 import static org.springdoc.webflux.core.fn.SpringdocRouteBuilder.route;
 import java.util.Map;
 
+import org.springframework.core.io.buffer.DataBufferUtils;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.security.core.Authentication;
@@ -46,11 +49,47 @@ public class MemberBatchEndpoint implements CustomEndpoint {
 
     private static final String MANAGE_ROLE = "role-template-member-manage";
 
-    /** 请求体字节上限：在解析 JSON 之前先看 Content-Length，超限直接 413，不把大包读进内存。 */
+    /** 请求体字节上限：包括 chunked（无 Content-Length）在内，超限直接 413，不把大包读进内存。 */
     static final long MAX_REQUEST_BYTES = 9_000_000L;
+    private static final com.fasterxml.jackson.databind.ObjectMapper BODY_MAPPER =
+        new com.fasterxml.jackson.databind.ObjectMapper();
 
     private boolean bodyTooLarge(ServerRequest request) {
         return request.headers().contentLength().orElse(0L) > MAX_REQUEST_BYTES;
+    }
+
+    /**
+     * 限长读取并解析请求体：既检查 Content-Length，也在流式读取时按字节上限硬截断（HALO-065）。
+     * chunked 传输没有 Content-Length，只靠请求头会把任意大包读进内存并绕过预检。
+     */
+    private <T> Mono<T> readBodyLimited(ServerRequest request, Class<T> type) {
+        if (bodyTooLarge(request)) {
+            return Mono.error(new PayloadTooLargeException("请求体过大"));
+        }
+        return DataBufferUtils.join(request.exchange().getRequest().getBody(),
+                (int) MAX_REQUEST_BYTES)
+            .map(buffer -> {
+                try {
+                    byte[] bytes = new byte[buffer.readableByteCount()];
+                    buffer.read(bytes);
+                    return new String(bytes, StandardCharsets.UTF_8);
+                } finally {
+                    DataBufferUtils.release(buffer);
+                }
+            })
+            .defaultIfEmpty("")
+            .flatMap(text -> {
+                if (text.isBlank()) {
+                    return Mono.empty();
+                }
+                try {
+                    return Mono.just(BODY_MAPPER.readValue(text, type));
+                } catch (IOException error) {
+                    return Mono.error(new IllegalArgumentException("请求内容格式无效", error));
+                }
+            })
+            .onErrorResume(org.springframework.core.io.buffer.DataBufferLimitException.class,
+                error -> Mono.error(new PayloadTooLargeException("请求体过大")));
     }
 
     private Mono<ServerResponse> bodyTooLargeResponse() {
@@ -110,9 +149,9 @@ public class MemberBatchEndpoint implements CustomEndpoint {
             queryString(request, "sort")
         );
 
-        return memberQueryService.listMembers(query)
-            .flatMap(result -> hasManageRole()
-                .map(manage -> manage ? result : redactForView(result)))
+        return hasManageRole()
+            .flatMap(manage -> memberQueryService.listMembers(query, manage)
+                .map(result -> manage ? result : redactForView(result)))
             .flatMap(result -> ServerResponse.ok().bodyValue(result))
             .doOnError(error -> log.error("查询成员列表失败", error));
     }
@@ -147,7 +186,7 @@ public class MemberBatchEndpoint implements CustomEndpoint {
      * 批量审核成员
      */
     private Mono<ServerResponse> batchApprove(ServerRequest request) {
-        return request.bodyToMono(BatchApproveRequest.class)
+        return readBodyLimited(request, BatchApproveRequest.class)
             .switchIfEmpty(Mono.error(new IllegalArgumentException("请求内容不能为空")))
             .flatMap(req -> {
                 if (req.approved() == null) {
@@ -164,7 +203,7 @@ public class MemberBatchEndpoint implements CustomEndpoint {
      * 批量删除成员
      */
     private Mono<ServerResponse> batchDelete(ServerRequest request) {
-        return request.bodyToMono(BatchRequest.class)
+        return readBodyLimited(request, BatchRequest.class)
             .switchIfEmpty(Mono.error(new IllegalArgumentException("请求内容不能为空")))
             .flatMap(req -> batchService.batchDelete(req.memberNames()))
             .flatMap(result -> ServerResponse.ok().bodyValue(result))
@@ -176,7 +215,7 @@ public class MemberBatchEndpoint implements CustomEndpoint {
      * 批量修改分组
      */
     private Mono<ServerResponse> batchChangeGroup(ServerRequest request) {
-        return request.bodyToMono(BatchChangeGroupRequest.class)
+        return readBodyLimited(request, BatchChangeGroupRequest.class)
             .switchIfEmpty(Mono.error(new IllegalArgumentException("请求内容不能为空")))
             .flatMap(req -> batchService.batchChangeGroup(req.memberNames(), req.groupName()))
             .flatMap(result -> ServerResponse.ok().bodyValue(result))
@@ -191,14 +230,16 @@ public class MemberBatchEndpoint implements CustomEndpoint {
         if (bodyTooLarge(request)) {
             return bodyTooLargeResponse();
         }
-        return request.bodyToMono(ExportRequest.class)
+        return readBodyLimited(request, ExportRequest.class)
             .defaultIfEmpty(new ExportRequest(List.of()))
-            .flatMap(req -> ServerResponse.ok()
-                .contentType(MediaType.parseMediaType("text/csv;charset=UTF-8"))
-                .header("Content-Disposition", "attachment; filename=members.csv")
-                .body(batchService.exportToCSVChunks(req.memberNames()), String.class))
+            .flatMap(req -> batchService.precheckExport(req.memberNames(), false)
+                .then(Mono.defer(() -> ServerResponse.ok()
+                    .contentType(MediaType.parseMediaType("text/csv;charset=UTF-8"))
+                    .header("Content-Disposition", "attachment; filename=members.csv")
+                    .body(batchService.exportToCSVChunks(req.memberNames()), String.class))))
             .doOnError(error -> log.error("导出CSV失败", error))
-            .onErrorResume(PayloadTooLargeException.class, this::payloadTooLarge);
+            .onErrorResume(PayloadTooLargeException.class, this::payloadTooLarge)
+            .onErrorResume(IllegalArgumentException.class, this::badRequest);
     }
 
     /**
@@ -208,14 +249,16 @@ public class MemberBatchEndpoint implements CustomEndpoint {
         if (bodyTooLarge(request)) {
             return bodyTooLargeResponse();
         }
-        return request.bodyToMono(ExportRequest.class)
+        return readBodyLimited(request, ExportRequest.class)
             .defaultIfEmpty(new ExportRequest(List.of()))
-            .flatMap(req -> ServerResponse.ok()
-                .contentType(MediaType.APPLICATION_JSON)
-                .header("Content-Disposition", "attachment; filename=members.json")
-                .body(batchService.exportToJSONChunks(req.memberNames()), String.class))
+            .flatMap(req -> batchService.precheckExport(req.memberNames(), true)
+                .then(Mono.defer(() -> ServerResponse.ok()
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .header("Content-Disposition", "attachment; filename=members.json")
+                    .body(batchService.exportToJSONChunks(req.memberNames()), String.class))))
             .doOnError(error -> log.error("导出JSON失败", error))
-            .onErrorResume(PayloadTooLargeException.class, this::payloadTooLarge);
+            .onErrorResume(PayloadTooLargeException.class, this::payloadTooLarge)
+            .onErrorResume(IllegalArgumentException.class, this::badRequest);
     }
 
     /**
@@ -225,7 +268,8 @@ public class MemberBatchEndpoint implements CustomEndpoint {
         if (bodyTooLarge(request)) {
             return bodyTooLargeResponse();
         }
-        return request.bodyToMono(ImportCsvRequest.class)
+        return readBodyLimited(request, ImportCsvRequest.class)
+            .switchIfEmpty(Mono.just(new ImportCsvRequest("", null)))
             .flatMap(req -> {
                 if (req.csvData() == null || req.csvData().isBlank()) {
                     return ServerResponse.badRequest().bodyValue(
@@ -235,7 +279,8 @@ public class MemberBatchEndpoint implements CustomEndpoint {
                     .flatMap(result -> ServerResponse.ok().bodyValue(result));
             })
             .doOnError(error -> log.error("导入CSV失败", error))
-            .onErrorResume(PayloadTooLargeException.class, this::payloadTooLarge);
+            .onErrorResume(PayloadTooLargeException.class, this::payloadTooLarge)
+            .onErrorResume(IllegalArgumentException.class, this::badRequest);
     }
 
     // 请求对象
@@ -247,6 +292,12 @@ public class MemberBatchEndpoint implements CustomEndpoint {
 
     private Mono<ServerResponse> payloadTooLarge(PayloadTooLargeException error) {
         return ServerResponse.status(HttpStatus.PAYLOAD_TOO_LARGE)
+            .contentType(MediaType.APPLICATION_JSON)
+            .bodyValue(Map.of("message", String.valueOf(error.getMessage())));
+    }
+
+    private Mono<ServerResponse> badRequest(IllegalArgumentException error) {
+        return ServerResponse.badRequest()
             .contentType(MediaType.APPLICATION_JSON)
             .bodyValue(Map.of("message", String.valueOf(error.getMessage())));
     }

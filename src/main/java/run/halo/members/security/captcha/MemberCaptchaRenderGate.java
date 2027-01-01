@@ -33,14 +33,21 @@ public class MemberCaptchaRenderGate {
 
     public <T> Mono<T> execute(Callable<T> rendering) {
         return Mono.defer(() -> {
-            if (!slots.tryAcquire()) {
-                return Mono.error(new BusyException());
-            }
-            return Mono.fromCallable(rendering)
+            // 许可获取放进可取消的 Mono 链内：避免 tryAcquire 成功后、下游订阅前取消导致许可永久泄漏（HALO-088）。
+            var acquired = new java.util.concurrent.atomic.AtomicBoolean(false);
+            return Mono.fromCallable(() -> {
+                    if (!slots.tryAcquire()) {
+                        throw new BusyException();
+                    }
+                    acquired.set(true);
+                    return rendering.call();
+                })
                 .subscribeOn(scheduler)
-                .doFinally(signalType -> slots.release())
-                // Keep the permit until the callable exits, even if the client cancels.
-                .cache();
+                .doFinally(signalType -> {
+                    if (acquired.get()) {
+                        slots.release();
+                    }
+                });
         });
     }
 

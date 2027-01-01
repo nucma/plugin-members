@@ -42,17 +42,30 @@ public class MemberDirectMailService {
     static final String CONFIG_KEY = "default-email-notifier.json";
     static final String TEMPLATE_PREFIX = "template-";
 
-    private static final Duration SEND_TIMEOUT = Duration.ofSeconds(20);
+    // 总预算 12*2 + 2(退避) + 10(配置读取) = 36s，小于外层 block(40s)，不再超时后仍延迟投递（HALO-220）
+    private static final Duration SEND_TIMEOUT = Duration.ofSeconds(12);
     private static final Duration SMTP_IO_TIMEOUT = Duration.ofSeconds(8);
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
-    /** 独立守护线程池执行阻塞 SMTP 投递，超时可真正中断 I/O，不长期占用 Reactor 工作线程（HALO-086）。 */
-    private static final java.util.concurrent.ExecutorService SMTP_EXECUTOR =
-        java.util.concurrent.Executors.newCachedThreadPool(r -> {
-            Thread t = new Thread(r, "member-smtp-send");
-            t.setDaemon(true);
-            return t;
-        });
+    /**
+     * 有界线程池 + 有界队列执行阻塞 SMTP 投递：慢 SMTP 时队列满直接拒绝，
+     * 不再用 cached 池无限堆积线程（HALO-086/249）。
+     */
+    private static final int SMTP_MAX_THREADS = 8;
+    private static final int SMTP_QUEUE_CAPACITY = 64;
+    private static final java.util.concurrent.ThreadPoolExecutor SMTP_EXECUTOR =
+        new java.util.concurrent.ThreadPoolExecutor(
+            2, SMTP_MAX_THREADS, 60, java.util.concurrent.TimeUnit.SECONDS,
+            new java.util.concurrent.ArrayBlockingQueue<>(SMTP_QUEUE_CAPACITY),
+            r -> {
+                Thread t = new Thread(r, "member-smtp-send");
+                t.setDaemon(true);
+                return t;
+            },
+            new java.util.concurrent.ThreadPoolExecutor.AbortPolicy());
+    static {
+        SMTP_EXECUTOR.allowCoreThreadTimeOut(true);
+    }
 
     private final ReactiveExtensionClient client;
     private final SettingConfigMember settingConfigMember;
@@ -71,12 +84,17 @@ public class MemberDirectMailService {
         if (to == null || to.isBlank()) {
             return Mono.empty();
         }
-        return Mono.zip(loadTemplate(reasonType), loadSmtp())
+        return Mono.zip(loadTemplate(reasonType), loadSmtp(),
+                settingConfigMember.getBasicConfig()
+                    .timeout(Duration.ofSeconds(2))
+                    .onErrorResume(error -> Mono.empty())
+                    .defaultIfEmpty(null))
             .timeout(Duration.ofSeconds(10))
             .flatMap(tuple -> {
                 var template = tuple.getT1().getSpec().getTemplate();
                 var smtp = tuple.getT2();
-                Map<String, Object> vars = withBrandDefaults(attributes);
+                // 配置在响应式链里预取，渲染阶段纯内存组合，不再 blockOptional 占用事件循环（HALO-249）
+                Map<String, Object> vars = withBrandDefaults(attributes, tuple.getT3());
                 String subject = sanitizeHeader(render(template.getTitle(), vars));
                 String html = render(template.getHtmlBody(), vars);
                 if (html == null || html.isBlank()) {
@@ -91,15 +109,23 @@ public class MemberDirectMailService {
                 }
                 final String body = html;
                 return Mono.fromCallable(() -> {
-                        // 在独立守护线程里执行并限时等待；超时直接 cancel(true) 中断阻塞 socket I/O（HALO-086）
+                        // 有界池执行并限时等待；超时 cancel(true) + 关闭本次已打开的 SMTP socket 真正中断 I/O（HALO-086/220/249）
+                        var sockets = new java.util.concurrent.ConcurrentLinkedQueue<java.net.Socket>();
                         var future = SMTP_EXECUTOR.submit(() -> {
-                            withPluginLoader(() -> doSend(smtp, to, subject, body));
+                            withPluginLoader(() -> doSend(smtp, to, subject, body, sockets));
                             return true;
                         });
                         try {
                             future.get(SMTP_IO_TIMEOUT.toMillis(), java.util.concurrent.TimeUnit.MILLISECONDS);
                         } catch (java.util.concurrent.TimeoutException timeout) {
                             future.cancel(true);
+                            sockets.forEach(socket -> {
+                                try {
+                                    socket.close();
+                                } catch (Exception ignored) {
+                                    // 关闭失败不覆盖原超时异常
+                                }
+                            });
                             throw new java.util.concurrent.TimeoutException("SMTP 投递超时，已中断发送线程");
                         } catch (java.util.concurrent.ExecutionException execution) {
                             Throwable cause = execution.getCause();
@@ -124,17 +150,20 @@ public class MemberDirectMailService {
      * 不再把 nucma.cn 品牌图/域名写死在通知模板里（HALO-078）。
      */
     Map<String, Object> withBrandDefaults(Map<String, Object> attributes) {
+        return withBrandDefaults(attributes, null);
+    }
+
+    Map<String, Object> withBrandDefaults(Map<String, Object> attributes,
+        SettingConfigMember.BasicConfig cfg) {
         Map<String, Object> vars = new HashMap<>(attributes == null ? Map.of() : attributes);
-        var cfg = settingConfigMember.getBasicConfig().blockOptional(Duration.ofSeconds(2)).orElse(null);
         String siteBase = safeExternalBase(externalLinkProcessor.processLink("/"));
         String siteHost = hostOf(siteBase);
         String brandDomain = firstNonBlank(
             cfg == null ? "" : cfg.getMailBrandDomain(), siteHost, "localhost");
         String brandName = firstNonBlank(
             cfg == null ? "" : cfg.getMailBrandName(), brandDomain);
-        String brandLogo = firstNonBlank(
-            cfg == null ? "" : cfg.getMailBrandLogoUrl(),
-            siteBase.isEmpty() ? "" : siteBase + "/themes/theme-nucma/assets/img/nucma-logo.png");
+        // 不硬编码任何特定主题的资源路径；留空即不展示品牌图（HALO-078）
+        String brandLogo = firstNonBlank(cfg == null ? "" : cfg.getMailBrandLogoUrl());
         vars.putIfAbsent("brandDomain", brandDomain);
         vars.putIfAbsent("brandName", brandName);
         vars.putIfAbsent("brandLogoUrl", brandLogo);
@@ -271,20 +300,29 @@ public class MemberDirectMailService {
         return out;
     }
 
-    /** 对渲染后所有 href 属性强制 scheme 白名单，防 javascript:/data: 链接注入。 */
+    /** 对渲染后所有 href/src 属性（大小写、单双引号、无引号全覆盖）强制 scheme 白名单（HALO-054）。 */
     static String sanitizeHrefs(String html) {
         if (html == null) {
             return null;
         }
-        var matcher = java.util.regex.Pattern.compile("(\\s+(?:href|src)=\")([^\"]*)(\")")
+        var matcher = java.util.regex.Pattern.compile(
+            "(?i)(\\s+(?:href|src)\\s*=\\s*)(?:\"([^\"]*)\"|'([^']*)'|([^\\s>\"']+))")
             .matcher(html);
         var out = new StringBuilder();
         while (matcher.find()) {
-            String raw = unescapeHtml(matcher.group(2));
-            String safe = matcher.group(1).strip().equals("src=") && raw.toLowerCase(Locale.ROOT)
-                .startsWith("data:image/") ? raw : safeUrl(raw);
+            String prefix = matcher.group(1);
+            boolean isSrc = "src".equalsIgnoreCase(prefix.trim().split("=", 2)[0]);
+            String quote = matcher.group(2) != null ? "\""
+                : matcher.group(3) != null ? "'" : "";
+            String raw = unescapeHtml(
+                matcher.group(2) != null ? matcher.group(2)
+                    : matcher.group(3) != null ? matcher.group(3) : matcher.group(4));
+            String lower = raw.toLowerCase(Locale.ROOT);
+            boolean inlineImage = isSrc && lower.startsWith("data:image/")
+                && !lower.contains("svg");
+            String safe = inlineImage ? raw : safeUrl(raw);
             matcher.appendReplacement(out, java.util.regex.Matcher.quoteReplacement(
-                matcher.group(1) + escapeHtml(safe) + matcher.group(3)));
+                prefix + quote + escapeHtml(safe) + quote));
         }
         matcher.appendTail(out);
         return out.toString();
@@ -411,19 +449,22 @@ public class MemberDirectMailService {
         }
     }
 
-    private static void doSend(SmtpConfig cfg, String to, String subject, String htmlBody)
-        throws Exception {
+    private static void doSend(SmtpConfig cfg, String to, String subject, String htmlBody,
+        java.util.Queue<java.net.Socket> sockets) throws Exception {
         var props = new Properties();
+        // 记录本次会话打开的 socket：外层超时时可 close 掉阻塞中的 I/O（HALO-220）
+        boolean ssl = "SSL".equalsIgnoreCase(cfg.encryption());
+        var trackedFactory = new TrackingSocketFactory(sockets, ssl);
+        props.put("mail.smtp.socketFactory", trackedFactory);
+        props.put("mail.smtp.socketFactory.fallback", "false");
         props.put("mail.smtp.auth", "true");
         props.put("mail.smtp.host", cfg.host());
         props.put("mail.smtp.port", String.valueOf(cfg.port()));
         props.put("mail.smtp.connectiontimeout", "10000");
         props.put("mail.smtp.timeout", "10000");
         props.put("mail.smtp.writetimeout", "10000");
-        if ("SSL".equalsIgnoreCase(cfg.encryption())) {
+        if (ssl) {
             props.put("mail.smtp.ssl.enable", "true");
-            props.put("mail.smtp.socketFactory.class", "javax.net.ssl.SSLSocketFactory");
-            props.put("mail.smtp.socketFactory.port", String.valueOf(cfg.port()));
         } else if ("TLS".equalsIgnoreCase(cfg.encryption())) {
             props.put("mail.smtp.starttls.enable", "true");
             // 必须升级成功，否则服务端不支持 STARTTLS 时会静默明文投递
@@ -452,6 +493,50 @@ public class MemberDirectMailService {
         message.setContent(htmlBody, "text/html; charset=UTF-8");
         message.saveChanges();
         Transport.send(message);
+    }
+
+    /** 追踪本次 SMTP 会话创建的所有 socket，供超时强制关闭（HALO-220）。 */
+    private static final class TrackingSocketFactory extends javax.net.SocketFactory {
+        private final java.util.Queue<java.net.Socket> sockets;
+        private final boolean ssl;
+
+        TrackingSocketFactory(java.util.Queue<java.net.Socket> sockets, boolean ssl) {
+            this.sockets = sockets;
+            this.ssl = ssl;
+        }
+
+        private javax.net.SocketFactory delegate() {
+            return ssl ? javax.net.ssl.SSLSocketFactory.getDefault()
+                : javax.net.SocketFactory.getDefault();
+        }
+
+        private java.net.Socket track(java.net.Socket socket) {
+            sockets.add(socket);
+            return socket;
+        }
+
+        @Override
+        public java.net.Socket createSocket(String host, int port) throws java.io.IOException {
+            return track(delegate().createSocket(host, port));
+        }
+
+        @Override
+        public java.net.Socket createSocket(String host, int port,
+            java.net.InetAddress localHost, int localPort) throws java.io.IOException {
+            return track(delegate().createSocket(host, port, localHost, localPort));
+        }
+
+        @Override
+        public java.net.Socket createSocket(java.net.InetAddress host, int port) throws java.io.IOException {
+            return track(delegate().createSocket(host, port));
+        }
+
+        @Override
+        public java.net.Socket createSocket(java.net.InetAddress host, int port,
+            java.net.InetAddress localHost, int localPort) throws java.io.IOException {
+            return track(delegate().createSocket(host, port, localHost, localPort));
+        }
+
     }
 
     private static String escapeHtml(String raw) {

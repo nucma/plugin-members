@@ -128,14 +128,14 @@ public class CronMemberSubmitReconciler implements Reconciler<Reconciler.Request
         status.setLastCleanedCount(cleanedCount);
         if (cleanResult.truncated()) {
             // 确实还有可清理记录、或删除持续失败：不推进 lastScheduledTimestamp，
-            // 失败按连续次数指数退避（30s→60s→120s→240s→300s），避免每 30 秒全量空转（HALO-216）
+            // 失败按 backoffSeconds 统一档位退避（30s→60s→120s→240s→300s 封顶），
+            // 实现与注释一致，避免每 30 秒全量空转（HALO-216/253）
+            int previousBackoff = status.getFailureBackoffSeconds() == null
+                ? 0 : Math.max(0, status.getFailureBackoffSeconds());
             int backoffSeconds = cleanResult.failed() > 0
-                ? Math.min(30 * (1 << Math.min(4,
-                    status.getFailureBackoffSeconds() == null ? 0
-                        : Math.max(0, status.getFailureBackoffSeconds() / 30))), 300)
-                : 30;
+                ? backoffSeconds(previousBackoff) : 30;
             int nextBackoff = cleanResult.failed() > 0
-                ? Math.min(backoffSeconds * 2, 300) : 0;
+                ? backoffSeconds(backoffSeconds) : 0;
             status.setFailureBackoffSeconds(nextBackoff);
             status.setLastMessage("本次清理 " + cleanedCount + " 条过期申请"
                 + (cleanResult.failed() > 0 ? "，删除失败 " + cleanResult.failed() + " 条" : "")
@@ -240,6 +240,18 @@ public class CronMemberSubmitReconciler implements Reconciler<Reconciler.Request
     }
 
     private record CleanResult(int cleaned, boolean truncated, int failed) {
+    }
+
+    /** 删除失败的退避档位（秒）：30→60→120→240→300 封顶，实现与注释一致（HALO-253）。 */
+    static final int[] BACKOFF_LADDER = {30, 60, 120, 240, 300};
+
+    static int backoffSeconds(int previousBackoff) {
+        for (int seconds : BACKOFF_LADDER) {
+            if (seconds > previousBackoff) {
+                return seconds;
+            }
+        }
+        return BACKOFF_LADDER[BACKOFF_LADDER.length - 1];
     }
 
     static boolean intervalTooShort(CronExpression expression, Instant now) {

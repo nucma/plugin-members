@@ -564,6 +564,12 @@ spec:
   displayName: "成员认领资料待复核"
   description: "autoApprove=false 时成员自助认领拟改昵称/学校，需管理员在后台复核"
   properties:
+    - name: adminUsername
+      type: string
+      description: "管理员用户名"
+    - name: memberName
+      type: string
+      description: "成员资源名"
     - name: displayName
       type: string
       description: "成员姓名"

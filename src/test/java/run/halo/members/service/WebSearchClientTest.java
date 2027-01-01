@@ -82,6 +82,24 @@ class WebSearchClientTest {
     }
 
     @Test
+    void pinnedAddressKeepsHostnameForTlsSniAndRejectsTunneledPrivateIpv4() throws Exception {
+        var pinned = WebSearchClient.pinnedAddress("www.example.edu",
+            java.net.InetAddress.getByName("93.184.216.34"), 443);
+        // 连接的 IP 固定，但 SNI/证书校验仍使用原始域名（HALO-056）
+        assertThat(pinned.getAddress().getHostAddress()).isEqualTo("93.184.216.34");
+        assertThat(pinned.getHostString()).isEqualTo("www.example.edu");
+        assertThat(pinned.getPort()).isEqualTo(443);
+
+        // 2002:7f00:0001:: 内嵌 127.0.0.1；2001:0:...:7f000001 内嵌 127.0.0.1 取反
+        assertThat(WebSearchClient.isPublicAddress(
+            java.net.InetAddress.getByName("2002:7f00:1::1"))).isFalse();
+        assertThat(WebSearchClient.isPublicAddress(
+            java.net.InetAddress.getByName("2001:0::80ff:fffe"))).isFalse();
+        assertThat(WebSearchClient.isPublicAddress(
+            java.net.InetAddress.getByName("2002:5db8:d822::1"))).isTrue();
+    }
+
+    @Test
     void extractsJsRedirectTarget() {
         assertThat(WebSearchClient.extractJsRedirect("<script>window.location.replace('https://www.cqu.edu.cn/a.htm')</script>"))
             .isEqualTo("https://www.cqu.edu.cn/a.htm");

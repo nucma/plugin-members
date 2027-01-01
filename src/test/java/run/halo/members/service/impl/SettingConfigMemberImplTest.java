@@ -52,6 +52,27 @@ class SettingConfigMemberImplTest {
     }
 
     @Test
+    @DisplayName("verification 组的图形码总开关优先于老 security/basic（HALO-248）")
+    void verificationSubmitCaptchaSwitchWins() {
+        var basic = new BasicGroupConfig();
+        basic.setEnableSubmitCaptcha(true);
+        var verification = new VerificationGroupConfig();
+        verification.setEnableSubmitCaptcha(false);
+
+        var merged = SettingConfigMemberImpl.merge(basic, Optional.empty(),
+            Optional.empty(), Optional.empty(), Optional.empty(),
+            Optional.of(verification), Optional.empty());
+        assertFalse(merged.isEnableSubmitCaptcha());
+
+        verification.setEnableSubmitCaptcha(true);
+        basic.setEnableSubmitCaptcha(false);
+        var mergedOn = SettingConfigMemberImpl.merge(basic, Optional.empty(),
+            Optional.empty(), Optional.empty(), Optional.empty(),
+            Optional.of(verification), Optional.empty());
+        assertTrue(mergedOn.isEnableSubmitCaptcha());
+    }
+
+    @Test
     @DisplayName("老站点没有验证策略组时三条流程默认全开")
     void verificationDefaultsWhenGroupMissing() {
         var claim = new ClaimGroupConfig();

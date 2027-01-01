@@ -123,7 +123,7 @@ public class MemberReconciler implements Reconciler<Reconciler.Request> {
 
                     if (basicConfig != null && basicConfig.isEnableAdminNotification()
                         && StringUtils.isNotBlank(basicConfig.getAdminUsername())) {
-                        adminNoticeSubscription(basicConfig.getAdminUsername());
+                        adminNoticeSubscription(basicConfig.getAdminUsername(), request.name());
                     }
                     if (sendEmail) {
                         if (StringUtils.isNotBlank(basicConfig.getAdminEmail())) {
@@ -217,12 +217,18 @@ public class MemberReconciler implements Reconciler<Reconciler.Request> {
         return Result.doNotRetry();
     }
 
-    void adminNoticeSubscription(String username) {
-        subscribeUserNotification(username, ADMIN_MEMBER_SUBMIT, "adminUsername");
+    /** 带提交资源名的管理员站内订阅：expression 精确绑定该 submit（HALO-244）。 */
+    void adminNoticeSubscription(String username, String submitName) {
+        subscribeAdminStationNotification(username, submitName);
     }
 
+    void adminNoticeSubscription(String username) {
+        subscribeAdminStationNotification(username, "");
+    }
+
+    /** 匿名邮箱不再注册通知中心订阅：此前无 expression 导致历史申请人串收他人通知（HALO-244）。 */
     void adminEmailSubscription(String email) {
-        subscribeEmailNotification(email, ADMIN_MEMBER_SUBMIT, "adminEmail");
+        log.debug("管理员邮件由插件直发，跳过匿名邮箱站内订阅: {}", email);
     }
 
     static boolean tryMarkSubmissionAsNotified(Member member) {
@@ -243,52 +249,90 @@ public class MemberReconciler implements Reconciler<Reconciler.Request> {
         return true;
     }
 
+    /** 申请人邮件由插件直发，不给匿名邮箱订阅任何 Reason（HALO-244）。 */
     void userNoticeSubscription(String email) {
-        subscribeEmailNotification(email, USER_MEMBER_SUBMIT, "email");
+        log.debug("用户邮件由插件直发，跳过匿名邮箱站内订阅");
     }
 
+    /** 审核结果邮件由插件直发，不给匿名邮箱订阅任何 Reason（HALO-244）。 */
     void reviewNoticeSubscription(String email, String status, String reviewAction) {
-        String reasonType;
-        if ("APPROVED".equals(status)) {
-            reasonType = REVIEW_MEMBER_SUBMIT;
-        } else if (REVIEW_ACTION_OFFLINE.equals(reviewAction)) {
-            reasonType = REVIEW_MEMBER_OFFLINE;
-        } else {
-            reasonType = REVIEW_MEMBER_REJECT;
-        }
-        subscribeEmailNotification(email, reasonType, "email");
-    }
-
-    private void subscribeUserNotification(String username, String reasonType, String propertyName) {
-        subscribeNotification(UserIdentity.of(username).name(), username, reasonType, propertyName);
-    }
-
-    private void subscribeEmailNotification(String email, String reasonType, String propertyName) {
-        subscribeNotification(UserIdentity.anonymousWithEmail(email).name(), email,
-            reasonType, propertyName);
+        log.debug("审核结果邮件由插件直发，跳过匿名邮箱站内订阅: {}", status);
     }
 
     /**
-     * 为指定 Halo 用户/匿名邮箱注册站内通知订阅（HALO-053）。
+     * 为管理员注册站内通知订阅（HALO-053/244）。
      *
-     * <p>此前这里是空方法，导致「管理员站内通知」开关打开后管理员收不到任何站内通知。
-     * 订阅通过 Halo NotificationCenter 注册，异步执行并限时，避免拖慢 Reconciler worker。</p>
+     * <p>只给管理员站内通知走订阅；匿名邮箱订阅已移除。订阅带精确 expression
+     * （管理员名 + 该 submit 的 metadata.name），避免所有历史申请人串收他人通知；
+     * 同步限时注册，保证「先订阅后 notify」，失败进入有界 outbox 等待定时任务重试。</p>
      */
-    private void subscribeNotification(String subscriberName, String value,
-        String reasonType, String propertyName) {
-        if (StringUtils.isBlank(subscriberName) || StringUtils.isBlank(reasonType)) {
+    private void subscribeAdminStationNotification(String username, String submitName) {
+        if (StringUtils.isBlank(username)) {
             return;
         }
+        PendingSubscription pending = new PendingSubscription(username, submitName == null ? "" : submitName);
+        try {
+            registerSubscription(pending);
+            SUBSCRIPTION_OUTBOX.remove(pending);
+        } catch (Exception error) {
+            log.warn("注册管理员站内通知订阅失败，已入 outbox: {} -> {}: {}",
+                username, submitName, error.toString());
+            enqueueOutbox(pending);
+        }
+    }
+
+    private void registerSubscription(PendingSubscription pending) {
+        String subscriberName = UserIdentity.of(pending.username()).name();
         var subscriber = new Subscription.Subscriber();
         subscriber.setName(subscriberName);
         var interest = new Subscription.InterestReason();
-        interest.setReasonType(reasonType);
-        AsyncTaskRegistry.track(notificationCenter.subscribe(subscriber, interest)
+        interest.setReasonType(ADMIN_MEMBER_SUBMIT);
+        String expression = "props.adminUsername == '" + escapeExpression(pending.username()) + "'";
+        if (!pending.submitName().isEmpty()) {
+            expression += " && props.memberName == '" + escapeExpression(pending.submitName()) + "'";
+        }
+        interest.setExpression(expression);
+        // 同步限时注册：MemberEvent 发布 notify 前订阅必须已生效（HALO-053/244）
+        notificationCenter.subscribe(subscriber, interest)
             .timeout(RECONCILE_BLOCK_TIMEOUT)
-            .subscribe(subscription -> log.debug("已注册站内通知订阅: {} -> {}",
-                    subscriberName, reasonType),
-                error -> log.warn("注册站内通知订阅失败: {} -> {}: {}",
-                    subscriberName, reasonType, error.toString())));
+            .retryWhen(reactor.util.retry.Retry.backoff(1, Duration.ofMillis(200)))
+            .block(RECONCILE_BLOCK_TIMEOUT.plusSeconds(2));
+        log.debug("已注册管理员站内通知订阅: {} -> {}", subscriberName, expression);
+    }
+
+    private static String escapeExpression(String value) {
+        return value == null ? "" : value.replace("'", "''");
+    }
+
+    private record PendingSubscription(String username, String submitName) {
+    }
+
+    /** 有界内存 outbox：订阅注册瞬时失败时保留待重试项，不阻塞当前成员审核（HALO-053）。 */
+    private static final java.util.Queue<PendingSubscription> SUBSCRIPTION_OUTBOX =
+        new java.util.concurrent.ConcurrentLinkedQueue<>();
+    private static final int MAX_OUTBOX = 200;
+
+    private static void enqueueOutbox(PendingSubscription pending) {
+        if (SUBSCRIPTION_OUTBOX.size() >= MAX_OUTBOX) {
+            SUBSCRIPTION_OUTBOX.poll();
+        }
+        SUBSCRIPTION_OUTBOX.offer(pending);
+    }
+
+    /** 由定时任务周期重试 outbox 中未成功的管理员站内订阅。 */
+    public void flushSubscriptionOutbox() {
+        PendingSubscription pending;
+        int remaining = MAX_OUTBOX;
+        while (remaining-- > 0 && (pending = SUBSCRIPTION_OUTBOX.poll()) != null) {
+            try {
+                registerSubscription(pending);
+            } catch (Exception error) {
+                log.warn("重试管理员站内通知订阅失败，稍后再试: {} -> {}: {}",
+                    pending.username(), pending.submitName(), error.toString());
+                enqueueOutbox(pending);
+                break;
+            }
+        }
     }
 
     /**

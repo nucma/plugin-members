@@ -1,7 +1,8 @@
 <!DOCTYPE html>
-<html lang="zh-CN" xmlns:th="https://www.thymeleaf.org"
-      th:replace="~{layout :: html(head = ~{::head}, content = ~{::content})}">
-<th:block th:fragment="head">
+<!-- 插件自带完整 HTML 骨架，不依赖主题的 layout :: html 片段：
+     无该片段的主题（HALO-087）也能正常渲染 /members 页面。 -->
+<html lang="zh-CN" xmlns:th="https://www.thymeleaf.org">
+<head>
   <title th:text="|成员 - ${site.title}|">成员</title>
   <style>
     .hp-member-page { max-width: 60rem; margin: 0 auto; padding: 2rem 1rem 3rem; }
@@ -46,9 +47,8 @@
     }
     .hp-member-empty { padding: 2rem 0; text-align: center; font-size: .875rem; opacity: .65; }
   </style>
-</th:block>
-
-<th:block th:fragment="content">
+</head>
+<body>
   <div class="hp-member-page">
     <h1>成员</h1>
     <p class="hp-member-desc">共同维护校园沟通秩序的伙伴。</p>
@@ -117,5 +117,5 @@
       暂无成员信息，请在后台添加成员并审核通过。
     </p>
   </div>
-</th:block>
+</body>
 </html>

@@ -12,11 +12,20 @@ public final class AsyncTaskRegistry {
 
     private static final ConcurrentHashMap<Disposable, Boolean> ACTIVE = new ConcurrentHashMap<>();
 
+    /** 插件停用后拒绝一切新登记，杜绝停用后仍有异步回调继续发信或写统计（HALO-073）。 */
+    private static volatile boolean closed = false;
+
     private AsyncTaskRegistry() {
     }
 
-    /** 注册一个在途订阅；已取消的订阅不会保留。 */
+    /** 注册一个在途订阅；已取消或插件已停用时直接 dispose 且不保留。 */
     public static void track(Disposable disposable) {
+        if (closed) {
+            if (disposable != null) {
+                disposable.dispose();
+            }
+            return;
+        }
         ACTIVE.keySet().removeIf(Disposable::isDisposed);
         if (disposable == null || disposable.isDisposed()) {
             return;
@@ -24,8 +33,9 @@ public final class AsyncTaskRegistry {
         ACTIVE.put(disposable, Boolean.TRUE);
     }
 
-    /** 取消所有在途订阅（幂等，可重复调用）。 */
+    /** 取消所有在途订阅并关闭登记闸（幂等，可重复调用）。 */
     public static void cancelAll() {
+        closed = true;
         ACTIVE.keySet().removeIf(disposable -> {
             try {
                 disposable.dispose();
@@ -40,5 +50,10 @@ public final class AsyncTaskRegistry {
     public static int activeCount() {
         ACTIVE.keySet().removeIf(Disposable::isDisposed);
         return ACTIVE.size();
+    }
+
+    /** 仅供测试与插件重新启用时重置关闭闸。 */
+    public static void reopen() {
+        closed = false;
     }
 }

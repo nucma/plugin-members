@@ -62,7 +62,7 @@ class ReviewMemberSubmitClaimButtonTest {
         when(mail.send(eq("review-member-submit"), anyMap(), eq("12345678@qq.com")))
             .thenReturn(Mono.empty());
 
-        publisher().publishReasonBy(member(null), "12345678@qq.com");
+        publisher().publishReasonBy(member(null), "12345678@qq.com").block();
 
         verify(tokens).generateToken("member-1", null);
         @SuppressWarnings("unchecked")
@@ -81,7 +81,7 @@ class ReviewMemberSubmitClaimButtonTest {
         when(mail.send(eq("review-member-submit"), anyMap(), eq("12345678@qq.com")))
             .thenReturn(Mono.empty());
 
-        publisher().publishReasonBy(member("https://qm.qq.com/q/abc"), "12345678@qq.com");
+        publisher().publishReasonBy(member("https://qm.qq.com/q/abc"), "12345678@qq.com").block();
 
         verify(tokens, never()).generateToken(any(), any());
         @SuppressWarnings("unchecked")

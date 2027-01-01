@@ -145,24 +145,27 @@ public class MemberEndpoint implements CustomEndpoint {
         // 否则认领/撤回拿到的码签发在 apply 用途下，校验永远不匹配（开启图码后永远失败）。
         String requestedPurpose = request.queryParam("purpose")
             .map(String::trim).orElse("");
-        String purpose;
+        final String purpose;
+        final String warning;
         if (requestedPurpose.isEmpty()) {
-            // 主题前端未传 purpose 时按来源页推断，避免认领/撤回流程拿到 apply 用途的码永远校验失败
-            // （HALO-150/192）；显式传参始终优先。
-            String referer = request.headers().firstHeader("Referer");
-            String path = referer == null ? "" : referer.toLowerCase(java.util.Locale.ROOT);
-            if (path.contains("/claim")) {
-                purpose = MemberCaptchaService.PURPOSE_CLAIM;
-            } else if (path.contains("/withdraw")) {
-                purpose = MemberCaptchaService.PURPOSE_WITHDRAW;
+            // 主题前端未传 purpose 时仅按 Referer 的路径段精确推断，绝不看 query 子串（HALO-254）；
+            // 推断不出时回落 apply 并显式告警，不再静默无提示（HALO-150/192）。
+            String inferred = inferPurposeFromReferer(request.headers().firstHeader("Referer"));
+            if (inferred != null) {
+                purpose = inferred;
+                warning = "";
             } else {
                 purpose = MemberCaptchaService.PURPOSE_APPLY;
+                warning = "未声明图形码用途，已按申请用途签发；认领/撤回请显式传 purpose";
+                log.warn("issueCaptcha 未收到显式 purpose 且 Referer 路径不匹配，"
+                    + "按 apply 签发：{}", request.headers().firstHeader("Referer"));
             }
         } else if (MemberCaptchaService.PURPOSE_APPLY.equals(requestedPurpose)
             || MemberCaptchaService.PURPOSE_CLAIM.equals(requestedPurpose)
             || MemberCaptchaService.PURPOSE_WITHDRAW.equals(requestedPurpose)
             || MemberCaptchaService.PURPOSE_QQ_RESOLVE.equals(requestedPurpose)) {
             purpose = requestedPurpose;
+            warning = "";
         } else {
             // 未知 purpose 明确报错，不再静默按申请用途签发（HALO-192）
             return problem(HttpStatus.BAD_REQUEST,
@@ -181,7 +184,8 @@ public class MemberEndpoint implements CustomEndpoint {
                                 + Base64.getEncoder().encodeToString(result.png()),
                             result.expiresInSeconds(),
                             "",
-                            purpose));
+                            purpose,
+                            warning));
                     case RATE_LIMITED -> problem(HttpStatus.TOO_MANY_REQUESTS,
                         "https://halo.run/probs/request-not-permitted",
                         "请求过于频繁",
@@ -195,6 +199,30 @@ public class MemberEndpoint implements CustomEndpoint {
                     "https://halo.run/probs/member-application-forbidden",
                     "请求被拒绝", "请求被安全策略拒绝"))
             .doOnError(error -> log.error("获取成员申请验证码失败", error));
+    }
+
+    /** 只匹配 Referer 的真实路径末段（/claim、/withdraw），完全忽略 query（HALO-254）。 */
+    static String inferPurposeFromReferer(String referer) {
+        if (referer == null || referer.isBlank()) {
+            return null;
+        }
+        String path;
+        try {
+            path = java.net.URI.create(referer.trim()).getPath();
+        } catch (IllegalArgumentException ignored) {
+            return null;
+        }
+        if (path == null) {
+            return null;
+        }
+        String trimmed = path.toLowerCase(java.util.Locale.ROOT).replaceAll("/+$", "");
+        if ("/claim".equals(trimmed) || trimmed.endsWith("/claim")) {
+            return MemberCaptchaService.PURPOSE_CLAIM;
+        }
+        if ("/withdraw".equals(trimmed) || trimmed.endsWith("/withdraw")) {
+            return MemberCaptchaService.PURPOSE_WITHDRAW;
+        }
+        return null;
     }
 
     /**
@@ -258,7 +286,7 @@ public class MemberEndpoint implements CustomEndpoint {
                                     ? problem(HttpStatus.CONFLICT,
                                         "https://halo.run/probs/member-apply-code-unavailable",
                                         "申请暂不可用", reason.get())
-                                    : deliverApplyCode(qq));
+                                    : deliverApplyCode(qq, body));
                         });
                 }))
             .onErrorResume(CaptchaRejectedException.class, error ->
@@ -290,15 +318,16 @@ public class MemberEndpoint implements CustomEndpoint {
         });
     }
 
-    /** 生成邮箱验证码并通过通知中心投递到 QQ 邮箱。 */
-    private Mono<ServerResponse> deliverApplyCode(String qq) {
+    /** 生成邮箱验证码并通过通知中心投递到 QQ 邮箱；验证码绑定规范化后的申请字段哈希（HALO-082）。 */
+    private Mono<ServerResponse> deliverApplyCode(String qq, SendApplyCodeRequest body) {
         String email = EmailUtils.normalize(EmailUtils.resolveEmail(null, qq));
         if (email.isEmpty()) {
             return problem(HttpStatus.BAD_REQUEST,
                 "https://halo.run/probs/invalid-member-application",
                 "申请验证码请求无效", "QQ 号格式不正确");
         }
-        String key = applyCodeKey(qq);
+        String key = applyCodeKey(qq, normalizedFieldHash(
+            body.displayName(), body.school(), body.groupName(), body.qqFriendLink()));
         String code = codeService.generateCodeIfAbsent(key);
         if (code == null) {
             return problem(HttpStatus.TOO_MANY_REQUESTS,
@@ -339,6 +368,46 @@ public class MemberEndpoint implements CustomEndpoint {
     private static String applyCodeKey(String qq) {
         // 与下架/认领验证码分命名空间：都是发到 QQ 邮箱，不能互相覆盖或复用
         return "apply:" + qq;
+    }
+
+    private static String applyCodeKey(String qq, String fieldHash) {
+        // 老主题只传 qq 时字段哈希为空，沿用旧键；新流程带字段哈希，改了资料即验证码不匹配
+        return fieldHash.isEmpty() ? applyCodeKey(qq) : "apply:" + qq + ":" + fieldHash;
+    }
+
+    /**
+     * 规范化申请字段并生成短哈希：大小写/前后空白归一化后参与绑定，
+     * 防止拿到验证码后改昵称/学校/分组/好友链接提交（HALO-082）。
+     */
+    static String normalizedFieldHash(String displayName, String school, String groupName,
+        String qqFriendLink) {
+        String[] fields = {
+            normalizeField(displayName), normalizeField(school),
+            normalizeField(groupName), normalizeField(qqFriendLink)
+        };
+        boolean any = false;
+        var payload = new StringBuilder();
+        for (String field : fields) {
+            if (!field.isEmpty()) {
+                any = true;
+            }
+            payload.append(field.length()).append(':').append(field).append('|');
+        }
+        if (!any) {
+            return "";
+        }
+        try {
+            byte[] digest = java.security.MessageDigest.getInstance("SHA-256")
+                .digest(payload.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            return java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(digest)
+                .substring(0, 16);
+        } catch (java.security.NoSuchAlgorithmException error) {
+            throw new IllegalStateException("SHA-256 unavailable", error);
+        }
+    }
+
+    private static String normalizeField(String value) {
+        return value == null ? "" : value.trim().replaceAll("\\s+", " ");
     }
 
     private static String escapeExpressionValue(String value) {
@@ -475,6 +544,17 @@ public class MemberEndpoint implements CustomEndpoint {
             if (code.isEmpty()) {
                 throw new IllegalArgumentException("请填写邮箱验证码");
             }
+            String boundKey = applyCodeKey(qq, normalizedFieldHash(
+                request.displayName(), request.school(), request.groupName(),
+                request.qqFriendLink()));
+            if (!boundKey.equals(applyCodeKey(qq)) && codeService.hasValidCode(boundKey)) {
+                // 只校验不消费：改了资料导致不匹配时，原表单的验证码仍应可用（HALO-082）
+                if (!codeService.peekCode(boundKey, code)
+                    || !codeService.verifyCode(boundKey, code)) {
+                    throw new IllegalArgumentException("申请资料与邮箱验证码不匹配，请重新获取验证码");
+                }
+                return;
+            }
             if (!codeService.verifyCode(applyCodeKey(qq), code)) {
                 throw new IllegalArgumentException("邮箱验证码错误或已过期，请重新获取");
             }
@@ -564,7 +644,11 @@ public class MemberEndpoint implements CustomEndpoint {
     public record SendApplyCodeRequest(
         String qq,
         String captchaChallengeId,
-        String captchaCode
+        String captchaCode,
+        String displayName,
+        String school,
+        String groupName,
+        String qqFriendLink
     ) {}
 
     /**
@@ -584,5 +668,5 @@ public class MemberEndpoint implements CustomEndpoint {
      * 图形验证码响应，图片以 data URL 返回，客户端只需回传 challengeId
      */
     public record CaptchaResponse(String challengeId, String image, long expiresInSeconds,
-                                  String officialPrefix, String purpose) {}
+                                  String officialPrefix, String purpose, String warning) {}
 }

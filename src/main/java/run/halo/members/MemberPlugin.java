@@ -81,7 +81,8 @@ public class MemberPlugin extends BasePlugin {
         });
         schemeManager.register(MemberGroup.class);
         schemeManager.register(CronMemberSubmit.class);
-        // 插件重新启用时恢复定时清理（PostConstruct 只在首次加载执行）
+        // 插件重新启用时重开异步登记闸并恢复定时清理（PostConstruct 只在首次加载执行）
+        AsyncTaskRegistry.reopen();
         if (scheduledTasks != null) {
             scheduledTasks.start();
         }

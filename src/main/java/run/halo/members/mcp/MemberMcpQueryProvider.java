@@ -250,39 +250,40 @@ public class MemberMcpQueryProvider extends AbstractMemberMcpToolProvider {
                     var instant = instantArg(args, "joinedAt");
                     joinedAt = instant == null ? "" : instant.toString();
                 }
-                return client.fetch(Member.class, name)
-                    .flatMap(member -> {
-                        var spec = member.getSpec();
-                        if (displayName != null) {
-                            spec.setDisplayName(displayName);
-                        }
-                        if (email != null) {
-                            spec.setEmail(email);
-                        }
-                        if (school != null) {
-                            spec.setSchool(school);
-                        }
-                        if (qq != null) {
-                            spec.setQq(qq);
-                        }
-                        if (groupName != null) {
-                            spec.setGroupName(groupName);
-                        }
-                        if (friendLink != null) {
-                            spec.setQqFriendLink(friendLink.isEmpty() ? null : friendLink);
-                        }
-                        if (joinedAt != null) {
-                            spec.setJoinedAt(joinedAt.isEmpty() ? null : joinedAt);
-                        }
-                        if (hasBackground) {
-                            spec.setBackground(backgroundInput);
-                        }
-                        return client.update(member);
-                    })
-                    .map(updated -> McpToolResult.success(memberDetail(updated),
-                        "Member " + name + " updated"))
-                    .switchIfEmpty(Mono.fromSupplier(() -> McpToolResult.error("NOT_FOUND",
-                        "Member " + name + " was not found.")));
+                return resolveExistingGroupName(groupName)
+                    .flatMap(resolvedGroup -> client.fetch(Member.class, name)
+                        .flatMap(member -> {
+                            var spec = member.getSpec();
+                            if (displayName != null) {
+                                spec.setDisplayName(displayName);
+                            }
+                            if (email != null) {
+                                spec.setEmail(email);
+                            }
+                            if (school != null) {
+                                spec.setSchool(school);
+                            }
+                            if (qq != null) {
+                                spec.setQq(qq);
+                            }
+                            if (groupName != null) {
+                                spec.setGroupName(resolvedGroup);
+                            }
+                            if (friendLink != null) {
+                                spec.setQqFriendLink(friendLink.isEmpty() ? null : friendLink);
+                            }
+                            if (joinedAt != null) {
+                                spec.setJoinedAt(joinedAt.isEmpty() ? null : joinedAt);
+                            }
+                            if (hasBackground) {
+                                spec.setBackground(backgroundInput);
+                            }
+                            return client.update(member);
+                        })
+                        .map(updated -> McpToolResult.success(memberDetail(updated),
+                            "Member " + name + " updated"))
+                        .switchIfEmpty(Mono.fromSupplier(() -> McpToolResult.error("NOT_FOUND",
+                            "Member " + name + " was not found."))));
             }))
             .build();
     }
@@ -320,21 +321,33 @@ public class MemberMcpQueryProvider extends AbstractMemberMcpToolProvider {
                 // 未给 names 且未给筛选条件时导出全部成员（旧实现传 null 会得到空名单只剩表头）。
                 return memberQueryService.streamMembers(status, groupName)
                     .map(member -> member.getMetadata().getName())
+                    // 导出全量也必须封顶，避免无界 collectList 驻留与超长响应（HALO-072）
+                    .take(run.halo.members.service.impl.MemberBatchServiceImpl.MAX_EXPORT_ITEMS)
                     .collectList()
                     .doOnNext(all -> log.info("MCP export_member_data: format={} status={} group={} count={}",
                         format, status, groupName, all.size()))
-                    .flatMap(memberNames -> exportMembers(memberNames, format));
+                    .flatMap(memberNames -> exportMembers(memberNames, format,
+                        memberNames.size() >= run.halo.members.service.impl.MemberBatchServiceImpl.MAX_EXPORT_ITEMS));
             }))
             .build();
     }
 
     private Mono<McpToolResult> exportMembers(List<String> memberNames, String format) {
+        return exportMembers(memberNames, format, false);
+    }
+
+    private Mono<McpToolResult> exportMembers(List<String> memberNames, String format,
+        boolean truncated) {
         var export = "json".equalsIgnoreCase(format)
             ? memberBatchService.exportToJSON(memberNames)
             : memberBatchService.exportToCSV(memberNames);
-        return export.map(data -> McpToolResult.success(
-            Map.of("format", format, "data", data),
-            "Member data exported as " + format));
+        return export.map(data -> {
+            var content = new java.util.LinkedHashMap<String, Object>();
+            content.put("format", format);
+            content.put("data", data);
+            content.put("truncated", truncated);
+            return McpToolResult.success(content, "Member data exported as " + format);
+        });
     }
     
 
@@ -430,53 +443,56 @@ public class MemberMcpQueryProvider extends AbstractMemberMcpToolProvider {
                     }
                     friendLink = normalized;
                 }
-                return Flux.fromIterable(names)
-                    .concatMap(name -> client.fetch(Member.class, name)
-                        .flatMap(member -> {
-                            var spec = member.getSpec();
-                            // 先判定差异、再决定是否落笔：预览模式不能就地改实体，
-                            // 否则调用方拿到的对象已经被"预演"污染。
-                            boolean changed = false;
-                            if (school != null && !school.equals(spec.getSchool())) {
-                                changed = true;
-                            }
-                            if (groupName != null && !groupName.equals(spec.getGroupName())) {
-                                changed = true;
-                            }
-                            if (clearGroup && !isBlank(spec.getGroupName())) {
-                                changed = true;
-                            }
-                            if (friendLink != null && !friendLink.equals(
-                                spec.getQqFriendLink() == null ? "" : spec.getQqFriendLink())) {
-                                changed = true;
-                            }
-                            if (!changed) {
-                                return Mono.just(reviewItem(name, "UNCHANGED",
-                                    "Fields already match."));
-                            }
-                            if (dryRun) {
-                                return Mono.just(reviewItem(name, "PLANNED",
-                                    "Would be updated."));
-                            }
-                            if (school != null) {
-                                spec.setSchool(school);
-                            }
-                            if (groupName != null) {
-                                spec.setGroupName(groupName);
-                            }
-                            if (clearGroup) {
-                                spec.setGroupName(null);
-                            }
-                            if (friendLink != null) {
-                                spec.setQqFriendLink(friendLink.isEmpty() ? null : friendLink);
-                            }
-                            return client.update(member)
-                                .map(saved -> reviewItem(name, "UPDATED", "Updated."));
-                        })
-                        .switchIfEmpty(Mono.fromSupplier(
-                            () -> reviewItem(name, "NOT_FOUND", "Member was not found.")))
-                        .onErrorResume(error -> Mono.just(reviewItem(name, "FAILED",
-                            error.getMessage() != null ? error.getMessage() : "unknown"))))
+                return resolveExistingGroupName(groupName)
+                    .flatMapMany(resolvedGroup -> Flux.fromIterable(names)
+                        .concatMap(name -> client.fetch(Member.class, name)
+                            .flatMap(member -> {
+                                var spec = member.getSpec();
+                                // 先判定差异、再决定是否落笔：预览模式不能就地改实体，
+                                // 否则调用方拿到的对象已经被"预演"污染。
+                                boolean changed = false;
+                                if (school != null && !school.equals(spec.getSchool())) {
+                                    changed = true;
+                                }
+                                if (resolvedGroup != null && !resolvedGroup.isEmpty()
+                                    && !resolvedGroup.equals(spec.getGroupName())) {
+                                    changed = true;
+                                }
+                                if (clearGroup && !isBlank(spec.getGroupName())) {
+                                    changed = true;
+                                }
+                                if (friendLink != null && !friendLink.equals(
+                                    spec.getQqFriendLink() == null ? "" : spec.getQqFriendLink())) {
+                                    changed = true;
+                                }
+                                if (!changed) {
+                                    return Mono.just(reviewItem(name, "UNCHANGED",
+                                        "Fields already match."));
+                                }
+                                if (dryRun) {
+                                    return Mono.just(reviewItem(name, "PLANNED",
+                                        "Would be updated."));
+                                }
+                                if (school != null) {
+                                    spec.setSchool(school);
+                                }
+                                if (resolvedGroup != null && !resolvedGroup.isEmpty()) {
+                                    spec.setGroupName(resolvedGroup);
+                                }
+                                if (clearGroup) {
+                                    spec.setGroupName(null);
+                                }
+                                if (friendLink != null) {
+                                    spec.setQqFriendLink(friendLink.isEmpty() ? null : friendLink);
+                                }
+                                return client.update(member)
+                                    .map(saved -> reviewItem(name, "UPDATED", "Updated."));
+                            })
+                            .switchIfEmpty(Mono.fromSupplier(
+                                () -> reviewItem(name, "NOT_FOUND", "Member was not found.")))
+                            .onErrorResume(error -> Mono.just(reviewItem(name, "FAILED",
+                                error.getMessage() != null ? error.getMessage() : "unknown"))))
+                    )
                     .collectList()
                     .map(items -> {
                         var content = new LinkedHashMap<String, Object>();

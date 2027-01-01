@@ -98,6 +98,71 @@ const { data: claimsData, isLoading: claimsLoading, isError: claimsError, refetc
 
 const claims = computed(() => claimsData.value || []);
 
+interface PendingClaim {
+  memberName: string;
+  displayName: string;
+  qq: string;
+  pendingProfile: Record<string, string>;
+}
+
+const { data: pendingData, isLoading: pendingLoading, refetch: refetchPending } = useQuery<PendingClaim[]>({
+  queryKey: ["plugin:members:claim-pending"],
+  queryFn: async () => {
+    const { data } = await axiosInstance.get(`${CLAIM_API_BASE}/members/-/claim-pending`);
+    return data.items || [];
+  },
+});
+
+const pendingClaims = computed(() => pendingData.value || []);
+
+// 官方直通口令后台生成入口与审计查询（HALO-048）：仅成员管理角色可见
+const bypassPassword = ref("");
+const generatedBypassHash = ref("");
+const { data: bypassAuditData, refetch: refetchBypassAudit } = useQuery<{ events: string[] }>({
+  queryKey: ["plugin:members:official-bypass-audit"],
+  queryFn: async () => {
+    const { data } = await axiosInstance.get(`${CLAIM_API_BASE}/members/-/official-bypass-audit`);
+    return data;
+  },
+});
+const bypassAuditEvents = computed(() => bypassAuditData.value?.events || []);
+
+const generateBypassHashMutation = useMutation({
+  mutationFn: async (password: string) => {
+    const { data } = await axiosInstance.post(
+      `${CLAIM_API_BASE}/members/-/official-bypass-hash`,
+      { password },
+    );
+    return data.hash as string;
+  },
+  onSuccess: (hash: string) => {
+    generatedBypassHash.value = hash;
+    bypassPassword.value = "";
+    Toast.success("已生成 pbkdf2 摘要，请填入后台设置的官方直通密码");
+    refetchBypassAudit();
+  },
+  onError: (error: any) => {
+    Toast.error(errorMessage(error, "生成失败"));
+  },
+});
+
+const reviewPendingMutation = useMutation({
+  mutationFn: async ({ memberName, approve }: { memberName: string; approve: boolean }) => {
+    await axiosInstance.post(
+      `${CLAIM_API_BASE}/members/${encodeURIComponent(memberName)}/claim-pending/review`,
+      { approve },
+    );
+  },
+  onSuccess: (_data, variables) => {
+    Toast.success(variables.approve ? "认领资料已通过并生效" : "认领资料已驳回");
+    queryClient.invalidateQueries({ queryKey: ["plugin:members:claim-pending"] });
+    queryClient.invalidateQueries({ queryKey: ["plugin:members:incomplete"] });
+  },
+  onError: (error: any) => {
+    Toast.error(errorMessage(error, "复核失败"));
+  },
+});
+
 const generateMutation = useMutation({
   mutationFn: async (memberNames: string[]) => {
     const { data } = await axiosInstance.post(`${CLAIM_API_BASE}/members/-/claims-generate`, { memberNames });
@@ -312,6 +377,8 @@ const handleSelectAllClaims = () => {
 const refreshAll = () => {
   refetchIncomplete();
   refetchClaims();
+  refetchPending();
+  refetchBypassAudit();
 };
 
 // 分组展示名缺失时回退到分组标识，两者都没有才算未分组
@@ -337,6 +404,101 @@ const groupLabel = (item: { groupName?: string; groupDisplayName?: string }) =>
   </VPageHeader>
 
   <div class="m-4 space-y-4">
+    <!-- 官方直通口令：后台生成 pbkdf2 摘要并查询落库审计（HALO-048） -->
+    <div class="bg-white rounded-lg shadow-sm p-4">
+      <h3 class="text-lg font-medium">官方直通口令（内部代录）</h3>
+      <p class="text-sm text-gray-500 mt-1">
+        输入 12-128 位且至少 3 类字符的口令生成带盐慢哈希（pbkdf2:），把摘要填入「验证策略 → 官方直通密码」即可避免明文落库。
+      </p>
+      <div class="flex flex-wrap items-center gap-2 mt-3">
+        <input
+          v-model="bypassPassword"
+          type="password"
+          autocomplete="new-password"
+          placeholder="输入原始口令（不会回显或保存）"
+          class="rounded-md border border-gray-300 px-3 py-1.5 text-sm flex-1 min-w-[240px]"
+        />
+        <VButton
+          size="xs"
+          type="primary"
+          :loading="generateBypassHashMutation.isPending.value"
+          :disabled="!bypassPassword"
+          @click="generateBypassHashMutation.mutate(bypassPassword)"
+        >
+          生成摘要
+        </VButton>
+      </div>
+      <div v-if="generatedBypassHash" class="mt-2 text-xs font-mono bg-gray-50 rounded p-2 break-all">
+        {{ generatedBypassHash }}
+      </div>
+      <div class="mt-4">
+        <h4 class="text-sm font-medium">爆破审计记录（最近 {{ bypassAuditEvents.length }} 条）</h4>
+        <ul v-if="bypassAuditEvents.length" class="mt-2 text-xs font-mono text-gray-600 space-y-1 max-h-40 overflow-y-auto">
+          <li v-for="(line, index) in [...bypassAuditEvents].reverse()" :key="index">{{ line }}</li>
+        </ul>
+        <p v-else class="text-xs text-gray-400 mt-1">暂无审计记录</p>
+      </div>
+    </div>
+
+    <!-- 认领待复核资料：autoApprove=false 时拟改昵称/学校/头像/QQ 链接不直接公示（HALO-196/247） -->
+    <div class="bg-white rounded-lg shadow-sm">
+      <div class="p-4 border-b">
+        <h3 class="text-lg font-medium">
+          认领资料待复核
+          <span class="text-sm text-gray-500 ml-2">({{ pendingClaims.length }})</span>
+        </h3>
+        <p class="text-sm text-gray-500 mt-1">
+          成员自助认领提交的拟改昵称、学校、头像与 QQ 链接，复核通过后才会写入公开资料。
+        </p>
+      </div>
+      <VLoading v-if="pendingLoading" />
+      <div v-else-if="pendingClaims.length === 0" class="p-6 text-center text-gray-500">
+        暂无待复核的认领资料
+      </div>
+      <div v-else class="overflow-x-auto">
+        <table class="w-full">
+          <thead class="bg-gray-50 text-xs text-gray-500 uppercase">
+            <tr>
+              <th class="px-4 py-3 text-left">成员</th>
+              <th class="px-4 py-3 text-left">拟改资料</th>
+              <th class="px-4 py-3 text-right">操作</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y">
+            <tr v-for="item in pendingClaims" :key="item.memberName" class="hover:bg-gray-50">
+              <td class="px-4 py-3">
+                <div class="font-medium">{{ item.displayName }}</div>
+                <div class="text-xs text-gray-500">{{ item.memberName }} · QQ {{ item.qq || "-" }}</div>
+              </td>
+              <td class="px-4 py-3 text-sm font-mono">
+                {{ JSON.stringify(item.pendingProfile) }}
+              </td>
+              <td class="px-4 py-3 text-right">
+                <VSpace>
+                  <VButton
+                    size="xs"
+                    type="primary"
+                    :loading="reviewPendingMutation.isPending.value"
+                    @click="reviewPendingMutation.mutate({ memberName: item.memberName, approve: true })"
+                  >
+                    通过
+                  </VButton>
+                  <VButton
+                    size="xs"
+                    type="danger"
+                    :loading="reviewPendingMutation.isPending.value"
+                    @click="reviewPendingMutation.mutate({ memberName: item.memberName, approve: false })"
+                  >
+                    驳回
+                  </VButton>
+                </VSpace>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
     <!-- 信息不完善的成员 -->
     <div class="bg-white rounded-lg shadow-sm">
       <div class="p-4 border-b">

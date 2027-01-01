@@ -128,11 +128,21 @@ public class StudentCountStore {
     /** 队列状态变化（入队 / 标记 RUNNING / 失败重试）用指定 computedAt，不冒充成功计算时间。 */
     public Mono<Snapshot> save(List<Entry> entries, long total, long previousTotal,
                                String computedAt) {
-        return saveAttempt(entries, previousTotal, computedAt, 0);
+        return save(entries, total, previousTotal, computedAt, java.util.Set.of());
+    }
+
+    /**
+     * 带删除墓碑的保存：冲突重试时，远端快照中属于 {@code deletedSchools} 的学校绝不合并回来，
+     * 避免乐观锁冲突让对账删除的旧校复活（HALO-077/154/218）。
+     */
+    public Mono<Snapshot> save(List<Entry> entries, long total, long previousTotal,
+                               String computedAt, java.util.Set<String> deletedSchools) {
+        return saveAttempt(entries, previousTotal, computedAt, deletedSchools, 0);
     }
 
     private Mono<Snapshot> saveAttempt(List<Entry> entries, long previousTotal,
-                                       String computedAt, int attempt) {
+                                       String computedAt, java.util.Set<String> deletedSchools,
+                                       int attempt) {
         final String stamp = computedAt == null ? "" : computedAt;
         return client.fetch(ConfigMap.class, NAME)
             .flatMap(existing -> {
@@ -154,18 +164,32 @@ public class StudentCountStore {
                 ? Mono.delay(Duration.ofMillis(150L * (attempt + 1)))
                     .then(client.fetch(ConfigMap.class, NAME)
                         .map(cm -> parse(cm.getData() == null ? "" : cm.getData().getOrDefault("snapshot", "")))
-                        .map(latest -> mergeBySchool(entries, latest.entries()))
-                        .flatMap(merged -> saveAttempt(merged, Math.max(previousTotal, 0L),
-                            computedAt, attempt + 1)))
+                        .flatMap(latest -> {
+                            var merged = mergeBySchool(entries, latest.entries(), deletedSchools);
+                            // previousTotal 取远端较新的值，避免用本地过期值覆盖动画基准（HALO-218）
+                            long previous = Math.max(latest.previousTotal(), Math.max(previousTotal, 0L));
+                            return saveAttempt(merged, previous, computedAt, deletedSchools, attempt + 1);
+                        }))
                 : Mono.error(error));
+    }
+
+    public static List<Entry> mergeBySchool(List<Entry> local, List<Entry> remote) {
+        return mergeBySchool(local, remote, java.util.Set.of());
     }
 
     /**
      * 仅在写冲突（409）时按学校合并「本次结果」与「并发写入的最新快照」，
-     * 避免 replace 语义下重放过期快照把别人刚写入的学校冲掉（HALO-218/056）。
-     * 无冲突的正常保存仍维持完整 replace 语义，保证对账删除的学校不会复活。
+     * 尊重删除墓碑（{@code deletedSchools} 中的学校绝不复活），其余按 updatedAt 取新
+     * （HALO-077/154/218/056）。无冲突的正常保存仍维持完整 replace 语义。
      */
-    public static List<Entry> mergeBySchool(List<Entry> local, List<Entry> remote) {
+    public static List<Entry> mergeBySchool(List<Entry> local, List<Entry> remote,
+                                            java.util.Set<String> deletedSchools) {
+        var tombstones = new java.util.HashSet<String>();
+        if (deletedSchools != null) {
+            for (String school : deletedSchools) {
+                tombstones.add(normalize(school));
+            }
+        }
         var merged = new LinkedHashMap<String, Entry>();
         for (var entry : local) {
             if (entry != null && entry.school() != null) {
@@ -177,6 +201,9 @@ public class StudentCountStore {
                 continue;
             }
             String key = normalize(entry.school());
+            if (tombstones.contains(key)) {
+                continue;
+            }
             var current = merged.get(key);
             if (current == null || isNewer(entry, current)) {
                 merged.put(key, entry);

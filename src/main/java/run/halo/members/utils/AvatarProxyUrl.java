@@ -80,7 +80,12 @@ public final class AvatarProxyUrl {
 
     /** 真正决定头像图片的语义参数白名单；其余随机参数既不串图也不参与缓存键（HALO-194）。 */
     private static final Set<String> IMAGE_QUERY_KEYS = Set.of(
-        "s", "size", "uin", "uins", "dst_uin", "src_uin", "b", "nk", "dsttype", "type", "aid", "ver");
+        "s", "size", "uin", "uins", "dst_uin", "src_uin", "b", "nk", "dsttype", "type",
+        "aid", "ver", "k", "spec");
+
+    /** 缓存键中允许的参数值形态：挡住任意长/含分隔符的注入值（HALO-061）。 */
+    private static final java.util.regex.Pattern SAFE_VALUE =
+        java.util.regex.Pattern.compile("^[A-Za-z0-9._~=-]{0,64}$");
 
     /**
      * 规范化缓存键：主机小写 + 路径 + 语义头像参数（按名称排序）。
@@ -99,7 +104,9 @@ public final class AvatarProxyUrl {
             for (String part : query.split("&")) {
                 int eq = part.indexOf('=');
                 String name = eq < 0 ? part : part.substring(0, eq);
-                if (IMAGE_QUERY_KEYS.contains(name.toLowerCase(Locale.ROOT))) {
+                String value = eq < 0 ? "" : part.substring(eq + 1);
+                if (IMAGE_QUERY_KEYS.contains(name.toLowerCase(Locale.ROOT))
+                    && SAFE_VALUE.matcher(value).matches()) {
                     kept.add(part);
                 }
             }
