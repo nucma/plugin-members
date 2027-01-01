@@ -71,4 +71,28 @@ class RequestUtilsTest {
             RequestUtils.setConfiguredTrustedProxies("");
         }
     }
+
+    @Test
+    void normalizesIpv4MappedIpv6AtOffsetTenAndEleven() throws Exception {
+        byte[] mapped = RequestUtils.normalizedBytes(
+            java.net.InetAddress.getByName("::ffff:192.0.2.7"));
+        assertThat(mapped).containsExactly((byte) 192, (byte) 0, (byte) 2, (byte) 7);
+
+        byte[] plainV4 = RequestUtils.normalizedBytes(
+            java.net.InetAddress.getByName("192.0.2.7"));
+        assertThat(plainV4).isEqualTo(mapped);
+
+        byte[] plainV6 = RequestUtils.normalizedBytes(
+            java.net.InetAddress.getByName("2001:db8::1"));
+        assertThat(plainV6).hasSize(16);
+
+        // 前 10 字节非全零时即便 [10]/[11] 为 0xff 也不能误判为 mapped IPv4
+        byte[] malformed = new byte[16];
+        malformed[0] = 1;
+        malformed[10] = (byte) 0xff;
+        malformed[11] = (byte) 0xff;
+        malformed[15] = 7;
+        assertThat(RequestUtils.normalizedBytes(
+            java.net.InetAddress.getByAddress(malformed))).hasSize(16);
+    }
 }

@@ -84,9 +84,9 @@ public class AvatarProxyEndpoint implements CustomEndpoint {
         return GroupVersion.parseAPIVersion("api.plugin.halo.run/v1alpha1");
     }
 
-    /** 单 IP 回源上限提高到 120/分，配合单飞合并，NAT 出口冷缓存成员墙不再误伤（HALO-193）。 */
-    private static final int RATE_LIMIT_PER_MINUTE = 120;
-    private static final int MAX_RATE_KEYS = 2000;
+    /** 单 IP 回源上限提高到 300/分，配合单飞合并与上游并发上限，NAT 出口冷缓存成员墙不再误伤（HALO-193）。 */
+    private static final int RATE_LIMIT_PER_MINUTE = 300;
+    private static final int MAX_RATE_KEYS = 4000;
     private final java.util.Map<String, RateWindow> rateWindows = new ConcurrentHashMap<>();
 
     private static final class RateWindow {
@@ -120,8 +120,8 @@ public class AvatarProxyEndpoint implements CustomEndpoint {
     /**
      * 限流只针对回源（缓存未命中）请求：成员墙一屏几十个头像、NAT 共用出口时，
      * 缓存命中也计数会把正常浏览打成 429（HALO-193）。缓存命中的响应由本地缓存直接返回，
-     * 不会放大上游请求。淘汰按最近访问时间做 LRU（只清过期或最久未用窗口），
-     * 并用 remove(key, value) 避免误删并发新建的窗口，不再重置他人活跃窗口（HALO-193）。
+     * 不会放大上游请求。表满时只清理已过期窗口，绝不淘汰他人活跃窗口来给自己腾位置（HALO-193）；
+     * 活跃窗口确实占满时按 fail-closed 拒绝，避免内存无界或重置别人的限流计数。
      */
     private boolean rateAllowed(String clientIp) {
         if (!rateWindows.containsKey(clientIp) && rateWindows.size() >= MAX_RATE_KEYS) {
@@ -129,17 +129,7 @@ public class AvatarProxyEndpoint implements CustomEndpoint {
             rateWindows.entrySet().removeIf(e ->
                 e.getValue() == null || now - e.getValue().start() >= 60_000L);
             if (rateWindows.size() >= MAX_RATE_KEYS) {
-                rateWindows.entrySet().stream()
-                    .sorted(java.util.Comparator.comparingLong(e -> e.getValue().lastAccess()))
-                    .limit(Math.max(1, rateWindows.size() - MAX_RATE_KEYS + 8))
-                    .map(java.util.Map.Entry::getKey)
-                    .toList()
-                    .forEach(key -> {
-                        RateWindow value = rateWindows.get(key);
-                        if (value != null) {
-                            rateWindows.remove(key, value);
-                        }
-                    });
+                return false;
             }
         }
         return rateWindows.computeIfAbsent(clientIp, ignored -> new RateWindow())
@@ -151,9 +141,12 @@ public class AvatarProxyEndpoint implements CustomEndpoint {
     private final java.util.concurrent.Semaphore upstreamPermits =
         new java.util.concurrent.Semaphore(MAX_CONCURRENT_FETCHES);
 
-    /** 同头像并发冷请求合并（single-flight），只回源一次（HALO-224）。 */
+    /** 同头像并发冷请求合并（single-flight），只回源一次（HALO-224/246）。 */
     private final java.util.Map<String, java.util.concurrent.CompletableFuture<CachedAvatar>> inFlight =
         new ConcurrentHashMap<>();
+
+    /** 等待首领回源的超时：首领被取消也不会让等待者永久挂死（HALO-246）。 */
+    private static final Duration FOLLOWER_TIMEOUT = Duration.ofSeconds(7);
 
     private static final class RateLimitedLeader extends RuntimeException {
         private final boolean busy;
@@ -182,6 +175,7 @@ public class AvatarProxyEndpoint implements CustomEndpoint {
         });
         if (leader[0] == null) {
             return Mono.fromFuture(flight)
+                .timeout(FOLLOWER_TIMEOUT)
                 .flatMap(this::respond)
                 .onErrorResume(error -> {
                     if (error instanceof RateLimitedLeader limited) {
@@ -205,7 +199,15 @@ public class AvatarProxyEndpoint implements CustomEndpoint {
         }
         return fetch(target)
             .doOnNext(avatar -> remember(cacheKey, avatar))
-            .doFinally(signal -> upstreamPermits.release())
+            .doFinally(signal -> {
+                upstreamPermits.release();
+                // 首领请求被取消（doFinally=CANCEL）时必须清理 inFlight 并把取消传播给等待者，
+                // 否则同头像后续请求永远挂在已无生产者的 CompletableFuture 上（HALO-224/246）。
+                if (signal == reactor.core.publisher.SignalType.CANCEL) {
+                    finishFlight(cacheKey, flight, new java.util.concurrent.CancellationException(
+                        "头像回源首领已取消"));
+                }
+            })
             .flatMap(avatar -> {
                 finishFlight(cacheKey, flight, null);
                 flight.complete(avatar);
@@ -266,8 +268,9 @@ public class AvatarProxyEndpoint implements CustomEndpoint {
                         .firstValue("content-type")
                         .orElse("")
                         .toLowerCase(Locale.ROOT);
-                    if (!contentType.startsWith("image/")) {
-                        throw new IOException("上游返回的不是图片：" + contentType);
+                    // 排除 svg：同源返回 svg 可在站点源下执行脚本（HALO-061）
+                    if (!contentType.startsWith("image/") || contentType.contains("svg")) {
+                        throw new IOException("上游返回的不是允许的位图类型：" + contentType);
                     }
                     long declared = response.headers()
                         .firstValueAsLong("content-length")

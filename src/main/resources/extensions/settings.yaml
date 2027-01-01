@@ -111,10 +111,10 @@ spec:
           name: officialApplyCode
           key: officialApplyCode
           label: 官方直通密码（内部代录专用）
-          placeholder: '留空即关闭；推荐填 sha256: 开头的 64 位摘要，或 12-128 位随机口令（不向公开接口下发任何片段）'
+          placeholder: '留空即关闭；请填 pbkdf2: 开头的带盐慢哈希摘要，或 12-128 位随机口令（不向公开接口下发任何片段）'
           autocomplete: new-password
-          validation: length:12,128
-          help: '仅供官方人员代录成员使用：在申请表「图形验证码」输入框里填入此密码并提交，不发邮箱验证码、成员直接审核通过，并自动向 <QQ号>@qq.com 发送成功加入邮件。密码 12-128 位、至少含 3 类字符（大小写/数字/符号）、区分大小写；填错只按普通图形码报错，正常图形验证码输入不会计入密码失败次数。为避免明文保存在设置里，推荐先用 OfficialApplyBypass.hashPassword 生成 sha256: 前缀摘要后填入本项（填写摘要时仍须输入原始口令，本项不向任何公开接口下发）；连续失败触发 IP/全局锁定并写入 [AUDIT][OFFICIAL-BYPASS] 审计日志。'
+          validation: length:12,512
+          help: '仅供官方人员代录成员使用：在申请表「图形验证码」输入框里填入此密码并提交，不发邮箱验证码、成员直接审核通过，并自动向 <QQ号>@qq.com 发送成功加入邮件。密码 12-128 位、至少含 3 类字符（大小写/数字/符号）、区分大小写；填错只按普通图形码报错，正常图形验证码输入不会计入密码失败次数。为避免明文保存在设置里，请在「认领链接管理 → 官方直通口令」页用后台生成入口生成 pbkdf2: 带盐慢哈希后填入本项（填写摘要时仍须输入原始口令，本项不向任何公开接口下发）；旧 sha256: 无盐摘要已停用。连续失败只锁对应来源 IP 并施加渐进延迟，不误锁其他正常申请人，审计写入 [AUDIT][OFFICIAL-BYPASS] 与后台可查记录。'
         - $formkit: switch
           id: claimEmailRequired
           name: claimEmailRequired
@@ -202,7 +202,7 @@ spec:
           name: trustedProxyCidrs
           key: trustedProxyCidrs
           label: 可信反向代理 CIDR
-          help: 留空时除本机回环外一律不信任 X-Forwarded-For；反代在其它地址时填真实 CIDR（逗号/换行分隔，如 10.0.0.0/8、fd00::/8），旧前缀写法 10.0. 会按 10.0.0.0/16 兼容解析并告警。仅从这些代理读取单个转发头并做 IPv6 规范化（HALO-059/222）
+          help: '留空时除本机回环外一律不信任 X-Forwarded-For；反代在其它地址时填真实 CIDR（逗号或换行分隔，如 10.0.0.0/8、fd00::/8）。兼容性说明：旧前缀 10. 按 10.0.0.0/8、10.0. 按 10.0.0.0/16 解析并限频告警；不再读取 X-Real-IP，仅从配置的可信代理读取 X-Forwarded-For 并做 IPv6 规范化；本机回环默认可信，可用 -Dmember.trustedLoopback=false 关闭；可信跳数可用 -Dmember.trustedProxyHops=N 设置。设置保存后约 5 分钟内同步生效（HALO-059/222/252）'
           value: ""
         - $formkit: switch
           id: ipRegionRemoteLookup
@@ -269,14 +269,14 @@ spec:
           key: mailBrandDomain
           value: ""
           label: 邮件品牌域名（可选）
-          help: 显示在通知邮件页脚；留空时自动按站点外部访问地址推导。
+          help: "显示在通知邮件页脚；留空时自动按站点外部访问地址推导。注意：站点外部访问地址须为 http(s) 绝对地址（不得以 / 开头），否则 QQ 兜底短链不会生成（HALO-197）。"
         - $formkit: text
           id: mailBrandLogoUrl
           name: mailBrandLogoUrl
           key: mailBrandLogoUrl
           value: ""
           label: 邮件品牌 Logo 地址（可选）
-          help: 留空时按站点外部访问地址推导主题 Logo；需为 http(s) 或 data:image/ 地址。
+          help: "留空则不展示品牌图（不内嵌 base64 图片、不硬编码主题 Logo 路径）；配置时须为 http(s) 绝对地址。"
 
     # ===== 6. 覆盖在校生：联网检索 + AI 提取 + 人工覆盖 =====
     - group: studentCount

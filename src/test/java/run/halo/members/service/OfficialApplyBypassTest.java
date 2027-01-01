@@ -38,7 +38,7 @@ class OfficialApplyBypassTest {
     }
 
     @Test
-    @DisplayName("连续失败触发单 IP 与全局锁定")
+    @DisplayName("连续失败只锁定对应来源 IP，不误锁其他 IP（HALO-151）")
     void repeatedFailuresLockOut() {
         String configured = "Nucma2026Secure";
         // 图形验证码长短的正常输入不计入密码失败：连输 20 次短输入也不能锁住直通密码
@@ -51,6 +51,28 @@ class OfficialApplyBypassTest {
         }
         assertThat(OfficialApplyBypass.matchesPassword(configured, configured, "1.2.3.4")).isFalse();
         assertThat(OfficialApplyBypass.matchesPassword(configured, configured, "5.6.7.8")).isTrue();
+    }
+
+    @Test
+    @DisplayName("pbkdf2 带盐慢哈希生效、旧 sha256 摘要停用、审计可导出（HALO-048）")
+    void slowHashAndAuditSink() {
+        String plain = "Nucma2026Secure";
+        String digest = OfficialApplyBypass.hashPassword(plain);
+        assertThat(digest).startsWith("pbkdf2:");
+        assertThat(OfficialApplyBypass.isSlowHash(digest)).isTrue();
+        assertThat(OfficialApplyBypass.hashPassword(plain)).isNotEqualTo(digest);
+        assertThat(OfficialApplyBypass.matchesPassword(digest, plain, "7.7.7.7")).isTrue();
+        assertThat(OfficialApplyBypass.matchesPassword(plain, plain, "7.7.7.7")).isTrue();
+
+        var events = new java.util.ArrayList<String>();
+        OfficialApplyBypass.setAuditSink(events::add);
+        try {
+            assertThat(OfficialApplyBypass.matchesPassword("sha256:" + "a".repeat(64),
+                plain, "7.7.7.7")).isFalse();
+        } finally {
+            OfficialApplyBypass.setAuditSink(null);
+        }
+        assertThat(events).anyMatch(event -> event.contains("CONFIG_REJECTED"));
     }
 
     @Test

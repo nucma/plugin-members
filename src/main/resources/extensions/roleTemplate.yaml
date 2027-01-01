@@ -93,6 +93,20 @@ rules:
   - apiGroups: [ "api.member.plugin.halo.run" ]
     resources: [ "members/claim" ]
     verbs: [ "delete" ]
+  # 认领资料待复核（HALO-196/247）与官方直通密码哈希/审计后台入口（HALO-048），仅 manage 可用。
+  - apiGroups: [ "api.member.plugin.halo.run" ]
+    resources:
+      - "members/claim-pending"
+      - "members/official-bypass-audit"
+    resourceNames: [ "-" ]
+    verbs: [ "get" ]
+  - apiGroups: [ "api.member.plugin.halo.run" ]
+    resources: [ "members/claim-pending" ]
+    verbs: [ "create" ]
+  - apiGroups: [ "api.member.plugin.halo.run" ]
+    resources: [ "members/official-bypass-hash" ]
+    resourceNames: [ "-" ]
+    verbs: [ "create" ]
 
 ---
 

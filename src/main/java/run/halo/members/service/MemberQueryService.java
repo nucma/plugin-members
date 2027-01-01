@@ -40,6 +40,14 @@ public class MemberQueryService {
     private final ReactiveExtensionClient client;
 
     public Mono<ListResult<MemberVo>> listMembers(MemberQuery query) {
+        return listMembers(query, false);
+    }
+
+    /**
+     * @param allowSensitiveKeyword 仅成员管理角色传 true：允许按 email/qq 子串搜索；
+     *                              只读角色关闭该匹配，避免借关键字做邮箱/QQ 存在性探针（HALO-049）。
+     */
+    public Mono<ListResult<MemberVo>> listMembers(MemberQuery query, boolean allowSensitiveKeyword) {
         MemberQuery normalizedQuery = query.normalized();
 
         // 状态与分组都有索引（MemberPlugin 注册了 spec.status / spec.groupName），
@@ -61,25 +69,23 @@ public class MemberQueryService {
             // 索引重建或字段为空时仍能保证结果集正确。
             .filter(member -> matchesStatus(member, normalizedQuery.status()))
             .filter(member -> matchesGroup(member, normalizedQuery.groupName()))
-            .filter(member -> matchesKeyword(member, normalizedQuery.keyword()));
+            .filter(member -> matchesKeyword(member, normalizedQuery.keyword(), allowSensitiveKeyword));
 
-        // 不再 collectList 后再内存 subList：总数与分页分别流式计算，
+        // 单订阅一次扫描 + 排序，避免 count 与分页双重全表扫描（HALO-069）；
         // 分页用 long 计算偏移并夹到 [0, total]，避免大页码溢出。
-        return filtered.count().flatMap(total -> {
-            int safeTotal = (int) Math.min(total, Integer.MAX_VALUE);
-            long offset = (long) (normalizedQuery.page() - 1) * normalizedQuery.size();
-            if (offset < 0 || offset >= safeTotal) {
-                return Mono.just(new ListResult<>(normalizedQuery.page(),
-                    normalizedQuery.size(), safeTotal, List.<MemberVo>of()));
-            }
-            return filtered.map(MemberVo::from)
-                .sort(comparator(normalizedQuery.sort()))
-                .skip(offset)
-                .take(normalizedQuery.size())
-                .collectList()
-                .map(items -> new ListResult<>(normalizedQuery.page(),
-                    normalizedQuery.size(), safeTotal, items));
-        });
+        return filtered.map(MemberVo::from)
+            .sort(comparator(normalizedQuery.sort()))
+            .collectList()
+            .map(sorted -> {
+                int safeTotal = sorted.size();
+                long offset = (long) (normalizedQuery.page() - 1) * normalizedQuery.size();
+                List<MemberVo> items = offset < 0 || offset >= safeTotal
+                    ? List.of()
+                    : sorted.subList((int) offset,
+                        (int) Math.min(safeTotal, offset + normalizedQuery.size()));
+                return new ListResult<>(normalizedQuery.page(),
+                    normalizedQuery.size(), safeTotal, items);
+            });
     }
 
     /**
@@ -160,17 +166,20 @@ public class MemberQueryService {
                 ? null : member.getSpec().getGroupName());
     }
 
-    private boolean matchesKeyword(Member member, String keyword) {
+    private boolean matchesKeyword(Member member, String keyword, boolean allowSensitiveKeyword) {
         if (StringUtils.isBlank(keyword) || member.getSpec() == null) {
             return true;
         }
 
         String searchTerm = keyword.toLowerCase();
         var spec = member.getSpec();
-        return contains(spec.getDisplayName(), searchTerm)
-            || contains(spec.getEmail(), searchTerm)
-            || contains(spec.getSchool(), searchTerm)
-            || contains(spec.getQq(), searchTerm);
+        boolean baseMatch = contains(spec.getDisplayName(), searchTerm)
+            || contains(spec.getSchool(), searchTerm);
+        if (allowSensitiveKeyword) {
+            return baseMatch || contains(spec.getEmail(), searchTerm)
+                || contains(spec.getQq(), searchTerm);
+        }
+        return baseMatch;
     }
 
     private boolean contains(String value, String searchTerm) {

@@ -23,7 +23,7 @@ spec:
     htmlBody: |
       <div style="max-width:520px;margin:0 auto;background:#ffffff;border-radius:22px;padding:22px;color:#16131a;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','Microsoft YaHei',sans-serif;line-height:1.6;">
         <div style="display:flex;align-items:center;gap:12px;padding-bottom:16px;border-bottom:1px solid #e5e7eb;">
-          <div style="flex:0 0 44px;width:44px;height:44px;border-radius:14px;background:#f3f1f4;display:flex;align-items:center;justify-content:center;line-height:0;"><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAGAAAABgCAYAAADimHc4AAABh0lEQVR4nO3ZUU7DMBBFUcMWkN4H+18bH5G6BpB/kVrF7oxnxr5nASjcl5QStwYAAAAAAAAAAAAAAAAAAAAAOIS+vn+9fvan1w/eLb6cRmCAF/5H9xiBAZ54Ftt6BAaYiGw5AgNMxrUagQEmo16Pn49mgAEC43cM0OLiM8Ag6/jd8U+Abt79HvGPH0DB8Y8eQAniHzuAksQ/cgAlin/cAHJ8rTzrmAEU+F2/nT6AksZfNkDko6/E8ZcM4H2iVDm++wArTpQqx3cdYNWJUuX4bgOsPFGqHL8zv4DRuJdhhGrxXZ6A0V9MRk9DxfhuH0GrR1DR+K5/hFeNoMLx3b+GRn0cVYnfLbsojztVyd5spn4XNBJBN8LuEH/5yzirEbRJ/JC3oe+OoI3id2EXOfMPmzaLH3oekOkbUqTQA5nL4U6tdPenOBG7DINVi59iAKtwFeN36S5aE5/1VeOneQLeiVk5fsoBRqJWj592gDtxd4ifeoBXkXeJDwAAAAAAAAAAAAAAAKBt6Q8VXNaZlf2cMQAAAABJRU5ErkJggg==" width="21" alt="" style="display:block;width:21px;height:21px;border:0;"></div>
+          <div style="flex:0 0 44px;width:44px;height:44px;border-radius:14px;background:#f3f1f4;display:flex;align-items:center;justify-content:center;line-height:0;"><img th:if="${brandLogoUrl != null and brandLogoUrl != ''}" th:src="${brandLogoUrl}" width="21" alt="" style="display:block;width:21px;height:21px;border:0;"></div>
           <div style="flex:1;"><div style="font-size:12px;color:#64748b;">成员自助申请 · 管理员通知</div><div style="font-size:19px;font-weight:700;color:#16131a;margin-top:2px;">新的成员申请</div></div>
           <span style="display:inline-block;padding:4px 11px;border-radius:999px;background:#fff7ed;color:#c2410c;font-size:12px;font-weight:600;">[(${autoApproved ? '已自动通过' : '待审核'})]</span>
         </div>        <p style="font-size:14px;color:#16131a;line-height:1.7;margin:16px 0 12px;">有新的成员加入申请，请到后台审核。</p>        <div style="display:flex;align-items:center;gap:8px;margin-bottom:10px;">
@@ -53,7 +53,7 @@ spec:
           <a th:href="${rejectUrl}" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:11px 20px;border-radius:13px;border:1px solid #7E6E9C;color:#7E6E9C;background:#ffffff;text-decoration:none;font-size:14px;font-weight:600;">驳回申请</a>
         </div>
         <div style="margin-top:24px;background:#faf8fb;border-radius:14px;padding:14px 16px;display:flex;align-items:center;gap:12px;">
-          <img src="[(${brandLogoUrl})]" width="34" alt="[(${brandName})]" style="display:block;width:34px;height:34px;border:0;">
+          <img th:if="${brandLogoUrl != null and brandLogoUrl != ''}" th:src="${brandLogoUrl}" width="34" alt="[(${brandName})]" style="display:block;width:34px;height:34px;border:0;">
           <div style="flex:1;"><div style="font-size:13px;color:#b8453c;letter-spacing:1px;font-weight:600;">[(${brandName})]</div><div style="font-size:11px;color:#8b8094;letter-spacing:1px;margin-top:3px;">[(${brandDomain})]</div></div>
         </div>
       </div>
@@ -76,14 +76,14 @@ spec:
     htmlBody: |
       <div style="max-width:520px;margin:0 auto;background:#ffffff;border-radius:22px;padding:22px;color:#16131a;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','Microsoft YaHei',sans-serif;line-height:1.6;">
         <div style="display:flex;align-items:center;gap:12px;padding-bottom:16px;border-bottom:1px solid #e5e7eb;">
-          <div style="flex:0 0 44px;width:44px;height:44px;border-radius:14px;background:#f3f1f4;display:flex;align-items:center;justify-content:center;line-height:0;"><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAGAAAABgCAYAAADimHc4AAACDklEQVR4nO2bS2rFMAxFk9AdFDTo/tfWgaBraDG0UEpfm8SSbUnnzN6DBHKvfk7sbQMAAAAAAAAAAAAAACiIPL+8X/m/h8P6htGRT5F/iv3o/14w4BtnRbc0Ybe6UXTkhqj69tqtHxmw3Y9oi0wob4B0ith7fXkDtLOM9F5f3oAeEekBhmXjqpgW4pfMADEaLa1G0VIGiPHiysKEMusAcXiNYFGOSmSAOIrfe//0Boiz+A0yYOKczzpgwJz/6HrWARfonfP/+32X9D3Acs7/LyPuUGIMlY5GbCl2yQyQyW87SxsgRuJ5mpDWADEUzbMMHdXFV+c5v5wBckN8zzm/lAHSEflec34ZA8Sg7HjM+SXWAWJY80cTPgMksPjhDZDg4oc2QBKI39hXFVH/EC2L+I092h5MSSR+Y8/0aTCa+MN6AOI/Zs8kfKTId88AxE8+hkaPfFcDqPnnedomi6+/RO6M8lWuBDXhdeJ7+FUwfdAzkXtFXEm26ArXhDWoqMsacEdQTW7CkWX/vQRt3EeV04irsnQPqAAGTAYDJoMBVQxYfZdyeANmTykadEoaWoJmHoheFXrAZMzT9my0Wq5uNWj5cfkecJYvcbX49wCXyBkpoAaOfrceMEoUDS5+gyac1QDv6NQE0d8Y8hBRTiymLUFWomky8UPujs5GyPMBAAAAAAAAAAAAAAAAANtZPgDoYCo4OYmcggAAAABJRU5ErkJggg==" width="21" alt="" style="display:block;width:21px;height:21px;border:0;"></div>
+          <div style="flex:0 0 44px;width:44px;height:44px;border-radius:14px;background:#f3f1f4;display:flex;align-items:center;justify-content:center;line-height:0;"><img th:if="${brandLogoUrl != null and brandLogoUrl != ''}" th:src="${brandLogoUrl}" width="21" alt="" style="display:block;width:21px;height:21px;border:0;"></div>
           <div style="flex:1;"><div style="font-size:12px;color:#64748b;">成员自助申请 · 邮箱验证</div><div style="font-size:19px;font-weight:700;color:#16131a;margin-top:2px;">下架验证码</div></div>
           
         </div>        <p style="font-size:14px;color:#16131a;line-height:1.7;margin:16px 0 12px;">[(${displayName})]，您好：</p>        <p style="font-size:14px;color:#16131a;line-height:1.7;margin:16px 0 12px;">您正在申请下架成员信息，验证码如下：</p>        <div style="text-align:center;padding:18px 0 8px;">
           <div style="display:inline-block;padding:14px 26px;border-radius:14px;background:#f4f2f5;font-size:30px;font-weight:700;letter-spacing:8px;color:#16131a;">[($code)]</div>
           <div style="font-size:12px;color:#64748b;margin-top:12px;">验证码 5 分钟内有效，请勿向他人透露</div>
         </div>        <div style="margin-top:24px;background:#faf8fb;border-radius:14px;padding:14px 16px;display:flex;align-items:center;gap:12px;">
-          <img src="[(${brandLogoUrl})]" width="34" alt="[(${brandName})]" style="display:block;width:34px;height:34px;border:0;">
+          <img th:if="${brandLogoUrl != null and brandLogoUrl != ''}" th:src="${brandLogoUrl}" width="34" alt="[(${brandName})]" style="display:block;width:34px;height:34px;border:0;">
           <div style="flex:1;"><div style="font-size:13px;color:#b8453c;letter-spacing:1px;font-weight:600;">[(${brandName})]</div><div style="font-size:11px;color:#8b8094;letter-spacing:1px;margin-top:3px;">[(${brandDomain})]</div></div>
         </div>
       </div>
@@ -106,14 +106,14 @@ spec:
     htmlBody: |
       <div style="max-width:520px;margin:0 auto;background:#ffffff;border-radius:22px;padding:22px;color:#16131a;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','Microsoft YaHei',sans-serif;line-height:1.6;">
         <div style="display:flex;align-items:center;gap:12px;padding-bottom:16px;border-bottom:1px solid #e5e7eb;">
-          <div style="flex:0 0 44px;width:44px;height:44px;border-radius:14px;background:#f3f1f4;display:flex;align-items:center;justify-content:center;line-height:0;"><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAGAAAABgCAYAAADimHc4AAACDklEQVR4nO2bS2rFMAxFk9AdFDTo/tfWgaBraDG0UEpfm8SSbUnnzN6DBHKvfk7sbQMAAAAAAAAAAAAAACiIPL+8X/m/h8P6htGRT5F/iv3o/14w4BtnRbc0Ybe6UXTkhqj69tqtHxmw3Y9oi0wob4B0ith7fXkDtLOM9F5f3oAeEekBhmXjqpgW4pfMADEaLa1G0VIGiPHiysKEMusAcXiNYFGOSmSAOIrfe//0Boiz+A0yYOKczzpgwJz/6HrWARfonfP/+32X9D3Acs7/LyPuUGIMlY5GbCl2yQyQyW87SxsgRuJ5mpDWADEUzbMMHdXFV+c5v5wBckN8zzm/lAHSEflec34ZA8Sg7HjM+SXWAWJY80cTPgMksPjhDZDg4oc2QBKI39hXFVH/EC2L+I092h5MSSR+Y8/0aTCa+MN6AOI/Zs8kfKTId88AxE8+hkaPfFcDqPnnedomi6+/RO6M8lWuBDXhdeJ7+FUwfdAzkXtFXEm26ArXhDWoqMsacEdQTW7CkWX/vQRt3EeV04irsnQPqAAGTAYDJoMBVQxYfZdyeANmTykadEoaWoJmHoheFXrAZMzT9my0Wq5uNWj5cfkecJYvcbX49wCXyBkpoAaOfrceMEoUDS5+gyac1QDv6NQE0d8Y8hBRTiymLUFWomky8UPujs5GyPMBAAAAAAAAAAAAAAAAANtZPgDoYCo4OYmcggAAAABJRU5ErkJggg==" width="21" alt="" style="display:block;width:21px;height:21px;border:0;"></div>
+          <div style="flex:0 0 44px;width:44px;height:44px;border-radius:14px;background:#f3f1f4;display:flex;align-items:center;justify-content:center;line-height:0;"><img th:if="${brandLogoUrl != null and brandLogoUrl != ''}" th:src="${brandLogoUrl}" width="21" alt="" style="display:block;width:21px;height:21px;border:0;"></div>
           <div style="flex:1;"><div style="font-size:12px;color:#64748b;">成员自助申请 · 邮箱验证</div><div style="font-size:19px;font-weight:700;color:#16131a;margin-top:2px;">加入申请验证码</div></div>
           
         </div>        <p style="font-size:14px;color:#16131a;line-height:1.7;margin:16px 0 12px;">[(${displayName})]，您好：</p>        <p style="font-size:14px;color:#16131a;line-height:1.7;margin:16px 0 12px;">您正在申请加入成员，验证码如下：</p>        <div style="text-align:center;padding:18px 0 8px;">
           <div style="display:inline-block;padding:14px 26px;border-radius:14px;background:#f4f2f5;font-size:30px;font-weight:700;letter-spacing:8px;color:#16131a;">[($code)]</div>
           <div style="font-size:12px;color:#64748b;margin-top:12px;">验证码 5 分钟内有效，请勿向他人透露</div>
         </div>        <div style="margin-top:24px;background:#faf8fb;border-radius:14px;padding:14px 16px;display:flex;align-items:center;gap:12px;">
-          <img src="[(${brandLogoUrl})]" width="34" alt="[(${brandName})]" style="display:block;width:34px;height:34px;border:0;">
+          <img th:if="${brandLogoUrl != null and brandLogoUrl != ''}" th:src="${brandLogoUrl}" width="34" alt="[(${brandName})]" style="display:block;width:34px;height:34px;border:0;">
           <div style="flex:1;"><div style="font-size:13px;color:#b8453c;letter-spacing:1px;font-weight:600;">[(${brandName})]</div><div style="font-size:11px;color:#8b8094;letter-spacing:1px;margin-top:3px;">[(${brandDomain})]</div></div>
         </div>
       </div>
@@ -139,7 +139,7 @@ spec:
     htmlBody: |
       <div style="max-width:520px;margin:0 auto;background:#ffffff;border-radius:22px;padding:22px;color:#16131a;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','Microsoft YaHei',sans-serif;line-height:1.6;">
         <div style="display:flex;align-items:center;gap:12px;padding-bottom:16px;border-bottom:1px solid #e5e7eb;">
-          <div style="flex:0 0 44px;width:44px;height:44px;border-radius:14px;background:#f3f1f4;display:flex;align-items:center;justify-content:center;line-height:0;"><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAGAAAABgCAYAAADimHc4AAABh0lEQVR4nO3ZUU7DMBBFUcMWkN4H+18bH5G6BpB/kVrF7oxnxr5nASjcl5QStwYAAAAAAAAAAAAAAAAAAAAAOIS+vn+9fvan1w/eLb6cRmCAF/5H9xiBAZ54Ftt6BAaYiGw5AgNMxrUagQEmo16Pn49mgAEC43cM0OLiM8Ag6/jd8U+Abt79HvGPH0DB8Y8eQAniHzuAksQ/cgAlin/cAHJ8rTzrmAEU+F2/nT6AksZfNkDko6/E8ZcM4H2iVDm++wArTpQqx3cdYNWJUuX4bgOsPFGqHL8zv4DRuJdhhGrxXZ6A0V9MRk9DxfhuH0GrR1DR+K5/hFeNoMLx3b+GRn0cVYnfLbsojztVyd5spn4XNBJBN8LuEH/5yzirEbRJ/JC3oe+OoI3id2EXOfMPmzaLH3oekOkbUqTQA5nL4U6tdPenOBG7DINVi59iAKtwFeN36S5aE5/1VeOneQLeiVk5fsoBRqJWj592gDtxd4ifeoBXkXeJDwAAAAAAAAAAAAAAAKBt6Q8VXNaZlf2cMQAAAABJRU5ErkJggg==" width="21" alt="" style="display:block;width:21px;height:21px;border:0;"></div>
+          <div style="flex:0 0 44px;width:44px;height:44px;border-radius:14px;background:#f3f1f4;display:flex;align-items:center;justify-content:center;line-height:0;"><img th:if="${brandLogoUrl != null and brandLogoUrl != ''}" th:src="${brandLogoUrl}" width="21" alt="" style="display:block;width:21px;height:21px;border:0;"></div>
           <div style="flex:1;"><div style="font-size:12px;color:#64748b;">成员自助申请</div><div style="font-size:19px;font-weight:700;color:#16131a;margin-top:2px;">申请已收到</div></div>
           <span style="display:inline-block;padding:4px 11px;border-radius:999px;background:#fff7ed;color:#c2410c;font-size:12px;font-weight:600;">待审核</span>
         </div>        <p style="font-size:14px;color:#16131a;line-height:1.7;margin:16px 0 12px;">[(${displayName})]，您好：</p>        <p style="font-size:14px;color:#16131a;line-height:1.7;margin:16px 0 12px;">我们已收到您的成员申请，请等待审核。</p>        <div style="display:flex;align-items:center;gap:8px;margin-bottom:10px;">
@@ -159,7 +159,7 @@ spec:
           <span style="flex:1;font-size:14px;font-weight:600;color:#b8453c;background:#f3f1f4;border-radius:13px;padding:10px 13px;">[($groupName)]</span>
         </div>
         <div style="margin-top:24px;background:#faf8fb;border-radius:14px;padding:14px 16px;display:flex;align-items:center;gap:12px;">
-          <img src="[(${brandLogoUrl})]" width="34" alt="[(${brandName})]" style="display:block;width:34px;height:34px;border:0;">
+          <img th:if="${brandLogoUrl != null and brandLogoUrl != ''}" th:src="${brandLogoUrl}" width="34" alt="[(${brandName})]" style="display:block;width:34px;height:34px;border:0;">
           <div style="flex:1;"><div style="font-size:13px;color:#b8453c;letter-spacing:1px;font-weight:600;">[(${brandName})]</div><div style="font-size:11px;color:#8b8094;letter-spacing:1px;margin-top:3px;">[(${brandDomain})]</div></div>
         </div>
       </div>
@@ -188,7 +188,7 @@ spec:
     htmlBody: |
       <div style="max-width:520px;margin:0 auto;background:#ffffff;border-radius:22px;padding:22px;color:#16131a;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','Microsoft YaHei',sans-serif;line-height:1.6;">
         <div style="display:flex;align-items:center;gap:12px;padding-bottom:16px;border-bottom:1px solid #e5e7eb;">
-          <div style="flex:0 0 44px;width:44px;height:44px;border-radius:14px;background:#f3f1f4;display:flex;align-items:center;justify-content:center;line-height:0;"><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAGAAAABgCAYAAADimHc4AAABh0lEQVR4nO3ZUU7DMBBFUcMWkN4H+18bH5G6BpB/kVrF7oxnxr5nASjcl5QStwYAAAAAAAAAAAAAAAAAAAAAOIS+vn+9fvan1w/eLb6cRmCAF/5H9xiBAZ54Ftt6BAaYiGw5AgNMxrUagQEmo16Pn49mgAEC43cM0OLiM8Ag6/jd8U+Abt79HvGPH0DB8Y8eQAniHzuAksQ/cgAlin/cAHJ8rTzrmAEU+F2/nT6AksZfNkDko6/E8ZcM4H2iVDm++wArTpQqx3cdYNWJUuX4bgOsPFGqHL8zv4DRuJdhhGrxXZ6A0V9MRk9DxfhuH0GrR1DR+K5/hFeNoMLx3b+GRn0cVYnfLbsojztVyd5spn4XNBJBN8LuEH/5yzirEbRJ/JC3oe+OoI3id2EXOfMPmzaLH3oekOkbUqTQA5nL4U6tdPenOBG7DINVi59iAKtwFeN36S5aE5/1VeOneQLeiVk5fsoBRqJWj592gDtxd4ifeoBXkXeJDwAAAAAAAAAAAAAAAKBt6Q8VXNaZlf2cMQAAAABJRU5ErkJggg==" width="21" alt="" style="display:block;width:21px;height:21px;border:0;"></div>
+          <div style="flex:0 0 44px;width:44px;height:44px;border-radius:14px;background:#f3f1f4;display:flex;align-items:center;justify-content:center;line-height:0;"><img th:if="${brandLogoUrl != null and brandLogoUrl != ''}" th:src="${brandLogoUrl}" width="21" alt="" style="display:block;width:21px;height:21px;border:0;"></div>
           <div style="flex:1;"><div style="font-size:12px;color:#64748b;">成员自助申请 · 审核结果</div><div style="font-size:19px;font-weight:700;color:#16131a;margin-top:2px;">申请已通过</div></div>
           <span style="display:inline-block;padding:4px 11px;border-radius:999px;background:#eaf6f0;color:#1f7a52;font-size:12px;font-weight:600;">已通过</span>
         </div>        <p style="font-size:14px;color:#16131a;line-height:1.7;margin:16px 0 12px;">[(${displayName})]，您好：</p>        <p style="font-size:14px;color:#16131a;line-height:1.7;margin:16px 0 12px;">您的成员申请已通过审核。</p>        <div style="display:flex;align-items:center;gap:8px;margin-bottom:10px;">
@@ -213,7 +213,7 @@ spec:
           [(${claimButtonHtml})]
         </div>
         <div style="margin-top:24px;background:#faf8fb;border-radius:14px;padding:14px 16px;display:flex;align-items:center;gap:12px;">
-          <img src="[(${brandLogoUrl})]" width="34" alt="[(${brandName})]" style="display:block;width:34px;height:34px;border:0;">
+          <img th:if="${brandLogoUrl != null and brandLogoUrl != ''}" th:src="${brandLogoUrl}" width="34" alt="[(${brandName})]" style="display:block;width:34px;height:34px;border:0;">
           <div style="flex:1;"><div style="font-size:13px;color:#b8453c;letter-spacing:1px;font-weight:600;">[(${brandName})]</div><div style="font-size:11px;color:#8b8094;letter-spacing:1px;margin-top:3px;">[(${brandDomain})]</div></div>
         </div>
       </div>
@@ -239,7 +239,7 @@ spec:
     htmlBody: |
       <div style="max-width:520px;margin:0 auto;background:#ffffff;border-radius:22px;padding:22px;color:#16131a;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','Microsoft YaHei',sans-serif;line-height:1.6;">
         <div style="display:flex;align-items:center;gap:12px;padding-bottom:16px;border-bottom:1px solid #e5e7eb;">
-          <div style="flex:0 0 44px;width:44px;height:44px;border-radius:14px;background:#f3f1f4;display:flex;align-items:center;justify-content:center;line-height:0;"><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAGAAAABgCAYAAADimHc4AAABmUlEQVR4nO3bS47CMBBFUTtiBy1lwP7XxsASa+ge9RQip+xXn3vGiNj1XDYJ0BoAAAAAAAAAAAAAAEBGvQVy/jx/r752vF8h5tazFDxqID1z0SOE0SsV3mMQvWLhPQVxtOLFV4/jqF589XgkAXgrvnJcPdoEx4X9etd1QgUwW5RhUAjltb95NKeG4eT/38vj1tcrPkI4HY3nqDTZmeus7pqlE746+CG8EVKPUXoj5uFxgPr6ywLweOB5nM9RefWlfRZ0ZbV4Kf7uGzx3Z0B1kgC8rX7luOgAMfMAsn36WT2/7R3gdftRjY8tSIwAxAhArO84mLzv+8q50QFiBCBGAGIEIEYAYgQgRgBiBCBGAGIEILblp4nZvyO4gw6IHkD11X3enD8dIHYrgOqr36IOdIDYdACsfpt6TAVA8e3qsuw+IPLXkK5/G8rqt63Psg4gqAUdQFHt6zS1TxOE3dk39Sko4wFrYaYu3IiJEYAYAYgRgFi4w/QM+A/MVB0wvhQ3UvFDBpBNqNXyaTuKtvIBAAAAAAAAAGj7/AGS46JIjm91wAAAAABJRU5ErkJggg==" width="21" alt="" style="display:block;width:21px;height:21px;border:0;"></div>
+          <div style="flex:0 0 44px;width:44px;height:44px;border-radius:14px;background:#f3f1f4;display:flex;align-items:center;justify-content:center;line-height:0;"><img th:if="${brandLogoUrl != null and brandLogoUrl != ''}" th:src="${brandLogoUrl}" width="21" alt="" style="display:block;width:21px;height:21px;border:0;"></div>
           <div style="flex:1;"><div style="font-size:12px;color:#64748b;">成员自助申请 · 审核结果</div><div style="font-size:19px;font-weight:700;color:#16131a;margin-top:2px;">申请未通过</div></div>
           <span style="display:inline-block;padding:4px 11px;border-radius:999px;background:#fff7ed;color:#c2410c;font-size:12px;font-weight:600;">未通过</span>
         </div>        <p style="font-size:14px;color:#16131a;line-height:1.7;margin:16px 0 12px;">[(${displayName})]，您好：</p>        <p style="font-size:14px;color:#16131a;line-height:1.7;margin:16px 0 12px;">很抱歉，您的成员申请未通过审核。</p>        <div style="display:flex;align-items:center;gap:8px;margin-bottom:10px;">
@@ -260,7 +260,7 @@ spec:
         </div>
         <div style="margin:14px 0 2px;text-align:center;"><a th:href="${memberUrl}" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:11px 20px;border-radius:13px;border:1px solid #7E6E9C;color:#7E6E9C;background:#ffffff;text-decoration:none;font-size:14px;font-weight:600;">查看成员页</a></div>
         <div style="margin-top:24px;background:#faf8fb;border-radius:14px;padding:14px 16px;display:flex;align-items:center;gap:12px;">
-          <img src="[(${brandLogoUrl})]" width="34" alt="[(${brandName})]" style="display:block;width:34px;height:34px;border:0;">
+          <img th:if="${brandLogoUrl != null and brandLogoUrl != ''}" th:src="${brandLogoUrl}" width="34" alt="[(${brandName})]" style="display:block;width:34px;height:34px;border:0;">
           <div style="flex:1;"><div style="font-size:13px;color:#b8453c;letter-spacing:1px;font-weight:600;">[(${brandName})]</div><div style="font-size:11px;color:#8b8094;letter-spacing:1px;margin-top:3px;">[(${brandDomain})]</div></div>
         </div>
       </div>
@@ -286,7 +286,7 @@ spec:
     htmlBody: |
       <div style="max-width:520px;margin:0 auto;background:#ffffff;border-radius:22px;padding:22px;color:#16131a;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','Microsoft YaHei',sans-serif;line-height:1.6;">
         <div style="display:flex;align-items:center;gap:12px;padding-bottom:16px;border-bottom:1px solid #e5e7eb;">
-          <div style="flex:0 0 44px;width:44px;height:44px;border-radius:14px;background:#f3f1f4;display:flex;align-items:center;justify-content:center;line-height:0;"><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAGAAAABgCAYAAADimHc4AAABmUlEQVR4nO3bS47CMBBFUTtiBy1lwP7XxsASa+ge9RQip+xXn3vGiNj1XDYJ0BoAAAAAAAAAAAAAAEBGvQVy/jx/r752vF8h5tazFDxqID1z0SOE0SsV3mMQvWLhPQVxtOLFV4/jqF589XgkAXgrvnJcPdoEx4X9etd1QgUwW5RhUAjltb95NKeG4eT/38vj1tcrPkI4HY3nqDTZmeus7pqlE746+CG8EVKPUXoj5uFxgPr6ywLweOB5nM9RefWlfRZ0ZbV4Kf7uGzx3Z0B1kgC8rX7luOgAMfMAsn36WT2/7R3gdftRjY8tSIwAxAhArO84mLzv+8q50QFiBCBGAGIEIEYAYgQgRgBiBCBGAGIEILblp4nZvyO4gw6IHkD11X3enD8dIHYrgOqr36IOdIDYdACsfpt6TAVA8e3qsuw+IPLXkK5/G8rqt63Psg4gqAUdQFHt6zS1TxOE3dk39Sko4wFrYaYu3IiJEYAYAYgRgFi4w/QM+A/MVB0wvhQ3UvFDBpBNqNXyaTuKtvIBAAAAAAAAAGj7/AGS46JIjm91wAAAAABJRU5ErkJggg==" width="21" alt="" style="display:block;width:21px;height:21px;border:0;"></div>
+          <div style="flex:0 0 44px;width:44px;height:44px;border-radius:14px;background:#f3f1f4;display:flex;align-items:center;justify-content:center;line-height:0;"><img th:if="${brandLogoUrl != null and brandLogoUrl != ''}" th:src="${brandLogoUrl}" width="21" alt="" style="display:block;width:21px;height:21px;border:0;"></div>
           <div style="flex:1;"><div style="font-size:12px;color:#64748b;">成员自助申请 · 审核结果</div><div style="font-size:19px;font-weight:700;color:#16131a;margin-top:2px;">信息已下架</div></div>
           <span style="display:inline-block;padding:4px 11px;border-radius:999px;background:#fff7ed;color:#c2410c;font-size:12px;font-weight:600;">已下架</span>
         </div>        <p style="font-size:14px;color:#16131a;line-height:1.7;margin:16px 0 12px;">[(${displayName})]，您好：</p>        <p style="font-size:14px;color:#16131a;line-height:1.7;margin:16px 0 12px;">您的成员信息已从公示页面下架。</p>        <div style="display:flex;align-items:center;gap:8px;margin-bottom:10px;">
@@ -307,7 +307,7 @@ spec:
         </div>
         <div style="margin:14px 0 2px;text-align:center;"><a th:href="${memberUrl}" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:11px 20px;border-radius:13px;border:1px solid #7E6E9C;color:#7E6E9C;background:#ffffff;text-decoration:none;font-size:14px;font-weight:600;">查看成员页</a></div>
         <div style="margin-top:24px;background:#faf8fb;border-radius:14px;padding:14px 16px;display:flex;align-items:center;gap:12px;">
-          <img src="[(${brandLogoUrl})]" width="34" alt="[(${brandName})]" style="display:block;width:34px;height:34px;border:0;">
+          <img th:if="${brandLogoUrl != null and brandLogoUrl != ''}" th:src="${brandLogoUrl}" width="34" alt="[(${brandName})]" style="display:block;width:34px;height:34px;border:0;">
           <div style="flex:1;"><div style="font-size:13px;color:#b8453c;letter-spacing:1px;font-weight:600;">[(${brandName})]</div><div style="font-size:11px;color:#8b8094;letter-spacing:1px;margin-top:3px;">[(${brandDomain})]</div></div>
         </div>
       </div>
@@ -337,7 +337,7 @@ spec:
     htmlBody: |
       <div style="max-width:520px;margin:0 auto;background:#ffffff;border-radius:22px;padding:22px;color:#16131a;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','Microsoft YaHei',sans-serif;line-height:1.6;">
         <div style="display:flex;align-items:center;gap:12px;padding-bottom:16px;border-bottom:1px solid #e5e7eb;">
-          <div style="flex:0 0 44px;width:44px;height:44px;border-radius:14px;background:#f3f1f4;display:flex;align-items:center;justify-content:center;line-height:0;"><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAGAAAABgCAYAAADimHc4AAABmUlEQVR4nO3bS47CMBBFUTtiBy1lwP7XxsASa+ge9RQip+xXn3vGiNj1XDYJ0BoAAAAAAAAAAAAAAEBGvQVy/jx/r752vF8h5tazFDxqID1z0SOE0SsV3mMQvWLhPQVxtOLFV4/jqF589XgkAXgrvnJcPdoEx4X9etd1QgUwW5RhUAjltb95NKeG4eT/38vj1tcrPkI4HY3nqDTZmeus7pqlE746+CG8EVKPUXoj5uFxgPr6ywLweOB5nM9RefWlfRZ0ZbV4Kf7uGzx3Z0B1kgC8rX7luOgAMfMAsn36WT2/7R3gdftRjY8tSIwAxAhArO84mLzv+8q50QFiBCBGAGIEIEYAYgQgRgBiBCBGAGIEILblp4nZvyO4gw6IHkD11X3enD8dIHYrgOqr36IOdIDYdACsfpt6TAVA8e3qsuw+IPLXkK5/G8rqt63Psg4gqAUdQFHt6zS1TxOE3dk39Sko4wFrYaYu3IiJEYAYAYgRgFi4w/QM+A/MVB0wvhQ3UvFDBpBNqNXyaTuKtvIBAAAAAAAAAGj7/AGS46JIjm91wAAAAABJRU5ErkJggg==" width="21" alt="" style="display:block;width:21px;height:21px;border:0;"></div>
+          <div style="flex:0 0 44px;width:44px;height:44px;border-radius:14px;background:#f3f1f4;display:flex;align-items:center;justify-content:center;line-height:0;"><img th:if="${brandLogoUrl != null and brandLogoUrl != ''}" th:src="${brandLogoUrl}" width="21" alt="" style="display:block;width:21px;height:21px;border:0;"></div>
           <div style="flex:1;"><div style="font-size:12px;color:#64748b;">成员自助申请 · 管理员通知</div><div style="font-size:19px;font-weight:700;color:#16131a;margin-top:2px;">新的下架申请</div></div>
           <span style="display:inline-block;padding:4px 11px;border-radius:999px;background:#fff7ed;color:#c2410c;font-size:12px;font-weight:600;">待处理</span>
         </div>        <p style="font-size:14px;color:#16131a;line-height:1.7;margin:16px 0 12px;">有新的成员下架申请，请到后台处理。</p>        <div style="display:flex;align-items:center;gap:8px;margin-bottom:10px;">
@@ -373,7 +373,7 @@ spec:
           <a th:href="${rejectUrl}" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:11px 20px;border-radius:13px;border:1px solid #7E6E9C;color:#7E6E9C;background:#ffffff;text-decoration:none;font-size:14px;font-weight:600;">驳回申请</a>
         </div>
         <div style="margin-top:24px;background:#faf8fb;border-radius:14px;padding:14px 16px;display:flex;align-items:center;gap:12px;">
-          <img src="[(${brandLogoUrl})]" width="34" alt="[(${brandName})]" style="display:block;width:34px;height:34px;border:0;">
+          <img th:if="${brandLogoUrl != null and brandLogoUrl != ''}" th:src="${brandLogoUrl}" width="34" alt="[(${brandName})]" style="display:block;width:34px;height:34px;border:0;">
           <div style="flex:1;"><div style="font-size:13px;color:#b8453c;letter-spacing:1px;font-weight:600;">[(${brandName})]</div><div style="font-size:11px;color:#8b8094;letter-spacing:1px;margin-top:3px;">[(${brandDomain})]</div></div>
         </div>
       </div>
@@ -399,7 +399,7 @@ spec:
     htmlBody: |
       <div style="max-width:520px;margin:0 auto;background:#ffffff;border-radius:22px;padding:22px;color:#16131a;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','Microsoft YaHei',sans-serif;line-height:1.6;">
         <div style="display:flex;align-items:center;gap:12px;padding-bottom:16px;border-bottom:1px solid #e5e7eb;">
-          <div style="flex:0 0 44px;width:44px;height:44px;border-radius:14px;background:#f3f1f4;display:flex;align-items:center;justify-content:center;line-height:0;"><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAGAAAABgCAYAAADimHc4AAABh0lEQVR4nO3ZUU7DMBBFUcMWkN4H+18bH5G6BpB/kVrF7oxnxr5nASjcl5QStwYAAAAAAAAAAAAAAAAAAAAAOIS+vn+9fvan1w/eLb6cRmCAF/5H9xiBAZ54Ftt6BAaYiGw5AgNMxrUagQEmo16Pn49mgAEC43cM0OLiM8Ag6/jd8U+Abt79HvGPH0DB8Y8eQAniHzuAksQ/cgAlin/cAHJ8rTzrmAEU+F2/nT6AksZfNkDko6/E8ZcM4H2iVDm++wArTpQqx3cdYNWJUuX4bgOsPFGqHL8zv4DRuJdhhGrxXZ6A0V9MRk9DxfhuH0GrR1DR+K5/hFeNoMLx3b+GRn0cVYnfLbsojztVyd5spn4XNBJBN8LuEH/5yzirEbRJ/JC3oe+OoI3id2EXOfMPmzaLH3oekOkbUqTQA5nL4U6tdPenOBG7DINVi59iAKtwFeN36S5aE5/1VeOneQLeiVk5fsoBRqJWj592gDtxd4ifeoBXkXeJDwAAAAAAAAAAAAAAAKBt6Q8VXNaZlf2cMQAAAABJRU5ErkJggg==" width="21" alt="" style="display:block;width:21px;height:21px;border:0;"></div>
+          <div style="flex:0 0 44px;width:44px;height:44px;border-radius:14px;background:#f3f1f4;display:flex;align-items:center;justify-content:center;line-height:0;"><img th:if="${brandLogoUrl != null and brandLogoUrl != ''}" th:src="${brandLogoUrl}" width="21" alt="" style="display:block;width:21px;height:21px;border:0;"></div>
           <div style="flex:1;"><div style="font-size:12px;color:#64748b;">成员自助申请 · 处理结果</div><div style="font-size:19px;font-weight:700;color:#16131a;margin-top:2px;">下架申请已处理</div></div>
           <span style="display:inline-block;padding:4px 11px;border-radius:999px;background:#eaf6f0;color:#1f7a52;font-size:12px;font-weight:600;">[(${reviewResult == 'APPROVED' ? '已通过' : '未通过'})]</span>
         </div>        <p style="font-size:14px;color:#16131a;line-height:1.7;margin:16px 0 12px;">[(${displayName})]，您好：</p>        <p style="font-size:14px;color:#16131a;line-height:1.7;margin:16px 0 12px;">[(${reviewResult == 'APPROVED' ? '您的下架申请已通过，成员信息已下架。' : '您的下架申请未通过，成员信息保持不变。')})]</p>        <div style="display:flex;align-items:center;gap:8px;margin-bottom:10px;">
@@ -418,7 +418,7 @@ spec:
         </div>
         <div style="margin:14px 0 2px;text-align:center;"><a th:href="${reviewUrl}" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:11px 20px;border-radius:13px;border:1px solid #7E6E9C;color:#7E6E9C;background:#ffffff;text-decoration:none;font-size:14px;font-weight:600;">查看成员页</a></div>
         <div style="margin-top:24px;background:#faf8fb;border-radius:14px;padding:14px 16px;display:flex;align-items:center;gap:12px;">
-          <img src="[(${brandLogoUrl})]" width="34" alt="[(${brandName})]" style="display:block;width:34px;height:34px;border:0;">
+          <img th:if="${brandLogoUrl != null and brandLogoUrl != ''}" th:src="${brandLogoUrl}" width="34" alt="[(${brandName})]" style="display:block;width:34px;height:34px;border:0;">
           <div style="flex:1;"><div style="font-size:13px;color:#b8453c;letter-spacing:1px;font-weight:600;">[(${brandName})]</div><div style="font-size:11px;color:#8b8094;letter-spacing:1px;margin-top:3px;">[(${brandDomain})]</div></div>
         </div>
       </div>
@@ -446,7 +446,7 @@ spec:
     htmlBody: |
       <div style="max-width:520px;margin:0 auto;background:#ffffff;border-radius:22px;padding:22px;color:#16131a;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','Microsoft YaHei',sans-serif;line-height:1.6;">
         <div style="display:flex;align-items:center;gap:12px;padding-bottom:16px;border-bottom:1px solid #e5e7eb;">
-          <div style="flex:0 0 44px;width:44px;height:44px;border-radius:14px;background:#f3f1f4;display:flex;align-items:center;justify-content:center;line-height:0;"><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAGAAAABgCAYAAADimHc4AAABh0lEQVR4nO3ZUU7DMBBFUcMWkN4H+18bH5G6BpB/kVrF7oxnxr5nASjcl5QStwYAAAAAAAAAAAAAAAAAAAAAOIS+vn+9fvan1w/eLb6cRmCAF/5H9xiBAZ54Ftt6BAaYiGw5AgNMxrUagQEmo16Pn49mgAEC43cM0OLiM8Ag6/jd8U+Abt79HvGPH0DB8Y8eQAniHzuAksQ/cgAlin/cAHJ8rTzrmAEU+F2/nT6AksZfNkDko6/E8ZcM4H2iVDm++wArTpQqx3cdYNWJUuX4bgOsPFGqHL8zv4DRuJdhhGrxXZ6A0V9MRk9DxfhuH0GrR1DR+K5/hFeNoMLx3b+GRn0cVYnfLbsojztVyd5spn4XNBJBN8LuEH/5yzirEbRJ/JC3oe+OoI3id2EXOfMPmzaLH3oekOkbUqTQA5nL4U6tdPenOBG7DINVi59iAKtwFeN36S5aE5/1VeOneQLeiVk5fsoBRqJWj592gDtxd4ifeoBXkXeJDwAAAAAAAAAAAAAAAKBt6Q8VXNaZlf2cMQAAAABJRU5ErkJggg==" width="21" alt="" style="display:block;width:21px;height:21px;border:0;"></div>
+          <div style="flex:0 0 44px;width:44px;height:44px;border-radius:14px;background:#f3f1f4;display:flex;align-items:center;justify-content:center;line-height:0;"><img th:if="${brandLogoUrl != null and brandLogoUrl != ''}" th:src="${brandLogoUrl}" width="21" alt="" style="display:block;width:21px;height:21px;border:0;"></div>
           <div style="flex:1;"><div style="font-size:12px;color:#64748b;">成员自助申请 · 受理回执</div><div style="font-size:19px;font-weight:700;color:#16131a;margin-top:2px;">下架申请已收到</div></div>
           <span style="display:inline-block;padding:4px 11px;border-radius:999px;background:#fff7ed;color:#c2410c;font-size:12px;font-weight:600;">处理中</span>
         </div>        <p style="font-size:14px;color:#16131a;line-height:1.7;margin:16px 0 12px;">[(${displayName})]，您好：</p>        <p style="font-size:14px;color:#16131a;line-height:1.7;margin:16px 0 12px;">我们已收到您的下架申请，将在 7 个工作日内处理。</p>        <div style="display:flex;align-items:center;gap:8px;margin-bottom:10px;">
@@ -467,7 +467,7 @@ spec:
         </div>
         <p style="font-size:14px;color:#16131a;line-height:1.7;margin:16px 0 12px;">期间该成员仍正常公示，处理结果会再发一封邮件通知您。</p>        <div style="margin:14px 0 2px;text-align:center;"><a th:href="${reviewUrl}" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:11px 20px;border-radius:13px;border:1px solid #7E6E9C;color:#7E6E9C;background:#ffffff;text-decoration:none;font-size:14px;font-weight:600;">查看成员页</a></div>
         <div style="margin-top:24px;background:#faf8fb;border-radius:14px;padding:14px 16px;display:flex;align-items:center;gap:12px;">
-          <img src="[(${brandLogoUrl})]" width="34" alt="[(${brandName})]" style="display:block;width:34px;height:34px;border:0;">
+          <img th:if="${brandLogoUrl != null and brandLogoUrl != ''}" th:src="${brandLogoUrl}" width="34" alt="[(${brandName})]" style="display:block;width:34px;height:34px;border:0;">
           <div style="flex:1;"><div style="font-size:13px;color:#b8453c;letter-spacing:1px;font-weight:600;">[(${brandName})]</div><div style="font-size:11px;color:#8b8094;letter-spacing:1px;margin-top:3px;">[(${brandDomain})]</div></div>
         </div>
       </div>
@@ -493,7 +493,7 @@ spec:
     htmlBody: |
       <div style="max-width:520px;margin:0 auto;background:#ffffff;border-radius:22px;padding:22px;color:#16131a;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','Microsoft YaHei',sans-serif;line-height:1.6;">
         <div style="display:flex;align-items:center;gap:12px;padding-bottom:16px;border-bottom:1px solid #e5e7eb;">
-          <div style="flex:0 0 44px;width:44px;height:44px;border-radius:14px;background:#f3f1f4;display:flex;align-items:center;justify-content:center;line-height:0;"><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAGAAAABgCAYAAADimHc4AAACDklEQVR4nO2bS2rFMAxFk9AdFDTo/tfWgaBraDG0UEpfm8SSbUnnzN6DBHKvfk7sbQMAAAAAAAAAAAAAACiIPL+8X/m/h8P6htGRT5F/iv3o/14w4BtnRbc0Ybe6UXTkhqj69tqtHxmw3Y9oi0wob4B0ith7fXkDtLOM9F5f3oAeEekBhmXjqpgW4pfMADEaLa1G0VIGiPHiysKEMusAcXiNYFGOSmSAOIrfe//0Boiz+A0yYOKczzpgwJz/6HrWARfonfP/+32X9D3Acs7/LyPuUGIMlY5GbCl2yQyQyW87SxsgRuJ5mpDWADEUzbMMHdXFV+c5v5wBckN8zzm/lAHSEflec34ZA8Sg7HjM+SXWAWJY80cTPgMksPjhDZDg4oc2QBKI39hXFVH/EC2L+I092h5MSSR+Y8/0aTCa+MN6AOI/Zs8kfKTId88AxE8+hkaPfFcDqPnnedomi6+/RO6M8lWuBDXhdeJ7+FUwfdAzkXtFXEm26ArXhDWoqMsacEdQTW7CkWX/vQRt3EeV04irsnQPqAAGTAYDJoMBVQxYfZdyeANmTykadEoaWoJmHoheFXrAZMzT9my0Wq5uNWj5cfkecJYvcbX49wCXyBkpoAaOfrceMEoUDS5+gyac1QDv6NQE0d8Y8hBRTiymLUFWomky8UPujs5GyPMBAAAAAAAAAAAAAAAAANtZPgDoYCo4OYmcggAAAABJRU5ErkJggg==" width="21" alt="" style="display:block;width:21px;height:21px;border:0;"></div>
+          <div style="flex:0 0 44px;width:44px;height:44px;border-radius:14px;background:#f3f1f4;display:flex;align-items:center;justify-content:center;line-height:0;"><img th:if="${brandLogoUrl != null and brandLogoUrl != ''}" th:src="${brandLogoUrl}" width="21" alt="" style="display:block;width:21px;height:21px;border:0;"></div>
           <div style="flex:1;"><div style="font-size:12px;color:#64748b;">成员自助申请 · 账号认领</div><div style="font-size:19px;font-weight:700;color:#16131a;margin-top:2px;">补全 QQ 链接</div></div>
           
         </div>        <p style="font-size:14px;color:#16131a;line-height:1.7;margin:16px 0 12px;">[(${displayName})]，您好：</p>        <p style="font-size:14px;color:#16131a;line-height:1.7;margin:16px 0 12px;">管理员邀请你补全 QQ 加好友链接，补全后其他成员可通过链接直接添加你。</p>        <div style="display:flex;align-items:center;gap:8px;margin-bottom:10px;">
@@ -504,7 +504,7 @@ spec:
         </div>
         <p style="font-size:14px;color:#16131a;line-height:1.7;margin:16px 0 12px;">该链接为一次性链接，补全后即失效。如非本人操作请忽略。</p>        <div style="margin:14px 0 2px;text-align:center;"><a th:href="${claimUrl}" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:11px 20px;border-radius:13px;background:#7E6E9C;color:#ffffff;text-decoration:none;font-size:14px;font-weight:600;">补全好友链接</a></div>
         <div style="margin-top:24px;background:#faf8fb;border-radius:14px;padding:14px 16px;display:flex;align-items:center;gap:12px;">
-          <img src="[(${brandLogoUrl})]" width="34" alt="[(${brandName})]" style="display:block;width:34px;height:34px;border:0;">
+          <img th:if="${brandLogoUrl != null and brandLogoUrl != ''}" th:src="${brandLogoUrl}" width="34" alt="[(${brandName})]" style="display:block;width:34px;height:34px;border:0;">
           <div style="flex:1;"><div style="font-size:13px;color:#b8453c;letter-spacing:1px;font-weight:600;">[(${brandName})]</div><div style="font-size:11px;color:#8b8094;letter-spacing:1px;margin-top:3px;">[(${brandDomain})]</div></div>
         </div>
       </div>
@@ -528,15 +528,31 @@ spec:
     htmlBody: |
       <div style="max-width:520px;margin:0 auto;background:#ffffff;border-radius:22px;padding:22px;color:#16131a;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','Microsoft YaHei',sans-serif;line-height:1.6;">
         <div style="display:flex;align-items:center;gap:12px;padding-bottom:16px;border-bottom:1px solid #e5e7eb;">
-          <div style="flex:0 0 44px;width:44px;height:44px;border-radius:14px;background:#f3f1f4;display:flex;align-items:center;justify-content:center;line-height:0;"><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAGAAAABgCAYAAADimHc4AAACDklEQVR4nO2bS2rFMAxFk9AdFDTo/tfWgaBraDG0UEpfm8SSbUnnzN6DBHKvfk7sbQMAAAAAAAAAAAAAACiIPL+8X/m/h8P6htGRT5F/iv3o/14w4BtnRbc0Ybe6UXTkhqj69tqtHxmw3Y9oi0wob4B0ith7fXkDtLOM9F5f3oAeEekBhmXjqpgW4pfMADEaLa1G0VIGiPHiysKEMusAcXiNYFGOSmSAOIrfe//0Boiz+A0yYOKczzpgwJz/6HrWARfonfP/+32X9D3Acs7/LyPuUGIMlY5GbCl2yQyQyW87SxsgRuJ5mpDWADEUzbMMHdXFV+c5v5wBckN8zzm/lAHSEflec34ZA8Sg7HjM+SXWAWJY80cTPgMksPjhDZDg4oc2QBKI39hXFVH/EC2L+I092h5MSSR+Y8/0aTCa+MN6AOI/Zs8kfKTId88AxE8+hkaPfFcDqPnnedomi6+/RO6M8lWuBDXhdeJ7+FUwfdAzkXtFXEm26ArXhDWoqMsacEdQTW7CkWX/vQRt3EeV04irsnQPqAAGTAYDJoMBVQxYfZdyeANmTykadEoaWoJmHoheFXrAZMzT9my0Wq5uNWj5cfkecJYvcbX49wCXyBkpoAaOfrceMEoUDS5+gyac1QDv6NQE0d8Y8hBRTiymLUFWomky8UPujs5GyPMBAAAAAAAAAAAAAAAAANtZPgDoYCo4OYmcggAAAABJRU5ErkJggg==" width="21" alt="" style="display:block;width:21px;height:21px;border:0;"></div>
+          <div style="flex:0 0 44px;width:44px;height:44px;border-radius:14px;background:#f3f1f4;display:flex;align-items:center;justify-content:center;line-height:0;"><img th:if="${brandLogoUrl != null and brandLogoUrl != ''}" th:src="${brandLogoUrl}" width="21" alt="" style="display:block;width:21px;height:21px;border:0;"></div>
           <div style="flex:1;"><div style="font-size:12px;color:#64748b;">成员自助申请 · 邮箱验证</div><div style="font-size:19px;font-weight:700;color:#16131a;margin-top:2px;">链接补全验证码</div></div>
           
         </div>        <p style="font-size:14px;color:#16131a;line-height:1.7;margin:16px 0 12px;">[(${displayName})]，您好：</p>        <p style="font-size:14px;color:#16131a;line-height:1.7;margin:16px 0 12px;">您正在补全 QQ 加好友链接，验证码如下：</p>        <div style="text-align:center;padding:18px 0 8px;">
           <div style="display:inline-block;padding:14px 26px;border-radius:14px;background:#f4f2f5;font-size:30px;font-weight:700;letter-spacing:8px;color:#16131a;">[($code)]</div>
           <div style="font-size:12px;color:#64748b;margin-top:12px;">验证码 5 分钟内有效，请勿向他人透露</div>
         </div>        <div style="margin-top:24px;background:#faf8fb;border-radius:14px;padding:14px 16px;display:flex;align-items:center;gap:12px;">
-          <img src="[(${brandLogoUrl})]" width="34" alt="[(${brandName})]" style="display:block;width:34px;height:34px;border:0;">
+          <img th:if="${brandLogoUrl != null and brandLogoUrl != ''}" th:src="${brandLogoUrl}" width="34" alt="[(${brandName})]" style="display:block;width:34px;height:34px;border:0;">
           <div style="flex:1;"><div style="font-size:13px;color:#b8453c;letter-spacing:1px;font-weight:600;">[(${brandName})]</div><div style="font-size:11px;color:#8b8094;letter-spacing:1px;margin-top:3px;">[(${brandDomain})]</div></div>
         </div>
       </div>
       <div style="max-width:520px;margin:14px auto 0;text-align:center;font-size:11px;color:#8b8094;line-height:1.6;">如非本人操作请忽略此邮件 · 请勿转发验证码</div>
+---
+apiVersion: notification.halo.run/v1alpha1
+kind: NotificationTemplate
+metadata:
+  name: template-admin-member-claim-profile
+spec:
+  reasonSelector:
+    reasonType: admin-member-claim-profile
+    language: default
+  template:
+    title: "认领资料待复核：[(${displayName})]"
+    rawBody: |
+      管理员 [(${adminUsername})] 您好：
+      成员 [(${displayName})]（[(${memberName})]）已通过自助认领，autoApprove=false，拟修改资料需人工复核。
+      拟修改资料：[(${pendingProfile})]
+      请到后台「成员管理 → 认领资料待复核」通过或驳回；复核前拟改资料不会公示。

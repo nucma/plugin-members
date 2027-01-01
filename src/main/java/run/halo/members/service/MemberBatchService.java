@@ -60,6 +60,9 @@ public interface MemberBatchService {
 
     /** 流式导出 JSON 分块。 */
     reactor.core.publisher.Flux<String> exportToJSONChunks(List<String> memberNames);
+
+    /** 响应发出前逐条预检导出内容（不拼全文），缺失/空 spec/超限均抛错以便映射 400/413。 */
+    reactor.core.publisher.Mono<Void> precheckExport(List<String> memberNames, boolean json);
     
     /**
      * 批量导入成员（从JSON数据）

@@ -33,6 +33,7 @@ import run.halo.app.notification.NotificationCenter;
 import run.halo.app.notification.NotificationReasonEmitter;
 import run.halo.app.notification.UserIdentity;
 import run.halo.app.plugin.ApiVersion;
+import run.halo.members.AsyncTaskRegistry;
 import run.halo.members.Member;
 import run.halo.members.cache.VerificationCodeService;
 import run.halo.members.security.RateLimitService;
@@ -68,7 +69,7 @@ public class MemberWithdrawEndpoint {
      * boundedElastic 线程，把整个撤回（乃至其它复用该线程池的接口）一起拖垮。
      * 这里统一给 10 秒：超时即放弃本次通知，不阻断主流程。
      */
-    static final Duration NOTIFY_TIMEOUT = Duration.ofSeconds(22); // 必须 > 内层 SMTP 的 20s（含投递前一次重试），否则发信没完成就被外层掐断
+    static final Duration NOTIFY_TIMEOUT = Duration.ofSeconds(28); // 必须 > 内层 SMTP 的 12s + 一次重试预算，否则发信没完成就被外层掐断
 
     /**
      * 下架审核链接的有效期。
@@ -259,16 +260,17 @@ public class MemberWithdrawEndpoint {
             if (code == null) {
                 return NoticeOutcome.responseOnly(genericSentResponse());
             }
+            // 邮件投递彻底异步化：响应恒定为通用成功文案，不等待 SMTP、不因发信失败改回 502。
+            // 否则真实成员（SMTP 失败 → 502）与不存在的成员（200）仍可通过状态码枚举（HALO-057）。
+            // 邮件没提交成功就保留验证码，会让用户在有效期内既收不到邮件也无法重新获取，
+            // 所以通知失败时作废刚生成的验证码。
             Mono<Void> notice = publishVerificationCode(member, email, code)
-                // 邮件没提交成功就保留验证码，会让用户在有效期内既收不到邮件也无法重新获取，
-                // 所以通知失败时要作废刚生成的验证码并回 502
-                .doOnError(error -> codeService.invalidate(key));
-            return new NoticeOutcome(
-                genericSentResponse(),
-                notice,
-                problem(HttpStatus.BAD_GATEWAY, "verification-code-send-failed",
-                    "验证码发送失败", "验证码邮件提交失败，请稍后重试或联系管理员"),
-                "提交下架验证码通知失败");
+                .doOnError(error -> {
+                    codeService.invalidate(key);
+                    log.error("提交下架验证码通知失败", error);
+                });
+            AsyncTaskRegistry.track(notice.subscribe(null, error -> {}));
+            return NoticeOutcome.responseOnly(genericSentResponse());
         }).subscribeOn(Schedulers.boundedElastic())
             .flatMap(this::completeWithNotice);
     }

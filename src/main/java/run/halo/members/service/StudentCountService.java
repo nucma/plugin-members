@@ -100,7 +100,7 @@ public class StudentCountService {
     @EventListener(MemberSchoolChangedEvent.class)
     public void onSchoolChanged(MemberSchoolChangedEvent event) {
         String school = schoolResolver.schoolOf(event.getMember());
-        settingConfigMember.getBasicConfig()
+        run.halo.members.AsyncTaskRegistry.track(settingConfigMember.getBasicConfig()
             .flatMap(config -> {
                 Mono<Void> enqueueNew = school.isEmpty()
                     ? Mono.empty()
@@ -112,14 +112,14 @@ public class StudentCountService {
                 return enqueueNew.then(reconcileStaleSchools());
             })
             .subscribeOn(Schedulers.boundedElastic())
-            .subscribe(null, error -> log.warn("[student-count] 入队失败: {}", error.toString()));
+            .subscribe(null, error -> log.warn("[student-count] 入队失败: {}", error.toString())));
     }
 
     @EventListener(MemberRemovedEvent.class)
     public void onMemberRemoved(MemberRemovedEvent event) {
-        reconcileStaleSchools()
+        run.halo.members.AsyncTaskRegistry.track(reconcileStaleSchools()
             .subscribeOn(Schedulers.boundedElastic())
-            .subscribe(null, error -> log.warn("[student-count] 删除对账失败: {}", error.toString()));
+            .subscribe(null, error -> log.warn("[student-count] 删除对账失败: {}", error.toString())));
     }
 
     /**
@@ -133,15 +133,22 @@ public class StudentCountService {
             .filter(key -> !key.isEmpty())
             .collect(Collectors.toSet())
             .flatMap(approvedSchools -> store.load().flatMap(snapshot -> {
+                var deleted = new java.util.HashSet<String>();
                 var kept = snapshot.entries().stream()
-                    .filter(entry -> approvedSchools.contains(
-                        StudentCountStore.normalize(entry.school())))
+                    .filter(entry -> {
+                        String key = StudentCountStore.normalize(entry.school());
+                        if (approvedSchools.contains(key)) {
+                            return true;
+                        }
+                        deleted.add(key);
+                        return false;
+                    })
                     .toList();
-                if (kept.size() == snapshot.entries().size()) {
+                if (deleted.isEmpty()) {
                     return Mono.empty();
                 }
                 return store.save(kept, StudentCountStore.sumOf(kept),
-                    snapshot.previousTotal(), snapshot.computedAt()).then();
+                    snapshot.previousTotal(), snapshot.computedAt(), deleted).then();
             }))
             .doOnSuccess(ignored -> lastSchoolReconcileAt = Instant.now())
             .onErrorResume(error -> {
@@ -157,7 +164,7 @@ public class StudentCountService {
             return;
         }
         lastSchoolReconcileAt = now;
-        settingConfigMember.getBasicConfig()
+        run.halo.members.AsyncTaskRegistry.track(settingConfigMember.getBasicConfig()
             .flatMap(config -> {
                 if (!config.isStudentCountEnabled()) {
                     return Mono.empty();
@@ -165,7 +172,7 @@ public class StudentCountService {
                 return reconcileStaleSchools();
             })
             .subscribeOn(Schedulers.boundedElastic())
-            .subscribe(null, error -> log.warn("[student-count] 周期对账失败: {}", error.toString()));
+            .subscribe(null, error -> log.warn("[student-count] 周期对账失败: {}", error.toString())));
     }
 
     /** 已有数字的学校不重复入队；人工锁定项永远跳过。 */
@@ -206,7 +213,7 @@ public class StudentCountService {
 
     /** 异步唤醒队列消费（非阻塞返回，后台立即逐校连续执行到期任务）。 */
     public void kickQueue() {
-        Mono.defer(() -> settingConfigMember.getBasicConfig()
+        run.halo.members.AsyncTaskRegistry.track(Mono.defer(() -> settingConfigMember.getBasicConfig()
                 .flatMap(config -> {
                     if (!config.isStudentCountEnabled() || !config.isStudentCountAiEnabled()) {
                         return Mono.empty();
@@ -214,7 +221,7 @@ public class StudentCountService {
                     return maybeMonthlyEnqueue(config).then(drainQueue());
                 }))
             .subscribeOn(Schedulers.boundedElastic())
-            .subscribe(null, error -> log.warn("[student-count] 队列巡检失败: {}", error.toString()));
+            .subscribe(null, error -> log.warn("[student-count] 队列巡检失败: {}", error.toString())));
     }
 
     /** 队列循环：每次重读最新快照取下一所到期学校，直到无到期任务，避免每分钟只跑一所的慢速瓶颈。 */

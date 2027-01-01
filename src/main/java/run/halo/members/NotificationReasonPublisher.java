@@ -60,7 +60,7 @@ public class NotificationReasonPublisher {
      * 通知发布超时上限。通知中心卡住时不能让异步线程无限 pending，
      * 与 {@code MemberWithdrawEndpoint#NOTIFY_TIMEOUT} 保持同一口径。
      */
-    private static final Duration NOTIFY_TIMEOUT = Duration.ofSeconds(22); // 必须 > 内层 SMTP 的 20s（含投递前一次重试），否则发信没完成就被外层掐断
+    private static final Duration NOTIFY_TIMEOUT = Duration.ofSeconds(28); // 内层 SMTP 单次 12s + 1 次重试退避 2s = 26s，外层 28s 不截断且总预算 < 40s（HALO-220）
 
     /** 插件生命周期开关：停用后不再发起任何异步邮件（含已排队等待发送的）。 */
     static final AtomicBoolean ACTIVE = new AtomicBoolean(true);
@@ -93,41 +93,56 @@ public class NotificationReasonPublisher {
             return;
         }
         Member member = event.getMember();
-        var basicConfig = settingConfigMember.getBasicConfig().blockOptional();
-
         log.info("处理成员提交事件: {}", member.getMetadata().getName());
+        // 全链路响应式组合，不再在 @Async 线程里串行 block(40s) 占满批量审核线程池（HALO-195）
+        AsyncTaskRegistry.track(handleSubmitted(event).subscribe());
+    }
 
-        if (basicConfig.isEmpty()) {
-            return;
-        }
-
-        var config = basicConfig.get();
-        boolean notifyAdmin = config.isEnableAdminNotification()
-            && StringUtils.isNotBlank(config.getAdminUsername());
-        boolean emailAdmin = config.isSendEmail() && StringUtils.isNotBlank(config.getAdminEmail());
-        if (notifyAdmin || emailAdmin) {
-            // token 明文由 MemberReconciler 随事件传入，只写进邮件；库里只有摘要。
-            // 自动通过的申请没有 token，管理员通知照常发出。
-            String reviewToken = event.getReviewToken();
-            if (notifyAdmin) {
-                emitAdminInSiteNotice(member, config);
-            }
-            if (emailAdmin) {
-                publishQuietly("管理员提交通知", member.getMetadata().getName(), () ->
-                    adminMemberSubmitNoticeReasonPublisher.publishReasonBy(member,
-                        StringUtils.defaultString(config.getAdminUsername()),
-                        StringUtils.defaultString(config.getAdminEmail()), reviewToken));
-            }
-        }
-
-        var status = member.getSpec().getStatus();
-        // 申请表已不再单独收集邮箱，老数据也可能没有 email：统一按 QQ 号推导。
-        String email = EmailUtils.resolveEmail(member.getSpec().getEmail(),
-            member.getSpec().getQq());
-        if (config.isSendEmail() && StringUtils.isNotEmpty(email) && "PENDING".equals(status)) {
-            publishQuietly("用户提交通知", member.getMetadata().getName(), () ->
-                userMemberSubmitNoticeReasonPublisher.publishReasonBy(member, email));
-        }
+    /** 提交事件的响应式处理链；单独暴露给测试以便同步验证组合结果。 */
+    Mono<Void> handleSubmitted(MemberEvent event) {
+        Member member = event.getMember();
+        return settingConfigMember.getBasicConfig()
+            .timeout(Duration.ofSeconds(5))
+            .onErrorResume(error -> Mono.empty())
+            .flatMap(config -> {
+                boolean notifyAdmin = config.isEnableAdminNotification()
+                    && StringUtils.isNotBlank(config.getAdminUsername());
+                boolean emailAdmin = config.isSendEmail()
+                    && StringUtils.isNotBlank(config.getAdminEmail());
+                var sends = new java.util.ArrayList<Mono<Void>>();
+                String reviewToken = event.getReviewToken();
+                if (notifyAdmin) {
+                    emitAdminInSiteNotice(member, config);
+                }
+                if (emailAdmin) {
+                    sends.add(adminMemberSubmitNoticeReasonPublisher.publishReasonBy(member,
+                            StringUtils.defaultString(config.getAdminUsername()),
+                            StringUtils.defaultString(config.getAdminEmail()), reviewToken)
+                        .onErrorResume(error -> {
+                            log.warn("管理员提交通知投递失败（member={}）: {}",
+                                member.getMetadata().getName(), error.toString());
+                            return Mono.empty();
+                        }));
+                }
+                var status = member.getSpec().getStatus();
+                String email = EmailUtils.resolveEmail(member.getSpec().getEmail(),
+                    member.getSpec().getQq());
+                if (config.isSendEmail() && StringUtils.isNotEmpty(email)
+                    && "PENDING".equals(status)) {
+                    sends.add(userMemberSubmitNoticeReasonPublisher.publishReasonBy(member, email)
+                        .onErrorResume(error -> {
+                            log.warn("用户提交通知投递失败（member={}）: {}",
+                                member.getMetadata().getName(), error.toString());
+                            return Mono.empty();
+                        }));
+                }
+                return sends.isEmpty() ? Mono.<Void>empty() : Mono.when(sends);
+            })
+            .onErrorResume(error -> {
+                log.warn("成员提交通知处理失败（member={}）: {}",
+                    member.getMetadata().getName(), error.toString());
+                return Mono.empty();
+            });
     }
 
     /**
@@ -163,6 +178,8 @@ public class NotificationReasonPublisher {
             var annotations = MetadataUtil.nullSafeAnnotations(member);
             var attrs = new run.halo.app.notification.ReasonAttributes();
             attrs.put("adminUsername", StringUtils.defaultString(config.getAdminUsername()));
+            // 绑定订阅 expression 到具体 submit，杜绝历史申请人串收他人通知（HALO-244）
+            attrs.put("memberName", StringUtils.defaultString(member.getMetadata().getName()));
             attrs.put("adminEmail", StringUtils.defaultString(config.getAdminEmail()));
             attrs.put("displayName", StringUtils.defaultString(spec.getDisplayName()));
             attrs.put("email", StringUtils.defaultString(
@@ -201,15 +218,6 @@ public class NotificationReasonPublisher {
         }
     }
 
-    /** 管理员与用户是两封独立邮件，任何一封失败都不能挡住另一封。 */
-    private void publishQuietly(String label, String memberName, Runnable publish) {
-        try {
-            publish.run();
-        } catch (Exception error) {
-            log.warn("{}投递失败（member={}）: {}", label, memberName, error.toString());
-        }
-    }
-
     @Async
     @EventListener(ReviewMemberEvent.class)
     public void onMemberReviewed(ReviewMemberEvent event) {
@@ -221,39 +229,53 @@ public class NotificationReasonPublisher {
         String email = EmailUtils.resolveEmail(member.getSpec().getEmail(),
             member.getSpec().getQq());
 
-        var basicConfig = settingConfigMember.getBasicConfig().blockOptional();
-        if (basicConfig.isEmpty() || !basicConfig.get().isSendEmail()) {
-            log.debug("成员邮件通知未开启，跳过审核事件: {}", member.getMetadata().getName());
-            return;
-        }
-
         if (StringUtils.isEmpty(email)) {
             log.warn("成员邮箱为空，无法发送审核结果通知: {}", member.getMetadata().getName());
             return;
         }
+        String memberName = member.getMetadata().getName();
+        AsyncTaskRegistry.track(handleReviewed(event).subscribe(ignored -> {},
+            error -> log.warn("审核通知异步投递失败: {}: {}",
+                memberName, error.toString())));
+    }
 
-        var markedMember = tryMarkReviewAsNotified(member.getMetadata().getName());
-        if (markedMember.isEmpty()) {
-            log.info("成员已标记为已通知，跳过: {}", member.getMetadata().getName());
-            return;
+    /** 审核事件的响应式处理链；单独暴露给测试以便同步验证失败回滚。 */
+    Mono<Void> handleReviewed(ReviewMemberEvent event) {
+        Member member = event.getMember();
+        String email = EmailUtils.resolveEmail(member.getSpec().getEmail(),
+            member.getSpec().getQq());
+        if (StringUtils.isEmpty(email)) {
+            log.warn("成员邮箱为空，无法发送审核结果通知: {}", member.getMetadata().getName());
+            return Mono.empty();
         }
-
-        String status = member.getSpec().getStatus();
-        var annotations = MetadataUtil.nullSafeAnnotations(markedMember.get());
-        try {
-            if ("REJECTED".equals(status)
-                && REVIEW_ACTION_OFFLINE.equals(annotations.get(REVIEW_ACTION))) {
-                reviewMemberOfflineNoticeReasonPublisher.publishReasonBy(markedMember.get(), email);
-            } else if ("REJECTED".equals(status)) {
-                reviewMemberRejectNoticeReasonPublisher.publishReasonBy(markedMember.get(), email);
-            } else {
-                reviewMemberSubmitNoticeReasonPublisher.publishReasonBy(markedMember.get(), email);
-            }
-        } catch (Exception error) {
-            // 标记是发信前置的防重闸门；投递失败必须回滚，否则这次通知永远不会被重试。
-            rollbackReviewNotified(member.getMetadata().getName());
-            throw error;
-        }
+        String memberName = member.getMetadata().getName();
+        return settingConfigMember.getBasicConfig()
+            .timeout(Duration.ofSeconds(5))
+            .onErrorResume(error -> Mono.empty())
+            .flatMap(basicConfig -> {
+                if (basicConfig == null || !basicConfig.isSendEmail()) {
+                    log.debug("成员邮件通知未开启，跳过审核事件: {}", memberName);
+                    return Mono.empty();
+                }
+                var markedMember = tryMarkReviewAsNotified(memberName);
+                if (markedMember.isEmpty()) {
+                    log.info("成员已标记为已通知，跳过: {}", memberName);
+                    return Mono.empty();
+                }
+                String status = member.getSpec().getStatus();
+                var annotations = MetadataUtil.nullSafeAnnotations(markedMember.get());
+                Mono<Void> sending;
+                if ("REJECTED".equals(status)
+                    && REVIEW_ACTION_OFFLINE.equals(annotations.get(REVIEW_ACTION))) {
+                    sending = reviewMemberOfflineNoticeReasonPublisher.publishReasonBy(markedMember.get(), email);
+                } else if ("REJECTED".equals(status)) {
+                    sending = reviewMemberRejectNoticeReasonPublisher.publishReasonBy(markedMember.get(), email);
+                } else {
+                    sending = reviewMemberSubmitNoticeReasonPublisher.publishReasonBy(markedMember.get(), email);
+                }
+                // 标记是发信前置防重闸门；投递失败必须回滚，否则通知永远不会重试（HALO-053）
+                return sending.doOnError(error -> rollbackReviewNotified(memberName));
+            });
     }
 
     /** 发信失败时撤销已通知标记，让下一次审核事件能够重试投递。 */
@@ -336,16 +358,13 @@ public class NotificationReasonPublisher {
         private final NotificationReasonEmitter notificationReasonEmitter;
         private final ExternalLinkProcessor externalLinkProcessor;
 
-        public void publishReasonBy(Member member, String adminUsername, String adminEmail) {
-            if (!ACTIVE.get()) {
-                return;
-            }
-            publishReasonBy(member, adminUsername, adminEmail, "");
+        public Mono<Void> publishReasonBy(Member member, String adminUsername, String adminEmail) {
+            return publishReasonBy(member, adminUsername, adminEmail, "");
         }
 
-        public void publishReasonBy(Member member, String adminUsername, String adminEmail, String reviewToken) {
+        public Mono<Void> publishReasonBy(Member member, String adminUsername, String adminEmail, String reviewToken) {
             if (!ACTIVE.get()) {
-                return;
+                return Mono.empty();
             }
             String url = externalLinkProcessor.processLink("/console/members");
             var spec = member.getSpec();
@@ -383,9 +402,9 @@ public class NotificationReasonPublisher {
                 .website(spec.getWebsite() != null ? spec.getWebsite() : "")
                 .description(spec.getDescription() != null ? spec.getDescription() : "")
                 .build();
-            memberDirectMailService.send(ADMIN_MEMBER_SUBMIT, ReasonDataConverter.toAttributeMap(attributes), adminEmail)
-                .timeout(NOTIFY_TIMEOUT)
-                .block(NOTIFY_TIMEOUT.plusSeconds(3));
+            return memberDirectMailService.send(ADMIN_MEMBER_SUBMIT,
+                    ReasonDataConverter.toAttributeMap(attributes), adminEmail)
+                .timeout(NOTIFY_TIMEOUT);
         }
 
         @Builder
@@ -404,9 +423,9 @@ public class NotificationReasonPublisher {
         private final NotificationReasonEmitter notificationReasonEmitter;
         private final ExternalLinkProcessor externalLinkProcessor;
 
-        public void publishReasonBy(Member member, String email) {
+        public Mono<Void> publishReasonBy(Member member, String email) {
             if (!ACTIVE.get()) {
-                return;
+                return Mono.empty();
             }
             String url = externalLinkProcessor.processLink("/members");
             var spec = member.getSpec();
@@ -427,9 +446,9 @@ public class NotificationReasonPublisher {
                 .groupName(displayGroupName(client, spec.getGroupName()))
                 .memberUrl(url)
                 .build();
-            memberDirectMailService.send(USER_MEMBER_SUBMIT, ReasonDataConverter.toAttributeMap(attributes), email)
-                .timeout(NOTIFY_TIMEOUT)
-                .block(NOTIFY_TIMEOUT.plusSeconds(3));
+            return memberDirectMailService.send(USER_MEMBER_SUBMIT,
+                    ReasonDataConverter.toAttributeMap(attributes), email)
+                .timeout(NOTIFY_TIMEOUT);
         }
 
         @Builder
@@ -453,26 +472,23 @@ public class NotificationReasonPublisher {
          * 指向一次性认领页 /claim?token=...（上传二维码或手填链接，落库后即为主链接）。
          * 已有 qm 链接的成员不发按钮，也不生成令牌。
          */
-        public void publishReasonBy(Member member, String email) {
+        public Mono<Void> publishReasonBy(Member member, String email) {
             if (!ACTIVE.get()) {
-                return;
+                return Mono.empty();
             }
             var spec = member.getSpec();
             if (StringUtils.isNotBlank(spec.getQqFriendLink())) {
-                sendMail(member, email, null);
-                return;
+                return sendMail(member, email, null);
             }
-            claimTokenService.generateToken(member.getMetadata().getName(), null)
-                .doOnNext(token -> sendMail(member, email, token))
+            return claimTokenService.generateToken(member.getMetadata().getName(), null)
+                .flatMap(token -> sendMail(member, email, token))
                 .onErrorResume(error -> {
                     log.warn("生成补全链接令牌失败，审核通过邮件不带补全按钮: {}", error.toString());
-                    sendMail(member, email, null);
-                    return Mono.empty();
-                })
-                .block(NOTIFY_TIMEOUT.plusSeconds(3));
+                    return sendMail(member, email, null);
+                });
         }
 
-        private void sendMail(Member member, String email, String claimToken) {
+        private Mono<Void> sendMail(Member member, String email, String claimToken) {
             var annotations = MetadataUtil.nullSafeAnnotations(member);
             String reviewDescription = annotations.get(REVIEW_DESCRIPTION);
             String url = externalLinkProcessor.processLink("/members");
@@ -517,9 +533,9 @@ public class NotificationReasonPublisher {
                 .claimButtonHtml(claimButtonHtml)
                 .claimUrlText(claimUrlText)
                 .build();
-            memberDirectMailService.send(REVIEW_MEMBER_SUBMIT, ReasonDataConverter.toAttributeMap(attributes), email)
-                .timeout(NOTIFY_TIMEOUT)
-                .block(NOTIFY_TIMEOUT.plusSeconds(3));
+            return memberDirectMailService.send(REVIEW_MEMBER_SUBMIT,
+                    ReasonDataConverter.toAttributeMap(attributes), email)
+                .timeout(NOTIFY_TIMEOUT);
         }
 
         /** 加入时间：优先成员自己的 joinedAt，没有就退回创建时间，统一按北京时日收起 */
@@ -552,9 +568,9 @@ public class NotificationReasonPublisher {
         private final NotificationReasonEmitter notificationReasonEmitter;
         private final ExternalLinkProcessor externalLinkProcessor;
 
-        public void publishReasonBy(Member member, String email) {
+        public Mono<Void> publishReasonBy(Member member, String email) {
             if (!ACTIVE.get()) {
-                return;
+                return Mono.empty();
             }
             var annotations = MetadataUtil.nullSafeAnnotations(member);
             String reviewDescription = annotations.get(REVIEW_DESCRIPTION);
@@ -578,9 +594,9 @@ public class NotificationReasonPublisher {
                 .reviewDescription(reviewDescription != null ? reviewDescription : "无")
                 .memberUrl(url)
                 .build();
-            memberDirectMailService.send(REVIEW_MEMBER_REJECT, ReasonDataConverter.toAttributeMap(attributes), email)
-                .timeout(NOTIFY_TIMEOUT)
-                .block(NOTIFY_TIMEOUT.plusSeconds(3));
+            return memberDirectMailService.send(REVIEW_MEMBER_REJECT,
+                    ReasonDataConverter.toAttributeMap(attributes), email)
+                .timeout(NOTIFY_TIMEOUT);
         }
 
         @Builder
@@ -598,9 +614,9 @@ public class NotificationReasonPublisher {
         private final NotificationReasonEmitter notificationReasonEmitter;
         private final ExternalLinkProcessor externalLinkProcessor;
 
-        public void publishReasonBy(Member member, String email) {
+        public Mono<Void> publishReasonBy(Member member, String email) {
             if (!ACTIVE.get()) {
-                return;
+                return Mono.empty();
             }
             var annotations = MetadataUtil.nullSafeAnnotations(member);
             String offlineReason = StringUtils.defaultIfBlank(
@@ -625,9 +641,9 @@ public class NotificationReasonPublisher {
                 .offlineReason(offlineReason)
                 .memberUrl(url)
                 .build();
-            memberDirectMailService.send(REVIEW_MEMBER_OFFLINE, ReasonDataConverter.toAttributeMap(attributes), email)
-                .timeout(NOTIFY_TIMEOUT)
-                .block(NOTIFY_TIMEOUT.plusSeconds(3));
+            return memberDirectMailService.send(REVIEW_MEMBER_OFFLINE,
+                    ReasonDataConverter.toAttributeMap(attributes), email)
+                .timeout(NOTIFY_TIMEOUT);
         }
 
         @Builder

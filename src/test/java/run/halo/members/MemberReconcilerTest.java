@@ -69,17 +69,18 @@ class MemberReconcilerTest {
             mock(org.springframework.context.ApplicationEventPublisher.class), notificationCenter,
             mock(run.halo.members.service.SettingConfigMember.class), mock(MemberFinderImpl.class));
 
-        reconciler.adminNoticeSubscription("admin");
+        reconciler.adminNoticeSubscription("admin", "member-new");
         reconciler.adminEmailSubscription("admin@example.com");
 
-        // 管理员站内通知已真正接入通知中心；站内用户与匿名邮箱使用不同订阅身份（HALO-053）
+        // 仅管理员站内通知走订阅，匿名邮箱不再订阅他人 Reason；且订阅带精确 expression（HALO-053/244）
         var subscriberCaptor = ArgumentCaptor.forClass(Subscription.Subscriber.class);
-        verify(notificationCenter, org.mockito.Mockito.times(2))
-            .subscribe(subscriberCaptor.capture(), any());
+        var interestCaptor = ArgumentCaptor.forClass(Subscription.InterestReason.class);
+        verify(notificationCenter)
+            .subscribe(subscriberCaptor.capture(), interestCaptor.capture());
         assertEquals(run.halo.app.notification.UserIdentity.of("admin").name(),
-            subscriberCaptor.getAllValues().get(0).getName());
-        assertEquals(run.halo.app.notification.UserIdentity.anonymousWithEmail("admin@example.com").name(),
-            subscriberCaptor.getAllValues().get(1).getName());
+            subscriberCaptor.getValue().getName());
+        assertEquals("props.adminUsername == 'admin' && props.memberName == 'member-new'",
+            interestCaptor.getValue().getExpression());
     }
 
 

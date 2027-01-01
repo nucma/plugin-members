@@ -72,7 +72,8 @@ public class PendingApplicationStore {
         }
         store.entrySet().stream()
             .sorted(java.util.Comparator.comparing(e -> e.getValue().createdAt))
-            .limit(Math.max(1, store.size() - MAX_PENDING + 32))
+            // 只淘汰腾出本次一条所需的数量，不再一次清掉 32 条他人待审申请（HALO-223）
+            .limit(1)
             .map(java.util.Map.Entry::getKey)
             .toList()
             .forEach(key -> {

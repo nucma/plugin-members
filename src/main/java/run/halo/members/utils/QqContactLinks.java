@@ -38,14 +38,33 @@ public final class QqContactLinks {
     private static final long FAILURE_COOLDOWN_MS = 5_000L;
     private static volatile long lastFailureAt;
 
-    /** 供启动时按站点真实域名覆盖短链前缀，自动补齐结尾斜杠。 */
+    /** 供启动时按站点真实域名覆盖短链前缀；只接受 http(s) 绝对地址，自动补齐结尾斜杠。 */
     public static void useSiteBase(String siteBase) {
         String value = StringUtils.trimToNull(siteBase);
+        if (value != null && !isAbsoluteHttpBase(value)) {
+            value = null;
+        }
         MOBILE_FALLBACK_PREFIX = value == null ? ""
             : (value.endsWith("/") ? value : value + "/");
         siteBaseCached = "";
         siteBaseCachedAt = 0L;
         lastFailureAt = 0L;
+    }
+
+    /** 相对路径（如 /q/）或非 http(s) 基址绝不用于生成短链（HALO-197）。 */
+    public static boolean isAbsoluteHttpBase(String value) {
+        String text = StringUtils.trimToNull(value);
+        if (text == null) {
+            return false;
+        }
+        try {
+            var uri = java.net.URI.create(text);
+            String scheme = uri.getScheme();
+            return ("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme))
+                && StringUtils.isNotBlank(uri.getHost());
+        } catch (IllegalArgumentException error) {
+            return false;
+        }
     }
 
     /**
@@ -66,20 +85,20 @@ public final class QqContactLinks {
             return MOBILE_FALLBACK_PREFIX;
         }
         long now = System.currentTimeMillis();
-        if (now - lastFailureAt < FAILURE_COOLDOWN_MS
-            && siteBaseCachedAt == 0L) {
-            return MOBILE_FALLBACK_PREFIX;
+        // 负缓存与是否已有有效值无关：刚失败过 5 秒内不再逐请求同步重试（HALO-197）
+        if (now - lastFailureAt < FAILURE_COOLDOWN_MS) {
+            return siteBaseCached.isEmpty() ? MOBILE_FALLBACK_PREFIX : siteBaseCached;
         }
         if (siteBaseCachedAt == 0L || now - siteBaseCachedAt > SITE_BASE_TTL_MS) {
             synchronized (QqContactLinks.class) {
                 now = System.currentTimeMillis();
-                if (now - lastFailureAt < FAILURE_COOLDOWN_MS && siteBaseCachedAt == 0L) {
-                    return MOBILE_FALLBACK_PREFIX;
+                if (now - lastFailureAt < FAILURE_COOLDOWN_MS) {
+                    return siteBaseCached.isEmpty() ? MOBILE_FALLBACK_PREFIX : siteBaseCached;
                 }
                 if (siteBaseCachedAt == 0L || now - siteBaseCachedAt > SITE_BASE_TTL_MS) {
                     try {
                         String value = StringUtils.trimToNull(supplier.get());
-                        if (value != null) {
+                        if (isAbsoluteHttpBase(value)) {
                             siteBaseCached = value.endsWith("/") ? value : value + "/";
                             siteBaseCachedAt = now;
                             lastFailureAt = 0L;

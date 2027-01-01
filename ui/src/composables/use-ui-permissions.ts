@@ -1,10 +1,16 @@
 import { axiosInstance } from "@halo-dev/api-client";
 import { useQuery } from "@tanstack/vue-query";
-import { computed, type ComputedRef } from "vue";
+import { computed, ref, type ComputedRef } from "vue";
 
 const UI_PERMISSIONS_ANNOTATION = "rbac.authorization.halo.run/ui-permissions";
 
 export const QK_CURRENT_USER = "plugin:members:current-user";
+
+/**
+ * 同页多个组件都渲染 UiPermissionsError 时只允许第一个挂载者显示横幅（HALO-251）。
+ * 组件卸载后自动释放，路由切换进入新页面可重新显示一条。
+ */
+export const permissionsErrorBannerOwner = ref<symbol | null>(null);
 
 interface CurrentUserResponse {
   user?: { metadata?: { name?: string } };

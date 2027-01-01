@@ -25,8 +25,8 @@ class MemberCaptchaServiceTest {
         assertThat(issued.png()).isNotEmpty();
         assertThat(issued.expiresInSeconds())
             .isEqualTo(MemberCaptchaStore.CHALLENGE_TTL.toSeconds());
-        assertThat(service.verifyChallenge(issued.identifier(), "AAAAA")).isTrue();
-        assertThat(service.verifyChallenge(issued.identifier(), "AAAAA")).isFalse();
+        assertThat(service.verifyChallenge(issued.identifier(), "AAAAAA")).isTrue();
+        assertThat(service.verifyChallenge(issued.identifier(), "AAAAAA")).isFalse();
     }
 
     @Test
@@ -61,8 +61,8 @@ class MemberCaptchaServiceTest {
 
         assertThat(first.status()).isEqualTo(MemberCaptchaService.IssueStatus.ISSUED);
         assertThat(second.status()).isEqualTo(MemberCaptchaService.IssueStatus.ISSUED);
-        assertThat(service.verifyChallenge(first.identifier(), "AAAAA")).isFalse();
-        assertThat(service.verifyChallenge(second.identifier(), "AAAAA")).isTrue();
+        assertThat(service.verifyChallenge(first.identifier(), "AAAAAA")).isFalse();
+        assertThat(service.verifyChallenge(second.identifier(), "AAAAAA")).isTrue();
     }
 
     @Test
@@ -72,10 +72,10 @@ class MemberCaptchaServiceTest {
         var issued = service.issue(null, null, "withdraw").block();
 
         assertThat(service.verifyChallenge("claim", "192.0.2.10",
-            issued.identifier(), "AAAAA")).isFalse();
+            issued.identifier(), "AAAAAA")).isFalse();
         var again = service.issue(null, null, "withdraw").block();
         assertThat(service.verifyChallenge("withdraw", "192.0.2.11",
-            again.identifier(), "AAAAA")).isFalse();
+            again.identifier(), "AAAAAA")).isFalse();
     }
 
     @Test

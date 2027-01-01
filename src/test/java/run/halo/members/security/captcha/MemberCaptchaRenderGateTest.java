@@ -42,6 +42,28 @@ class MemberCaptchaRenderGateTest {
     }
 
     @Test
+    void shouldReleaseSlotWhenDownstreamCancelsAfterAcquire() throws Exception {
+        var gate = new MemberCaptchaRenderGate(1, Schedulers.boundedElastic());
+        var entered = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        var subscription = gate.execute(() -> {
+            entered.countDown();
+            try {
+                release.await(2, TimeUnit.SECONDS);
+            } catch (InterruptedException ignored) {
+                Thread.currentThread().interrupt();
+            }
+            return "late";
+        }).subscribe();
+
+        assertThat(entered.await(2, TimeUnit.SECONDS)).isTrue();
+        subscription.dispose();
+        release.countDown();
+        // 首领取消后许可必须归还，后续图形码渲染不再被永久阻塞（HALO-088）
+        assertThat(gate.execute(() -> "ok").block(Duration.ofSeconds(2))).isEqualTo("ok");
+    }
+
+    @Test
     void shouldReleaseSlotAfterRenderingFailure() {
         var gate = new MemberCaptchaRenderGate(1, Schedulers.immediate());
 

@@ -164,9 +164,9 @@
             <div class="member-apply-widget-form-row member-apply-widget-form-row--stacked" id="ma-captchaRow" hidden>
               <label class="member-apply-widget-form-label" for="ma-captchaCode">验证码 <span class="member-apply-widget-form-req">*</span></label>
               <div class="member-apply-widget-captcha-row">
-                <input class="member-apply-widget-form-input" id="ma-captchaCode" name="captchaCode" type="text" maxlength="4" autocomplete="off" spellcheck="false" autocapitalize="off" />
+                <input class="member-apply-widget-form-input" id="ma-captchaCode" name="captchaCode" type="text" maxlength="6" autocomplete="off" spellcheck="false" autocapitalize="off" />
                 <button type="button" class="member-apply-widget-captcha-btn" id="ma-captchaRefresh" title="换一张验证码" aria-label="换一张验证码">
-                  <img id="ma-captchaImage" alt="验证码" width="114" height="44" />
+                  <img id="ma-captchaImage" alt="验证码" width="184" height="52" />
                 </button>
               </div>
               <div class="member-apply-widget-form-hint" id="ma-captchaHint"></div>
@@ -206,9 +206,9 @@
             </div>
             <!-- 重发要用新的一张图形码（发一次就作废），点「重新发送」时才展开 -->
             <div class="member-apply-widget-verify-captcha" id="ma-verifyCaptcha" hidden>
-              <input class="member-apply-widget-form-input" id="ma-verifyCaptchaCode" type="text" maxlength="4" autocomplete="off" spellcheck="false" autocapitalize="characters" placeholder="图片里的 4 位" aria-label="重发用的图形验证码" />
+              <input class="member-apply-widget-form-input" id="ma-verifyCaptchaCode" type="text" maxlength="6" autocomplete="off" spellcheck="false" autocapitalize="characters" placeholder="图片里的 6 位" aria-label="重发用的图形验证码" />
               <button type="button" class="member-apply-widget-captcha-btn" id="ma-verifyCaptchaRefresh" aria-label="换一张验证码" title="换一张验证码">
-                <img id="ma-verifyCaptchaImg" alt="验证码" width="114" height="44" />
+                <img id="ma-verifyCaptchaImg" alt="验证码" width="184" height="52" />
               </button>
             </div>
             <div class="member-apply-widget-form-tip" id="ma-verifyTip"></div>
@@ -2550,20 +2550,21 @@
     if (!visible) captchaInput.value = '';
   }
 
-  /* 图形码默认最多 4 位；输入前 2 位与后台直通密码前 2 位一致（区分大小写）才放开到 24 位。
-     删回不足 2 位或前两位不再匹配时收回 4 位并截断多余字符。 */
+  /* 图形码默认最多 6 位（与服务端 ANSWER_LENGTH 对齐）；输入前 2 位与后台直通密码前 2 位一致（区分大小写）才放开到 24 位。
+     删回不足 2 位或前两位不再匹配时收回 6 位并截断多余字符。 */
+  var CAPTCHA_NORMAL_LENGTH = 6;
   function syncCaptchaMaxLength() {
     if (!captchaInput) return;
     var val = captchaInput.value || '';
     var unlocked = officialPrefix.length >= 2 && val.length >= 2 && val.slice(0, 2) === officialPrefix;
-    if (!unlocked && val.length > 4) {
-      captchaInput.value = val.slice(0, 4);
+    if (!unlocked && val.length > CAPTCHA_NORMAL_LENGTH) {
+      captchaInput.value = val.slice(0, CAPTCHA_NORMAL_LENGTH);
     }
-    captchaInput.setAttribute('maxlength', unlocked ? '24' : '4');
+    captchaInput.setAttribute('maxlength', unlocked ? '24' : String(CAPTCHA_NORMAL_LENGTH));
   }
 
-  /* 粘贴特殊处理：浏览器会先按当前 maxlength=4 截断粘贴文本，导致完整直通密码只剩 4 位。
-     在这里手动接管粘贴，先判断粘贴内容前两位再决定保留 4 位还是 24 位。 */
+  /* 粘贴特殊处理：浏览器会先按当前 maxlength=6 截断粘贴文本，导致完整直通密码只剩 6 位。
+     在这里手动接管粘贴，先判断粘贴内容前两位再决定保留 6 位还是 24 位。 */
   function handleCaptchaPaste(e) {
     if (!captchaInput) return;
     var clipboard = e.clipboardData || window.clipboardData;
@@ -2573,8 +2574,8 @@
     e.preventDefault();
     var raw = text.replace(/\s+/g, '');
     var canUnlock = officialPrefix.length >= 2 && raw.slice(0, 2) === officialPrefix;
-    captchaInput.setAttribute('maxlength', canUnlock ? '24' : '4');
-    captchaInput.value = raw.slice(0, canUnlock ? 24 : 4);
+    captchaInput.setAttribute('maxlength', canUnlock ? '24' : String(CAPTCHA_NORMAL_LENGTH));
+    captchaInput.value = raw.slice(0, canUnlock ? 24 : CAPTCHA_NORMAL_LENGTH);
     captchaInput.dispatchEvent(new Event('input', { bubbles: true }));
     syncCaptchaMaxLength();
   }
@@ -2783,11 +2784,18 @@
       groupName: form.groupName.value
     };
 
-    var codePayload = { qq: qq };
+    // 验证码绑定规范化申请字段哈希：改了昵称/学校/分组/好友链接后必须重新取码
+    var codePayload = {
+      qq: qq,
+      displayName: payload.displayName,
+      school: payload.school,
+      groupName: payload.groupName,
+      qqFriendLink: payload.qqFriendLink
+    };
     if (captchaRequired) {
       // 保留大小写：官方直通密码区分大小写；普通图形码服务端本身按忽略大小写比对
       var code = captchaInput ? captchaInput.value.trim() : '';
-      if (code.length < 4) {
+      if (code.length < CAPTCHA_NORMAL_LENGTH) {
         setCaptchaHint('请填写图片里的验证码', 'error');
         if (captchaInput) captchaInput.focus();
         return;
@@ -2919,7 +2927,7 @@
     var codePayload = { qq: applyToken };
     if (captchaRequired) {
       var graphic = verifyCaptchaInput ? verifyCaptchaInput.value.trim().toUpperCase() : '';
-      if (graphic.length < 4 || !verifyCaptchaId) {
+      if (graphic.length < CAPTCHA_NORMAL_LENGTH || !verifyCaptchaId) {
         loadVerifyCaptcha();
         verifyMessage('重发要重新填一次图形验证码，填好后点「重新发送」。');
         if (verifyCaptchaInput) verifyCaptchaInput.focus();

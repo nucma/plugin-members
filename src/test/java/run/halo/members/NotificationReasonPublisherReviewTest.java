@@ -89,11 +89,11 @@ class NotificationReasonPublisherReviewTest {
         var member = member("REJECTED");
         when(settingConfigMember.getBasicConfig()).thenReturn(Mono.just(config()));
         when(client.fetch(eq(Member.class), eq("member-1"))).thenReturn(Optional.of(member));
-        doThrow(new RuntimeException("SMTP down"))
-            .when(reviewRejectPublisher).publishReasonBy(any(), anyString());
+        when(reviewRejectPublisher.publishReasonBy(any(), anyString()))
+            .thenReturn(Mono.error(new RuntimeException("SMTP down")));
 
         assertThrows(RuntimeException.class,
-            () -> publisher().onMemberReviewed(new ReviewMemberEvent(this, member)));
+            () -> publisher().handleReviewed(new ReviewMemberEvent(this, member)).block());
 
         assertFalse(member.getMetadata().getAnnotations()
             .containsKey(MemberConstant.MARK_AS_NOTIFIED), "投递失败后标记必须回滚，否则永不重试");
@@ -104,10 +104,11 @@ class NotificationReasonPublisherReviewTest {
     void 管理员通知失败不阻断用户通知() {
         var member = member("PENDING");
         when(settingConfigMember.getBasicConfig()).thenReturn(Mono.just(config()));
-        doThrow(new RuntimeException("admin notifier down")).when(adminPublisher)
-            .publishReasonBy(any(), anyString(), anyString(), anyString());
+        when(adminPublisher.publishReasonBy(any(), anyString(), anyString(), anyString()))
+            .thenReturn(Mono.error(new RuntimeException("admin notifier down")));
+        when(userPublisher.publishReasonBy(any(), anyString())).thenReturn(Mono.empty());
 
-        assertDoesNotThrow(() -> publisher().onMemberSubmitted(new MemberEvent(this, member)));
+        assertDoesNotThrow(() -> publisher().handleSubmitted(new MemberEvent(this, member)).block());
 
         verify(userPublisher).publishReasonBy(eq(member), eq("12345678@qq.com"));
     }
@@ -117,8 +118,11 @@ class NotificationReasonPublisherReviewTest {
         var member = member("PENDING");
         String token = "member-1.ABCDEF";
         when(settingConfigMember.getBasicConfig()).thenReturn(Mono.just(config()));
+        when(adminPublisher.publishReasonBy(any(), anyString(), anyString(), anyString()))
+            .thenReturn(Mono.empty());
+        when(userPublisher.publishReasonBy(any(), anyString())).thenReturn(Mono.empty());
 
-        publisher().onMemberSubmitted(new MemberEvent(this, member, token));
+        publisher().handleSubmitted(new MemberEvent(this, member, token)).block();
 
         verify(client, never()).update(any());
         verify(adminPublisher).publishReasonBy(eq(member), eq("admin"),

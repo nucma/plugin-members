@@ -35,4 +35,18 @@ class CronMemberSubmitReconcilerTest {
         assertFalse(CronMemberSubmitReconciler.shouldClean(
             "PENDING", NOW.minusSeconds(89L * 24 * 60 * 60), spec, NOW));
     }
+
+    @Test
+    void backoffFollowsDocumentedLadder() {
+        org.junit.jupiter.api.Assertions.assertArrayEquals(
+            new int[]{30, 60, 120, 240, 300, 300},
+            new int[]{
+                CronMemberSubmitReconciler.backoffSeconds(0),
+                CronMemberSubmitReconciler.backoffSeconds(30),
+                CronMemberSubmitReconciler.backoffSeconds(60),
+                CronMemberSubmitReconciler.backoffSeconds(120),
+                CronMemberSubmitReconciler.backoffSeconds(240),
+                CronMemberSubmitReconciler.backoffSeconds(300)
+            });
+    }
 }
