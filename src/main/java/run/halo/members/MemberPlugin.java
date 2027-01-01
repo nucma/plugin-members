@@ -25,16 +25,19 @@ public class MemberPlugin extends BasePlugin {
     private final VerificationCodeService verificationCodeService;
     private final RateLimitService rateLimitService;
     private final MemberCaptchaStore captchaStore;
+    private final run.halo.members.task.ScheduledTasks scheduledTasks;
 
     public MemberPlugin(PluginContext pluginContext, SchemeManager schemeManager,
         CacheService cacheService, VerificationCodeService verificationCodeService,
-        RateLimitService rateLimitService, MemberCaptchaStore captchaStore) {
+        RateLimitService rateLimitService, MemberCaptchaStore captchaStore,
+        run.halo.members.task.ScheduledTasks scheduledTasks) {
         super(pluginContext);
         this.schemeManager = schemeManager;
         this.cacheService = cacheService;
         this.verificationCodeService = verificationCodeService;
         this.rateLimitService = rateLimitService;
         this.captchaStore = captchaStore;
+        this.scheduledTasks = scheduledTasks;
     }
 
     @Override
@@ -75,6 +78,10 @@ public class MemberPlugin extends BasePlugin {
         });
         schemeManager.register(MemberGroup.class);
         schemeManager.register(CronMemberSubmit.class);
+        // 插件重新启用时恢复定时清理（PostConstruct 只在首次加载执行）
+        if (scheduledTasks != null) {
+            scheduledTasks.start();
+        }
     }
 
     @Override
@@ -86,6 +93,13 @@ public class MemberPlugin extends BasePlugin {
             schemeManager.unregister(Scheme.buildFromType(MemberGroup.class));
             schemeManager.unregister(Scheme.buildFromType(CronMemberSubmit.class));
         } finally {
+            if (scheduledTasks != null) {
+                try {
+                    scheduledTasks.stop();
+                } catch (RuntimeException error) {
+                    // 清理失败不阻断停用流程
+                }
+            }
             try {
                 cacheService.cleanup();
             } catch (RuntimeException error) {

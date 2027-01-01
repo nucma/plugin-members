@@ -184,11 +184,11 @@ public class MemberPublicEndpoint implements CustomEndpoint {
         if (from != null) {
             spec.setDisplayName(from.getDisplayName());
             spec.setSchool(from.getSchool());
-            spec.setAvatar(from.getAvatar());
             spec.setQqFriendLink(from.getQqFriendLink());
             spec.setGroupName(from.getGroupName());
             qqFriendLink = from.getQqFriendLink();
             qq = from.getQq();
+            spec.setAvatar(publicAvatar(from.getAvatar(), qq));
         }
         Metadata metadata = new Metadata();
         MetadataOperator fromMetadata = source.getMetadata();
@@ -196,13 +196,25 @@ public class MemberPublicEndpoint implements CustomEndpoint {
             metadata.setName(fromMetadata.getName());
             metadata.setCreationTimestamp(fromMetadata.getCreationTimestamp());
         }
-        // 兜底链接由插件统一算好给前台/公开接口用，但 spec.qq 本身仍按脱敏规则保持 null
+        // 公开视图不返回明文 QQ：兜底短链里会拼 QQ 号，因此只输出成员自填的加好友主链接；
+        // 头像若为带 QQ 号的 qlogo 地址也一并隐藏，避免绕过 spec.qq=null 泄漏号码。
         return MemberVo.builder().metadata(metadata).spec(spec)
-            .contactUrl(QqContactLinks.mobileUrl(qqFriendLink, qq))
-            .contactMobileUrl(QqContactLinks.mobileUrl(qqFriendLink, qq))
-            .contactPcUrl(QqContactLinks.pcUrl(qqFriendLink, qq))
-            .contactFallback(QqContactLinks.isFallback(qqFriendLink, qq))
+            .contactUrl(QqContactLinks.mobileUrl(qqFriendLink, null))
+            .contactMobileUrl(QqContactLinks.mobileUrl(qqFriendLink, null))
+            .contactPcUrl(QqContactLinks.pcUrl(qqFriendLink, null))
+            .contactFallback(false)
             .build();
+    }
+
+    /** 公开视图头像：含成员 QQ 号的 qlogo 地址不上送匿名访客。 */
+    private static String publicAvatar(String avatar, String qq) {
+        if (avatar == null || avatar.isBlank()) {
+            return null;
+        }
+        if (qq != null && qq.trim().length() >= 5 && avatar.contains(qq.trim())) {
+            return null;
+        }
+        return avatar;
     }
 
     /**

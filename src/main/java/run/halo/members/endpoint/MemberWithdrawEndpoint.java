@@ -251,12 +251,12 @@ public class MemberWithdrawEndpoint {
             String key = verificationKey(identity);
             // 已存在未失效的验证码时直接复用，不再重发：
             // 否则刷新界面就能反复触发发信，把验证码接口变成向任意邮箱投递的入口
-            if (codeService.hasValidCode(key)) {
+            String code = codeService.generateCodeIfAbsent(key);
+            if (code == null) {
                 return NoticeOutcome.responseOnly(problem(HttpStatus.TOO_MANY_REQUESTS,
                     "verification-code-already-sent", "验证码已发送",
                     "验证码已在有效期内发送过，请查收邮件或稍后重试"));
             }
-            String code = codeService.generateCode(key);
             Mono<Void> notice = publishVerificationCode(member, email, code)
                 // 邮件没提交成功就保留验证码，会让用户在有效期内既收不到邮件也无法重新获取，
                 // 所以通知失败时要作废刚生成的验证码并回 502

@@ -38,7 +38,10 @@ public class ScheduledTasks {
     private volatile ScheduledExecutorService scheduler;
 
     @PostConstruct
-    void start() {
+    public synchronized void start() {
+        if (scheduler != null && !scheduler.isShutdown()) {
+            return;
+        }
         scheduler = Executors.newSingleThreadScheduledExecutor(r -> {
             Thread thread = new Thread(r, "plugin-members-scheduled-cleanup");
             thread.setDaemon(true);
@@ -53,7 +56,7 @@ public class ScheduledTasks {
     }
 
     @PreDestroy
-    void stop() {
+    public synchronized void stop() {
         ScheduledExecutorService current = scheduler;
         scheduler = null;
         if (current != null) {

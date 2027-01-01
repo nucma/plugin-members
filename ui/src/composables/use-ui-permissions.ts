@@ -21,8 +21,7 @@ interface CurrentUserResponse {
  * 一直是「未知」）。这里直接读 `/users/-`：任何能进控制台的账号都能读自己，
  * 一次请求、缓存到会话结束。
  *
- * 请求未完成时 `permissions` 为 null，`can()` 按「有权限」处理——反过来会让管理员
- * 自己被挡在门外；等数据回来后自动收敛。
+ * 请求未完成或读取失败时 `permissions` 为 null，`can()` 按无权限处理（后端已强制校验）；读取成功后按实际权限收敛。
  */
 export function useUiPermissions() {
   const { data } = useQuery({
@@ -60,10 +59,10 @@ export function useUiPermissions() {
     return granted;
   });
 
-  /** 超级管理员角色是通配 `*`，与 v-permission 指令的处理保持一致。 */
+  /** 超级管理员角色是通配 `*`，与 v-permission 指令的处理保持一致；权限未读到时按无权限收敛（fail-closed）。 */
   function can(permission: string) {
     if (!permissions.value) {
-      return true;
+      return false;
     }
     return permissions.value.has("*") || permissions.value.has(permission);
   }

@@ -124,8 +124,10 @@ public class MemberMcpGroupProvider extends AbstractMemberMcpToolProvider {
                     .flatMap(groups -> {
                         var duplicated = groups.stream().anyMatch(group -> {
                             var spec = group.getSpec();
-                            return spec != null && spec.getDisplayName() != null
-                                && displayName.equalsIgnoreCase(spec.getDisplayName().trim());
+                            var sameName = explicitName != null && group.getMetadata() != null
+                                && explicitName.equals(group.getMetadata().getName());
+                            return sameName || (spec != null && spec.getDisplayName() != null
+                                && displayName.equalsIgnoreCase(spec.getDisplayName().trim()));
                         });
                         if (duplicated) {
                             return Mono.just(McpToolResult.error("GROUP_EXISTS",
@@ -182,6 +184,8 @@ public class MemberMcpGroupProvider extends AbstractMemberMcpToolProvider {
                         var spec = group.getSpec() != null ? group.getSpec()
                             : new MemberGroup.MemberGroupSpec();
                         final String previousName = spec.getDisplayName();
+                        final String resourceName = group.getMetadata() == null ? name
+                            : group.getMetadata().getName();
                         if (newDisplayName != null) {
                             spec.setDisplayName(newDisplayName);
                         }
@@ -191,14 +195,15 @@ public class MemberMcpGroupProvider extends AbstractMemberMcpToolProvider {
                         group.setSpec(spec);
                         return client.update(group).flatMap(updated -> {
                             var content = groupContent(MemberGroupVo.from(updated));
-                            if (previousName == null || newDisplayName == null
-                                || previousName.equals(newDisplayName)) {
+                            if (newDisplayName == null
+                                || previousName != null && previousName.equals(newDisplayName)) {
                                 content.put("membersMoved", 0L);
                                 return Mono.just(McpToolResult.success(content,
                                     "Member group " + name + " updated"));
                             }
                             content.put("renamedFrom", previousName);
-                            return renameGroupMembers(previousName, newDisplayName)
+                            // 成员存分组资源名或显示名两种历史口径都兼容
+                            return renameGroupMembers(resourceName, previousName, newDisplayName)
                                 .map(moved -> {
                                     content.put("membersMoved", moved);
                                     return McpToolResult.success(content,
@@ -211,9 +216,13 @@ public class MemberMcpGroupProvider extends AbstractMemberMcpToolProvider {
             .build();
     }
 
-    private Mono<Long> renameGroupMembers(String previousName, String newName) {
-        return client.list(Member.class, member -> member.getSpec() != null
-                && previousName.equals(member.getSpec().getGroupName()), null)
+    private Mono<Long> renameGroupMembers(String resourceName, String previousDisplayName,
+        String newName) {
+        return client.list(Member.class, member -> member.getSpec() != null && (
+                previousDisplayName != null
+                    && previousDisplayName.equals(member.getSpec().getGroupName())
+                || resourceName != null
+                    && resourceName.equals(member.getSpec().getGroupName())), null)
             .concatMap(member -> {
                 member.getSpec().setGroupName(newName);
                 return client.update(member);
@@ -243,24 +252,26 @@ public class MemberMcpGroupProvider extends AbstractMemberMcpToolProvider {
                     .flatMap(group -> {
                         var spec = group.getSpec();
                         var displayName = spec == null ? null : spec.getDisplayName();
-                        if (displayName == null || displayName.isBlank()) {
-                            return client.delete(group).thenReturn(
-                                McpToolResult.success(Map.of("name", name, "deleted", true),
-                                    "Member group " + name + " deleted"));
-                        }
-                        return client.list(Member.class, member -> member.getSpec() != null
-                                && displayName.equals(member.getSpec().getGroupName()), null)
+                        var resourceName = group.getMetadata() == null ? name
+                            : group.getMetadata().getName();
+                        return client.list(Member.class, member -> member.getSpec() != null && (
+                                resourceName != null
+                                    && resourceName.equals(member.getSpec().getGroupName())
+                                || displayName != null && !displayName.isBlank()
+                                    && displayName.equals(member.getSpec().getGroupName())),
+                                null)
                             .count()
                             .flatMap(count -> {
                                 if (count > 0) {
                                     return Mono.just(McpToolResult.error("GROUP_NOT_EMPTY",
-                                        "Member group " + displayName + " still has " + count
+                                        "Member group " + name + " still has " + count
                                             + " member(s). Reassign them first."));
                                 }
                                 return client.delete(group).thenReturn(McpToolResult.success(
-                                    Map.of("name", name, "displayName", displayName,
+                                    Map.of("name", name,
+                                        "displayName", displayName == null ? "" : displayName,
                                         "deleted", true),
-                                    "Member group " + displayName + " deleted"));
+                                    "Member group " + name + " deleted"));
                             });
                     });
             }))
