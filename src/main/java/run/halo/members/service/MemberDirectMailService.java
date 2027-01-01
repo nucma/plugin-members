@@ -59,10 +59,11 @@ public class MemberDirectMailService {
             return Mono.error(new IllegalArgumentException("收件邮箱不能为空"));
         }
         return Mono.zip(loadTemplate(reasonType), loadSmtp())
+            .timeout(Duration.ofSeconds(10))
             .flatMap(tuple -> {
                 var template = tuple.getT1().getSpec().getTemplate();
                 var smtp = tuple.getT2();
-                String subject = render(template.getTitle(), attributes);
+                String subject = sanitizeHeader(render(template.getTitle(), attributes));
                 String html = render(template.getHtmlBody(), attributes);
                 if (html == null || html.isBlank()) {
                     html = render(template.getRawBody(), attributes);
@@ -81,6 +82,10 @@ public class MemberDirectMailService {
                     })
                     .subscribeOn(Schedulers.boundedElastic())
                     .timeout(SEND_TIMEOUT)
+                    // 瞬时网络错误重试一次（HALO-053）；配置/参数错误不重试，避免无意义重发
+                    .retryWhen(reactor.util.retry.Retry.backoff(1, Duration.ofSeconds(2))
+                        .filter(error -> !(error instanceof IllegalArgumentException)
+                            && !(error instanceof IllegalStateException)))
                     .then();
             });
     }
@@ -158,7 +163,8 @@ public class MemberDirectMailService {
         out = replaceVars(out, vars);
         // 3) th:href / th:text / th:utext 属性 -> 原生属性
         for (Map.Entry<String, Object> e : vars.entrySet()) {
-            out = out.replace("th:href=\"${" + e.getKey() + "}\"", "href=\"" + escapeHtml(str(e.getValue())) + "\"");
+            out = out.replace("th:href=\"${" + e.getKey() + "}\"",
+                "href=\"" + escapeHtml(safeUrl(str(e.getValue()))) + "\"");
         }
         // th:text="${var}" -> 去掉属性并把变量值写进元素文本
         for (Map.Entry<String, Object> e : vars.entrySet()) {
@@ -186,6 +192,33 @@ public class MemberDirectMailService {
 
     private static String str(Object v) {
         return v == null ? "" : String.valueOf(v);
+    }
+
+    /** 邮件主题净化：去掉 CR/LF/制表等控制字符，防邮件头注入（HALO-054）。 */
+    static String sanitizeHeader(String value) {
+        if (value == null) {
+            return "";
+        }
+        return value.replaceAll("[\\r\\n\\t\\u0000-\\u001f\\u007f]+", " ").trim();
+    }
+
+    /** 链接 scheme 白名单：仅 http/https/mailto 与站内相对路径，其余一律降级为 #（HALO-054）。 */
+    static String safeUrl(String value) {
+        if (value == null) {
+            return "";
+        }
+        String url = value.trim();
+        if (url.isEmpty()) {
+            return "";
+        }
+        String lower = url.toLowerCase(java.util.Locale.ROOT);
+        if (lower.startsWith("https://") || lower.startsWith("http://") || lower.startsWith("mailto:")) {
+            return url;
+        }
+        if (url.startsWith("/") && !url.startsWith("//")) {
+            return url;
+        }
+        return "#";
     }
 
     private static final java.util.regex.Pattern VAR_PATTERN =

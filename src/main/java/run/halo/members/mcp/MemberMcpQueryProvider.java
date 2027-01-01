@@ -55,6 +55,9 @@ import run.halo.mcpserver.api.McpToolResult;
  */
 public class MemberMcpQueryProvider extends AbstractMemberMcpToolProvider {
 
+    private static final org.slf4j.Logger log =
+        org.slf4j.LoggerFactory.getLogger(MemberMcpQueryProvider.class);
+
     private static final ObjectMapper EXPORT_MAPPER = new ObjectMapper();
 
 
@@ -298,13 +301,14 @@ public class MemberMcpQueryProvider extends AbstractMemberMcpToolProvider {
                 "status", enumProperty(List.copyOf(MEMBER_STATUSES), "Status filter."),
                 "groupName", stringProperty("Member group name filter.")),
                 List.of()))
-            .annotations(McpToolAnnotations.readOnly("Export member data"))
-            .permission(invocation -> canView())
-            .handler(invocation -> execute(invocation, canView(), args -> {
+            .annotations(McpToolAnnotations.defaults("Export member data"))
+            .permission(invocation -> canManage())
+            .handler(invocation -> execute(invocation, canManage(), args -> {
                 var formatArg = stringArg(args, "format");
                 final String format = formatArg == null ? "csv" : formatArg;
                 var names = optionalNames(args, "names");
                 if (names != null && !names.isEmpty()) {
+                    log.info("MCP export_member_data: format={} names={}", format, names.size());
                     return exportMembers(names, format);
                 }
                 var status = stringArg(args, "status");
@@ -314,6 +318,8 @@ public class MemberMcpQueryProvider extends AbstractMemberMcpToolProvider {
                 return memberQueryService.streamMembers(status, groupName)
                     .map(member -> member.getMetadata().getName())
                     .collectList()
+                    .doOnNext(all -> log.info("MCP export_member_data: format={} status={} group={} count={}",
+                        format, status, groupName, all.size()))
                     .flatMap(memberNames -> exportMembers(memberNames, format));
             }))
             .build();

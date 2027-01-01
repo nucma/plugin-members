@@ -160,13 +160,6 @@ spec:
           value: 10
           validation: required|min:1|max:1000
         - $formkit: switch
-          id: enableSubmitCaptcha
-          name: enableSubmitCaptcha
-          key: enableSubmitCaptcha
-          label: 提交需要图形验证码
-          help: 匿名提交成员申请前必须先通过图形验证码，关闭后旧版表单可直接提交
-          value: true
-        - $formkit: switch
           id: enableSecurityBlocklist
           name: enableSecurityBlocklist
           key: enableSecurityBlocklist

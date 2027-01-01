@@ -10,8 +10,10 @@ metadata:
     rbac.authorization.halo.run/ui-permissions: |
       ["plugin:members:view"]
 rules:
+  # 成员读取走插件自己的脱敏列表接口（console.api.member... / api.member...）；
+  # 不再授予原样读取 Member 扩展的权限，避免只读角色读到认领令牌摘要等敏感注解（HALO-049）。
   - apiGroups: [ "member.plugin.halo.run" ]
-    resources: [ "members", "membergroups", "cronmembersubmits" ]
+    resources: [ "membergroups", "cronmembersubmits" ]
     verbs: [ "get", "list" ]
   - apiGroups: [ "api.plugin.halo.run" ]
     resources: [ "plugins/members" ]

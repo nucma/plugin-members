@@ -224,7 +224,11 @@ public class MemberMcpGroupProvider extends AbstractMemberMcpToolProvider {
                 || resourceName != null
                     && resourceName.equals(member.getSpec().getGroupName())), null)
             .concatMap(member -> {
-                member.getSpec().setGroupName(newName);
+                // 成员存储的是分组资源名（metadata.name），不是展示名；改名不应改写成员的 groupName（HALO-071）
+                if (member.getSpec() != null
+                    && !resourceName.equals(member.getSpec().getGroupName())) {
+                    member.getSpec().setGroupName(resourceName);
+                }
                 return client.update(member);
             })
             .count();

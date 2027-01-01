@@ -105,21 +105,44 @@ public class AvatarProxyEndpoint implements CustomEndpoint {
             count++;
             return true;
         }
+
+        synchronized long start() {
+            return start;
+        }
     }
 
+    /**
+     * 限流只针对回源（缓存未命中）请求：成员墙一屏几十个头像、NAT 共用出口时，
+     * 缓存命中也计数会把正常浏览打成 429（HALO-193）。缓存命中的响应由本地缓存直接返回，
+     * 不会放大上游请求。淘汰只清理过期窗口，并用 remove(key, value) 避免误删并发新建的窗口。
+     */
     private boolean rateAllowed(String clientIp) {
-        if (rateWindows.size() > MAX_RATE_KEYS) {
+        if (!rateWindows.containsKey(clientIp) && rateWindows.size() >= MAX_RATE_KEYS) {
             long now = System.currentTimeMillis();
-            rateWindows.entrySet().removeIf(e -> e.getValue() == null
-                || now - e.getValue().start >= 60_000L);
-            if (rateWindows.size() > MAX_RATE_KEYS) {
-                rateWindows.keySet().stream().limit(rateWindows.size() - MAX_RATE_KEYS)
-                    .toList().forEach(rateWindows::remove);
+            rateWindows.entrySet().removeIf(e ->
+                e.getValue() == null || now - e.getValue().start() >= 60_000L);
+            if (rateWindows.size() >= MAX_RATE_KEYS) {
+                rateWindows.entrySet().stream()
+                    .sorted(java.util.Comparator.comparingLong(e -> e.getValue().start()))
+                    .limit(Math.max(1, rateWindows.size() - MAX_RATE_KEYS + 32))
+                    .map(java.util.Map.Entry::getKey)
+                    .toList()
+                    .forEach(key -> {
+                        RateWindow value = rateWindows.get(key);
+                        if (value != null) {
+                            rateWindows.remove(key, value);
+                        }
+                    });
             }
         }
         return rateWindows.computeIfAbsent(clientIp, ignored -> new RateWindow())
             .tryAcquire(RATE_LIMIT_PER_MINUTE);
     }
+
+    /** 同时回源并发上限，避免突发流量把上游连接与线程打满（HALO-061）。 */
+    private static final int MAX_CONCURRENT_FETCHES = 16;
+    private final java.util.concurrent.Semaphore upstreamPermits =
+        new java.util.concurrent.Semaphore(MAX_CONCURRENT_FETCHES);
 
     private Mono<ServerResponse> avatar(ServerRequest request) {
         URI target = AvatarProxyUrl.resolve(request.queryParam("url").orElse("")).orElse(null);
@@ -127,18 +150,23 @@ public class AvatarProxyEndpoint implements CustomEndpoint {
             return ProblemResponses.problem(HttpStatus.BAD_REQUEST, "invalid-avatar-request",
                 "头像地址无效", "头像地址不在允许范围内");
         }
-        if (!rateAllowed(run.halo.members.utils.RequestUtils.getClientIP(request))) {
-            return ProblemResponses.problem(HttpStatus.TOO_MANY_REQUESTS, "too-many-requests",
-                "请求过于频繁", "头像请求过于频繁，请稍后再试");
-        }
         String cacheKey = run.halo.members.utils.AvatarProxyUrl.cacheKey(target);
         CachedAvatar cached = cache.get(cacheKey);
         if (cached != null && cached.expiresAt() > System.currentTimeMillis()) {
             return respond(cached);
         }
+        if (!rateAllowed(run.halo.members.utils.RequestUtils.getClientIP(request))) {
+            return ProblemResponses.problem(HttpStatus.TOO_MANY_REQUESTS, "too-many-requests",
+                "请求过于频繁", "头像请求过于频繁，请稍后再试");
+        }
+        if (!upstreamPermits.tryAcquire()) {
+            return ProblemResponses.problem(HttpStatus.TOO_MANY_REQUESTS, "too-many-requests",
+                "请求过于频繁", "头像服务繁忙，请稍后再试");
+        }
         return fetch(target)
             .doOnNext(avatar -> remember(cacheKey, avatar))
             .flatMap(this::respond)
+            .doFinally(signal -> upstreamPermits.release())
             .onErrorResume(error -> {
                 log.warn("代理头像失败：{} - {}", target, error.getMessage());
                 return ProblemResponses.problem(HttpStatus.BAD_GATEWAY, "avatar-unavailable",

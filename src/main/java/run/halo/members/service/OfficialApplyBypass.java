@@ -80,7 +80,7 @@ public final class OfficialApplyBypass {
             return false;
         }
         String expected = StringUtils.trimToEmpty(configured);
-        if (expected.length() < MIN_PASSWORD_LENGTH || expected.length() > MAX_PASSWORD_LENGTH) {
+        if (!isStrongEnough(expected)) {
             return false;
         }
         String actual = StringUtils.trimToEmpty(input);
@@ -113,6 +113,38 @@ public final class OfficialApplyBypass {
     /** 永不下发任何密码片段；保留方法签名仅为兼容既有响应结构。 */
     public static String prefixOf(String configured) {
         return "";
+    }
+
+    /**
+     * 口令强度门槛：12-128 位，且至少包含大写/小写/数字/符号中的 3 类。
+     * 12 位纯数字只有 10^12 组合且可离线加速，按弱口令直接拒绝（HALO-048）。
+     */
+    public static boolean isStrongEnough(String password) {
+        if (password == null) {
+            return false;
+        }
+        int length = password.length();
+        if (length < MIN_PASSWORD_LENGTH || length > MAX_PASSWORD_LENGTH) {
+            return false;
+        }
+        boolean lower = false;
+        boolean upper = false;
+        boolean digit = false;
+        boolean symbol = false;
+        for (int i = 0; i < length; i++) {
+            char c = password.charAt(i);
+            if (c >= 'a' && c <= 'z') {
+                lower = true;
+            } else if (c >= 'A' && c <= 'Z') {
+                upper = true;
+            } else if (c >= '0' && c <= '9') {
+                digit = true;
+            } else {
+                symbol = true;
+            }
+        }
+        int classes = (lower ? 1 : 0) + (upper ? 1 : 0) + (digit ? 1 : 0) + (symbol ? 1 : 0);
+        return classes >= 3;
     }
 
     public static String issueTicket(String qq) {

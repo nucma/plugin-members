@@ -23,5 +23,7 @@ public class MemberLinkBaseInitializer {
     @PostConstruct
     void init() {
         QqContactLinks.useSiteBase(externalLinkProcessor.processLink("/q/"));
+        // 动态提供者：站点外部地址变了也按最新配置生成短链，不再只在启动时取一次（HALO-197）
+        QqContactLinks.setSiteBaseSupplier(() -> externalLinkProcessor.processLink("/q/"));
     }
 }

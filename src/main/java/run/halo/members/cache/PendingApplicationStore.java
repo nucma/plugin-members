@@ -39,6 +39,9 @@ public class PendingApplicationStore {
 
     private static final SecureRandom RANDOM = new SecureRandom();
 
+    /** 待审申请容量上限：灌满内存会拖垮整个插件进程（HALO-073）。 */
+    static final int MAX_PENDING = 2000;
+
     private final ConcurrentHashMap<String, Pending> store = new ConcurrentHashMap<>();
 
     /**
@@ -49,8 +52,36 @@ public class PendingApplicationStore {
     public Issued create(MemberSubmitRequest request) {
         String token = UUID.randomUUID().toString().replace("-", "");
         String code = generateCode();
+        makeRoom();
         store.put(token, new Pending(request, code, Instant.now()));
         return new Issued(token, code);
+    }
+
+    /** 先清过期，再按创建时间淘汰最旧的，留出余量；不再整表清空。 */
+    private void makeRoom() {
+        if (store.size() < MAX_PENDING) {
+            return;
+        }
+        store.entrySet().removeIf(entry -> entry.getValue().isExpired());
+        if (store.size() < MAX_PENDING) {
+            return;
+        }
+        store.entrySet().stream()
+            .sorted(java.util.Comparator.comparing(e -> e.getValue().createdAt))
+            .limit(Math.max(1, store.size() - MAX_PENDING + 32))
+            .map(java.util.Map.Entry::getKey)
+            .toList()
+            .forEach(key -> {
+                Pending value = store.get(key);
+                if (value != null) {
+                    store.remove(key, value);
+                }
+            });
+    }
+
+    /** 测试与调度用：当前暂存条数。 */
+    int size() {
+        return store.size();
     }
 
     /**
@@ -141,6 +172,11 @@ public class PendingApplicationStore {
 
     public void cleanup() {
         store.entrySet().removeIf(entry -> entry.getValue().isExpired());
+    }
+
+    /** 插件停用时清空全部待审申请。 */
+    public void clear() {
+        store.clear();
     }
 
     private static String generateCode() {

@@ -12,6 +12,7 @@ import org.springframework.stereotype.Component;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import run.halo.members.cache.CacheService;
+import run.halo.members.cache.PendingApplicationStore;
 import run.halo.members.security.RateLimitService;
 import run.halo.members.cache.VerificationCodeService;
 
@@ -30,6 +31,7 @@ public class ScheduledTasks {
     private final CacheService cacheService;
     private final RateLimitService rateLimitService;
     private final VerificationCodeService verificationCodeService;
+    private final PendingApplicationStore pendingApplicationStore;
 
     /**
      * 插件容器不保证宿主开启 @EnableScheduling（与 StudentCountService 同因），
@@ -91,6 +93,7 @@ public class ScheduledTasks {
         try {
             rateLimitService.cleanup();
             verificationCodeService.cleanup();
+            pendingApplicationStore.cleanup();
             log.debug("定时清理频率限制记录完成");
         } catch (Exception e) {
             log.error("清理频率限制记录失败", e);
