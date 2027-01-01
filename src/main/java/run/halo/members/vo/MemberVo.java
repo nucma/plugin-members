@@ -110,33 +110,37 @@ public class MemberVo {
 
     /**
      * 面向主题模板与匿名接口的展示视图（HALO-049/063）：
-     * 去掉邮箱、QQ 号、认领令牌与任意注解，头像/好友链接若含明文 QQ 号也一并剔除，
-     * 仅保留渲染成员卡片所需的字段，杜绝通过 contactUrl/avatar/annotations 绕过脱敏。
+     * 只保留渲染成员卡所需字段的白名单，邮箱、QQ 号、认领令牌、任意注解以及
+     * remark/description/website/origin 等自由文本一律不透出；
+     * 保留字段若携带明文 QQ 号或邮箱地址也同样剔除，杜绝通过
+     * contactUrl/avatar/background/remark 绕过脱敏。
      */
     public MemberVo publicView() {
         var source = copySpec(spec);
-        String qq = source == null ? null : source.getQq();
-        String qqFriendLink = source == null ? null : source.getQqFriendLink();
-        String avatarUrl = source == null ? null : source.getAvatar();
-        String normalizedQq = QqContactLinks.normalizeQq(qq);
+        String normalizedQq = source == null ? "" : QqContactLinks.normalizeQq(source.getQq());
+        String qqFriendLink = null;
+        String avatarUrl = null;
         if (source != null) {
-            source.setEmail(null);
-            source.setQq(null);
-            if (!normalizedQq.isEmpty()) {
-                // 兜底短链与 qlogo 头像会在 URL 里带明文 QQ 号，不能上送匿名访客
-                if (qqFriendLink != null && qqFriendLink.contains(normalizedQq)) {
-                    source.setQqFriendLink(null);
-                    qqFriendLink = null;
-                }
-                if (avatarUrl != null && avatarUrl.contains(normalizedQq)) {
-                    source.setAvatar(null);
-                    avatarUrl = null;
-                }
-                // background 等自由文本字段同样可能携带明文 QQ 号，匿名视图一律剔除（HALO-063）
-                if (source.getBackground() != null && source.getBackground().contains(normalizedQq)) {
-                    source.setBackground(null);
-                }
-            }
+            var publicSpec = new Member.MemberSpec();
+            // MemberSpec.status 默认 PENDING，公开视图显式置空避免带出审核状态
+            publicSpec.setStatus(null);
+            // 白名单：仅公开展示字段，remark/description/website/origin/status/email/qq 全部丢弃
+            publicSpec.setDisplayName(safeFreeText(source.getDisplayName(), normalizedQq));
+            publicSpec.setSchool(safeFreeText(source.getSchool(), normalizedQq));
+            publicSpec.setSchoolAlias(safeFreeText(source.getSchoolAlias(), normalizedQq));
+            publicSpec.setGroupName(safeFreeText(source.getGroupName(), normalizedQq));
+            publicSpec.setJoinedAt(source.getJoinedAt());
+            publicSpec.setSortOrder(source.getSortOrder());
+            publicSpec.setPriority(source.getPriority());
+            publicSpec.setBadgeStyle(source.getBadgeStyle());
+            publicSpec.setVerified(source.getVerified());
+            publicSpec.setVerifiedStyle(source.getVerifiedStyle());
+            qqFriendLink = safeFreeText(source.getQqFriendLink(), normalizedQq);
+            avatarUrl = safeFreeText(source.getAvatar(), normalizedQq);
+            publicSpec.setQqFriendLink(qqFriendLink);
+            publicSpec.setAvatar(avatarUrl);
+            publicSpec.setBackground(safeFreeText(source.getBackground(), normalizedQq));
+            source = publicSpec;
         }
         Metadata metadata = new Metadata();
         MetadataOperator fromMetadata = sanitizeMetadata(this.metadata);
@@ -162,6 +166,23 @@ public class MemberVo {
             .contactPcUrl(QqContactLinks.pcUrl(qqFriendLink, null))
             .contactFallback(false)
             .build();
+    }
+
+    private static final java.util.regex.Pattern EMAIL_IN_TEXT =
+        java.util.regex.Pattern.compile("[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}");
+
+    /** 自由文本字段：含明文 QQ 号或邮箱地址时一律剔除，避免匿名视图泄露联系方式。 */
+    private static String safeFreeText(String value, String normalizedQq) {
+        if (value == null || value.isBlank()) {
+            return null;
+        }
+        if (!normalizedQq.isEmpty() && value.contains(normalizedQq)) {
+            return null;
+        }
+        if (EMAIL_IN_TEXT.matcher(value).find()) {
+            return null;
+        }
+        return value;
     }
 
     /**

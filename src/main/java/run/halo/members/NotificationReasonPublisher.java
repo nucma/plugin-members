@@ -79,6 +79,7 @@ public class NotificationReasonPublisher {
     private final MemberDirectMailService memberDirectMailService;
     private final SettingConfigMember settingConfigMember;
     private final NotificationCenter notificationCenter;
+    private final run.halo.members.service.NotificationOutboxStore outboxStore;
     private final AdminMemberSubmitNoticeReasonPublisher adminMemberSubmitNoticeReasonPublisher;
     private final UserMemberSubmitNoticeReasonPublisher userMemberSubmitNoticeReasonPublisher;
     private final ReviewMemberSubmitNoticeReasonPublisher reviewMemberSubmitNoticeReasonPublisher;
@@ -119,8 +120,14 @@ public class NotificationReasonPublisher {
                             StringUtils.defaultString(config.getAdminUsername()),
                             StringUtils.defaultString(config.getAdminEmail()), reviewToken)
                         .onErrorResume(error -> {
-                            log.warn("管理员提交通知投递失败（member={}）: {}",
+                            log.warn("管理员提交通知投递失败，已入 outbox（member={}）: {}",
                                 member.getMetadata().getName(), error.toString());
+                            outboxStore.enqueueMail(ADMIN_MEMBER_SUBMIT,
+                                Map.of("adminUsername", StringUtils.defaultString(config.getAdminUsername()),
+                                    "adminEmail", StringUtils.defaultString(config.getAdminEmail()),
+                                    "displayName", StringUtils.defaultString(member.getSpec().getDisplayName()),
+                                    "reviewToken", StringUtils.defaultString(event.getReviewToken())),
+                                StringUtils.defaultString(config.getAdminEmail()));
                             return Mono.empty();
                         }));
                 }
@@ -131,8 +138,12 @@ public class NotificationReasonPublisher {
                     && "PENDING".equals(status)) {
                     sends.add(userMemberSubmitNoticeReasonPublisher.publishReasonBy(member, email)
                         .onErrorResume(error -> {
-                            log.warn("用户提交通知投递失败（member={}）: {}",
+                            log.warn("用户提交通知投递失败，已入 outbox（member={}）: {}",
                                 member.getMetadata().getName(), error.toString());
+                            outboxStore.enqueueMail(USER_MEMBER_SUBMIT,
+                                Map.of("displayName", StringUtils.defaultString(member.getSpec().getDisplayName()),
+                                    "email", StringUtils.defaultString(email)),
+                                email);
                             return Mono.empty();
                         }));
                 }
@@ -209,12 +220,21 @@ public class NotificationReasonPublisher {
                 AsyncTaskRegistry.track(emission.timeout(Duration.ofSeconds(10))
                     .subscribe(ignored -> log.debug("管理员站内通知已投递: {}",
                             member.getMetadata().getName()),
-                        error -> log.warn("管理员站内通知投递失败（member={}）: {}",
-                            member.getMetadata().getName(), error.toString())));
+                        error -> {
+                            log.warn("管理员站内通知投递失败，已入 outbox（member={}）: {}",
+                                member.getMetadata().getName(), error.toString());
+                            outboxStore.enqueueInSiteNotice(ADMIN_MEMBER_SUBMIT, attrs,
+                                subject.getTitle(), subject.getUrl());
+                        }));
             }
         } catch (Exception error) {
-            log.warn("构造管理员站内通知失败（member={}）: {}",
+            log.warn("构造管理员站内通知失败，已入 outbox（member={}）: {}",
                 member.getMetadata().getName(), error.toString());
+            outboxStore.enqueueInSiteNotice(ADMIN_MEMBER_SUBMIT,
+                Map.of("adminUsername", StringUtils.defaultString(config.getAdminUsername()),
+                    "memberName", StringUtils.defaultString(member.getMetadata().getName())),
+                "新成员申请：" + StringUtils.defaultString(member.getSpec().getDisplayName()),
+                "/console/members");
         }
     }
 
@@ -265,16 +285,27 @@ public class NotificationReasonPublisher {
                 String status = member.getSpec().getStatus();
                 var annotations = MetadataUtil.nullSafeAnnotations(markedMember.get());
                 Mono<Void> sending;
+                String reasonType;
                 if ("REJECTED".equals(status)
                     && REVIEW_ACTION_OFFLINE.equals(annotations.get(REVIEW_ACTION))) {
+                    reasonType = REVIEW_MEMBER_OFFLINE;
                     sending = reviewMemberOfflineNoticeReasonPublisher.publishReasonBy(markedMember.get(), email);
                 } else if ("REJECTED".equals(status)) {
+                    reasonType = REVIEW_MEMBER_REJECT;
                     sending = reviewMemberRejectNoticeReasonPublisher.publishReasonBy(markedMember.get(), email);
                 } else {
+                    reasonType = REVIEW_MEMBER_SUBMIT;
                     sending = reviewMemberSubmitNoticeReasonPublisher.publishReasonBy(markedMember.get(), email);
                 }
-                // 标记是发信前置防重闸门；投递失败必须回滚，否则通知永远不会重试（HALO-053）
-                return sending.doOnError(error -> rollbackReviewNotified(memberName));
+                // 标记是发信前置防重闸门；投递失败必须回滚并入持久化 outbox，否则通知永远不会重试（HALO-053）
+                return sending.doOnError(error -> {
+                    rollbackReviewNotified(memberName);
+                    outboxStore.enqueueMail(reasonType, Map.of(
+                        "displayName", StringUtils.defaultString(markedMember.get().getSpec().getDisplayName()),
+                        "email", StringUtils.defaultString(email),
+                        "reviewResult", StringUtils.defaultString(status)),
+                        email);
+                });
             });
     }
 

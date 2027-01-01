@@ -52,7 +52,9 @@ public class MemberBatchEndpoint implements CustomEndpoint {
     /** 请求体字节上限：包括 chunked（无 Content-Length）在内，超限直接 413，不把大包读进内存。 */
     static final long MAX_REQUEST_BYTES = 9_000_000L;
     private static final com.fasterxml.jackson.databind.ObjectMapper BODY_MAPPER =
-        new com.fasterxml.jackson.databind.ObjectMapper();
+        new com.fasterxml.jackson.databind.ObjectMapper()
+            .configure(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES,
+                false);
 
     private boolean bodyTooLarge(ServerRequest request) {
         return request.headers().contentLength().orElse(0L) > MAX_REQUEST_BYTES;
@@ -196,7 +198,8 @@ public class MemberBatchEndpoint implements CustomEndpoint {
             })
             .flatMap(result -> ServerResponse.ok().bodyValue(result))
             .doOnError(error -> log.error("批量审核失败", error))
-            .onErrorResume(PayloadTooLargeException.class, this::payloadTooLarge);
+            .onErrorResume(PayloadTooLargeException.class, this::payloadTooLarge)
+            .onErrorResume(IllegalArgumentException.class, this::badRequest);
     }
 
     /**
@@ -208,7 +211,8 @@ public class MemberBatchEndpoint implements CustomEndpoint {
             .flatMap(req -> batchService.batchDelete(req.memberNames()))
             .flatMap(result -> ServerResponse.ok().bodyValue(result))
             .doOnError(error -> log.error("批量删除失败", error))
-            .onErrorResume(PayloadTooLargeException.class, this::payloadTooLarge);
+            .onErrorResume(PayloadTooLargeException.class, this::payloadTooLarge)
+            .onErrorResume(IllegalArgumentException.class, this::badRequest);
     }
 
     /**
@@ -220,7 +224,8 @@ public class MemberBatchEndpoint implements CustomEndpoint {
             .flatMap(req -> batchService.batchChangeGroup(req.memberNames(), req.groupName()))
             .flatMap(result -> ServerResponse.ok().bodyValue(result))
             .doOnError(error -> log.error("批量修改分组失败", error))
-            .onErrorResume(PayloadTooLargeException.class, this::payloadTooLarge);
+            .onErrorResume(PayloadTooLargeException.class, this::payloadTooLarge)
+            .onErrorResume(IllegalArgumentException.class, this::badRequest);
     }
 
     /**
@@ -236,7 +241,7 @@ public class MemberBatchEndpoint implements CustomEndpoint {
                 .then(Mono.defer(() -> ServerResponse.ok()
                     .contentType(MediaType.parseMediaType("text/csv;charset=UTF-8"))
                     .header("Content-Disposition", "attachment; filename=members.csv")
-                    .body(batchService.exportToCSVChunks(req.memberNames()), String.class))))
+                    .body(batchService.cachedExportChunks(req.memberNames(), false), String.class))))
             .doOnError(error -> log.error("导出CSV失败", error))
             .onErrorResume(PayloadTooLargeException.class, this::payloadTooLarge)
             .onErrorResume(IllegalArgumentException.class, this::badRequest);
@@ -255,7 +260,7 @@ public class MemberBatchEndpoint implements CustomEndpoint {
                 .then(Mono.defer(() -> ServerResponse.ok()
                     .contentType(MediaType.APPLICATION_JSON)
                     .header("Content-Disposition", "attachment; filename=members.json")
-                    .body(batchService.exportToJSONChunks(req.memberNames()), String.class))))
+                    .body(batchService.cachedExportChunks(req.memberNames(), true), String.class))))
             .doOnError(error -> log.error("导出JSON失败", error))
             .onErrorResume(PayloadTooLargeException.class, this::payloadTooLarge)
             .onErrorResume(IllegalArgumentException.class, this::badRequest);

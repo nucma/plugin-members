@@ -62,30 +62,113 @@ public class MemberQueryService {
             optionsBuilder.andQuery(equal("spec.groupName", normalizedQuery.groupName()));
         }
 
-        Flux<Member> filtered = listByOptions(optionsBuilder.build())
-            // 先过滤实体、最后再转 VO：MemberVo.from 要解析加入时间、算摘要，
-            // 对不匹配的记录做这些纯属白干（关键词搜索时尤其明显）。
-            // 索引查询缩小范围后，matchesStatus / matchesGroup 退化成兜底校验：
-            // 索引重建或字段为空时仍能保证结果集正确。
+        var options = optionsBuilder.build();
+        if (normalizedQuery.keyword() == null) {
+            // 无关键词时把排序与分页一并下推到索引存储：只把当前页实体读进内存，
+            // 大表下不再全量 collectList（HALO-069）；索引异常自动回退流式路径。
+            return pagedQuery(options, normalizedQuery);
+        }
+        return collectAndSortQuery(options, normalizedQuery, allowSensitiveKeyword);
+    }
+
+    private Mono<ListResult<MemberVo>> pagedQuery(run.halo.app.extension.ListOptions options,
+                                                  MemberQuery query) {
+        return Mono.defer(() -> client.listBy(Member.class, options,
+                run.halo.app.extension.PageRequestImpl.of(
+                    query.page(), query.size(), indexSort(query.sort()))))
+            .map(result -> new ListResult<>(result.getPage(), result.getSize(), result.getTotal(),
+                result.getItems().stream()
+                    .filter(member -> matchesStatus(member, query.status()))
+                    .filter(member -> matchesGroup(member, query.groupName()))
+                    .map(MemberVo::from)
+                    .toList()))
+            .onErrorResume(error -> {
+                log.warn("成员索引分页查询失败，回退单遍扫描: {}", error.toString());
+                return collectAndSortQuery(options, query, false);
+            })
+            .switchIfEmpty(Mono.defer(() -> collectAndSortQuery(options, query, false)));
+    }
+
+    private static org.springframework.data.domain.Sort indexSort(String sort) {
+        return switch (sort) {
+            case "createdTime-asc" -> org.springframework.data.domain.Sort.by(
+                org.springframework.data.domain.Sort.Order.asc("metadata.creationTimestamp"));
+            case "name-asc" -> org.springframework.data.domain.Sort.by(
+                org.springframework.data.domain.Sort.Order.asc("spec.displayName"));
+            case "name-desc" -> org.springframework.data.domain.Sort.by(
+                org.springframework.data.domain.Sort.Order.desc("spec.displayName"));
+            case "sortOrder-asc" -> org.springframework.data.domain.Sort.by(
+                org.springframework.data.domain.Sort.Order.asc("spec.sortOrder"));
+            default -> org.springframework.data.domain.Sort.by(
+                org.springframework.data.domain.Sort.Order.desc("metadata.creationTimestamp"));
+        };
+    }
+
+    private Mono<ListResult<MemberVo>> collectAndSortQuery(
+        run.halo.app.extension.ListOptions options, MemberQuery normalizedQuery,
+        boolean allowSensitiveKeyword) {
+        Flux<Member> filtered = listByOptions(options)
+            .limitRate(200)
             .filter(member -> matchesStatus(member, normalizedQuery.status()))
             .filter(member -> matchesGroup(member, normalizedQuery.groupName()))
-            .filter(member -> matchesKeyword(member, normalizedQuery.keyword(), allowSensitiveKeyword));
+            .filter(member -> matchesKeyword(member, normalizedQuery.keyword(),
+                allowSensitiveKeyword));
 
-        // 单订阅一次扫描 + 排序，避免 count 与分页双重全表扫描（HALO-069）；
-        // 分页用 long 计算偏移并夹到 [0, total]，避免大页码溢出。
-        return filtered.map(MemberVo::from)
-            .sort(comparator(normalizedQuery.sort()))
-            .collectList()
-            .map(sorted -> {
-                int safeTotal = sorted.size();
-                long offset = (long) (normalizedQuery.page() - 1) * normalizedQuery.size();
-                List<MemberVo> items = offset < 0 || offset >= safeTotal
-                    ? List.of()
-                    : sorted.subList((int) offset,
-                        (int) Math.min(safeTotal, offset + normalizedQuery.size()));
-                return new ListResult<>(normalizedQuery.page(),
-                    normalizedQuery.size(), safeTotal, items);
-            });
+        // 单订阅一次扫描，配合有界 Top-K 堆只保留当前页之前的元素：
+        // 内存占用 O(page*size) 而非 O(全表)，同时仍返回准确的 total（HALO-069）；
+        // 分页用 long 计算偏移，避免大页码溢出。
+        Comparator<MemberVo> order = comparator(normalizedQuery.sort());
+        long endExclusive = (long) normalizedQuery.page() * normalizedQuery.size();
+        int keep = (int) Math.min(MAX_SIZE, Math.max(0, endExclusive));
+        return Mono.fromSupplier(() -> new TopK(order, keep))
+            .flatMap(initial -> filtered.map(MemberVo::from)
+                .reduce(initial, (acc, vo) -> {
+                    acc.accept(vo);
+                    return acc;
+                }))
+            .map(top -> top.result(normalizedQuery.page(), normalizedQuery.size()));
+    }
+
+    /** 有界 Top-K 收集器：只保留排序后最靠前的 keep 条，total 仍统计全部命中数。 */
+    private static final class TopK {
+        private final Comparator<MemberVo> order;
+        private final int keep;
+        private final java.util.PriorityQueue<MemberVo> heap;
+        private long total;
+
+        private TopK(Comparator<MemberVo> order, int keep) {
+            this.order = order;
+            this.keep = keep;
+            this.heap = new java.util.PriorityQueue<>(Math.max(1, keep), order.reversed());
+        }
+
+        private void accept(MemberVo vo) {
+            total++;
+            offer(vo);
+        }
+
+        private void offer(MemberVo vo) {
+            if (keep <= 0) {
+                return;
+            }
+            if (heap.size() < keep) {
+                heap.add(vo);
+            } else if (order.compare(vo, heap.peek()) < 0) {
+                heap.poll();
+                heap.add(vo);
+            }
+        }
+
+        private ListResult<MemberVo> result(int page, int size) {
+            var sorted = new java.util.ArrayList<>(heap);
+            sorted.sort(order);
+            long offset = (long) (page - 1) * size;
+            List<MemberVo> items = offset < 0 || offset >= sorted.size()
+                ? List.of()
+                : sorted.subList((int) offset,
+                    (int) Math.min(sorted.size(), offset + size));
+            return new ListResult<>(page, size, total, items);
+        }
     }
 
     /**

@@ -67,7 +67,8 @@ class MemberReconcilerTest {
         when(notificationCenter.subscribe(any(), any())).thenReturn(Mono.just(new Subscription()));
         var reconciler = new MemberReconciler(mock(run.halo.app.extension.ExtensionClient.class),
             mock(org.springframework.context.ApplicationEventPublisher.class), notificationCenter,
-            mock(run.halo.members.service.SettingConfigMember.class), mock(MemberFinderImpl.class));
+            mock(run.halo.members.service.SettingConfigMember.class), mock(MemberFinderImpl.class),
+            mock(run.halo.members.service.NotificationOutboxStore.class));
 
         reconciler.adminNoticeSubscription("admin", "member-new");
         reconciler.adminEmailSubscription("admin@example.com");
@@ -109,7 +110,7 @@ class MemberReconcilerTest {
         var events = mock(org.springframework.context.ApplicationEventPublisher.class);
 
         new MemberReconciler(client, events, notificationCenter, settings,
-            mock(MemberFinderImpl.class))
+            mock(MemberFinderImpl.class), mock(run.halo.members.service.NotificationOutboxStore.class))
             .reconcile(new run.halo.app.extension.controller.Reconciler.Request("member-new"));
 
         String digest = annotations.get(SUBMIT_REVIEW_TOKEN);
@@ -150,7 +151,8 @@ class MemberReconcilerTest {
             mock(org.springframework.context.ApplicationEventPublisher.class),
             mock(NotificationCenter.class),
             mock(run.halo.members.service.SettingConfigMember.class),
-            mock(MemberFinderImpl.class));
+            mock(MemberFinderImpl.class),
+            mock(run.halo.members.service.NotificationOutboxStore.class));
 
         var result = reconciler.reconcile(new run.halo.app.extension.controller.Reconciler.Request(
             "member-old"));

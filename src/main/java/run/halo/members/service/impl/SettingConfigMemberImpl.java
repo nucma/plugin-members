@@ -110,7 +110,8 @@ public class SettingConfigMemberImpl implements SettingConfigMember {
         var verificationConfig = verification.orElse(null);
         // 图形码总开关已在 verification 组展示：必须优先读新组，否则后台关闭开关实际无效（HALO-221/248）
         boolean submitCaptchaEnabled = verificationConfig != null
-            ? verificationConfig.isEnableSubmitCaptcha()
+            && verificationConfig.getEnableSubmitCaptcha() != null
+            ? verificationConfig.getEnableSubmitCaptcha()
             : config.isEnableSubmitCaptcha();
         config.setEnableSubmitCaptcha(submitCaptchaEnabled);
         config.setApplyEmailRequired(verificationConfig == null

@@ -95,4 +95,13 @@ class RequestUtilsTest {
         assertThat(RequestUtils.normalizedBytes(
             java.net.InetAddress.getByAddress(malformed))).hasSize(16);
     }
+
+    @Test
+    void reportsInvalidTrustedProxyEntriesExplicitly() {
+        assertThat(RequestUtils.invalidTrustedProxyEntries("10.0.0.0/8, fd00::/8, 10.0."))
+            .isEmpty();
+        assertThat(RequestUtils.invalidTrustedProxyEntries(
+            "10.0.0.0/8, 10.0.0.0/99, 999.1.1.1, example.com"))
+            .containsExactly("10.0.0.0/99", "999.1.1.1", "example.com");
+    }
 }

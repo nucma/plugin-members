@@ -37,6 +37,8 @@ public class ScheduledTasks {
     private final PendingApplicationStore pendingApplicationStore;
     private final SettingConfigMember settingConfigMember;
     private final run.halo.members.MemberReconciler memberReconciler;
+    private final run.halo.members.service.NotificationOutboxStore outboxStore;
+    private final run.halo.app.extension.ExtensionClient extensionClient;
 
     /**
      * 插件容器不保证宿主开启 @EnableScheduling（与 StudentCountService 同因），
@@ -93,10 +95,10 @@ public class ScheduledTasks {
                     config.isIpRegionRemoteLookup());
                 String officialCode = config.getOfficialApplyCode();
                 if (officialCode != null && !officialCode.isBlank()
-                    && !officialCode.startsWith("sha256:")) {
+                    && !run.halo.members.service.OfficialApplyBypass.isSlowHash(officialCode)) {
                     // 只提示风险，绝不打印口令内容（HALO-048）
-                    log.warn("[AUDIT][OFFICIAL-BYPASS] 官方直通口令当前以明文存于设置，"
-                        + "建议改用 sha256: 摘要配置以避免配置库泄露");
+                    log.warn("[AUDIT][OFFICIAL-BYPASS] 官方直通口令不是 pbkdf2: 120000 轮带盐慢哈希，"
+                        + "已拒绝生效，请通过后台「官方直通口令」重新生成摘要");
                 }
             }
         } catch (Exception e) {
@@ -110,6 +112,7 @@ public class ScheduledTasks {
     public void cleanupExpiredCache() {
         try {
             cacheService.cleanup();
+            outboxStore.flush();
             memberReconciler.flushSubscriptionOutbox();
             log.debug("定时清理过期缓存完成");
         } catch (Exception e) {
@@ -138,6 +141,13 @@ public class ScheduledTasks {
         try {
             var cacheStats = cacheService.getStats();
             log.info("系统统计 - 缓存条目数: {}", cacheStats.getTotalEntries());
+            // 存量脏数据清单：伪分组、重名分组、非法状态/显示名（HALO-079）
+            var dirty = run.halo.members.validation.MemberDataValidator.dirtyDataReport(
+                extensionClient);
+            if (!dirty.isEmpty()) {
+                log.warn("[AUDIT][DIRTY-DATA] 发现 {} 条存量脏数据：{}",
+                    dirty.size(), String.join("；", dirty));
+            }
         } catch (Exception e) {
             log.error("输出系统统计信息失败", e);
         }

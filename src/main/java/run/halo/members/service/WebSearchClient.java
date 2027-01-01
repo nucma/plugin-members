@@ -87,9 +87,10 @@ public class WebSearchClient {
         // DNS 解析放到 boundedElastic，绝不在 Netty 事件循环上同步解析；
         // 解析结果随即 pin 到连接，杜绝二次解析/ rebinding（HALO-056）
         String host = unresolved.getHostString();
-        reactor.core.publisher.Mono.fromCallable(() -> validatedPublicAddresses(host))
-            .subscribeOn(reactor.core.scheduler.Schedulers.boundedElastic())
-            .subscribe(addresses -> {
+        run.halo.members.AsyncTaskRegistry.track(
+            reactor.core.publisher.Mono.fromCallable(() -> validatedPublicAddresses(host))
+                .subscribeOn(reactor.core.scheduler.Schedulers.boundedElastic())
+                .subscribe(addresses -> {
                 if (addresses.isEmpty()) {
                     promise.tryFailure(new UnknownHostException("拒绝连接非公网地址: " + host));
                     return;
@@ -103,7 +104,7 @@ public class WebSearchClient {
                 } else {
                     promise.trySuccess((T) pinnedAddress(host, addresses.get(0), unresolved.getPort()));
                 }
-            }, promise::tryFailure);
+            }, promise::tryFailure));
     }
 
     /**

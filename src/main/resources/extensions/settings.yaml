@@ -95,7 +95,7 @@ spec:
           name: enableSubmitCaptcha
           key: enableSubmitCaptcha
           label: 启用申请图形验证码总开关
-          help: 关闭后自助申请、认领、下架的「发码前图形验证码」闸门一并关闭（邮箱验证码仍按各自开关生效）；与旧版 enableSubmitCaptcha 配置同源，避免后台无开关。
+          help: 关闭后自助申请、认领、下架的「发码前图形验证码」闸门一并关闭（邮箱验证码仍按各自开关生效）；与旧版 enableSubmitCaptcha 配置同源：老站升级后若未设置本键，自动沿用旧组开关值，不会悄悄重开图形验证码。
           value: true
         - $formkit: switch
           if: $get(applyEmailRequired).value !== false
@@ -111,10 +111,10 @@ spec:
           name: officialApplyCode
           key: officialApplyCode
           label: 官方直通密码（内部代录专用）
-          placeholder: '留空即关闭；请填 pbkdf2: 开头的带盐慢哈希摘要，或 12-128 位随机口令（不向公开接口下发任何片段）'
+          placeholder: '留空即关闭；只接受 pbkdf2: 开头的带盐慢哈希摘要，明文口令与弱摘要一律拒绝'
           autocomplete: new-password
-          validation: length:12,512
-          help: '仅供官方人员代录成员使用：在申请表「图形验证码」输入框里填入此密码并提交，不发邮箱验证码、成员直接审核通过，并自动向 <QQ号>@qq.com 发送成功加入邮件。密码 12-128 位、至少含 3 类字符（大小写/数字/符号）、区分大小写；填错只按普通图形码报错，正常图形验证码输入不会计入密码失败次数。为避免明文保存在设置里，请在「认领链接管理 → 官方直通口令」页用后台生成入口生成 pbkdf2: 带盐慢哈希后填入本项（填写摘要时仍须输入原始口令，本项不向任何公开接口下发）；旧 sha256: 无盐摘要已停用。连续失败只锁对应来源 IP 并施加渐进延迟，不误锁其他正常申请人，审计写入 [AUDIT][OFFICIAL-BYPASS] 与后台可查记录。'
+          validation: 'length:12,512|matches:/^pbkdf2:120000:[0-9a-f]{32}:[0-9a-f]{64}$/'
+          help: '仅供官方人员代录成员使用：在申请表「图形验证码」输入框里填入原始口令并提交，不发邮箱验证码、成员直接审核通过，并自动向 <QQ号>@qq.com 发送成功加入邮件。原始口令 12-128 位、至少含 3 类字符（大小写/数字/符号）、区分大小写；填错只按普通图形码报错，正常图形验证码输入不会计入密码失败次数。为杜绝明文保存在普通 Setting 中，本项只接受「认领链接管理 → 官方直通口令」后台生成入口产出的 pbkdf2: 120000 轮带盐慢哈希摘要；明文口令、旧 sha256: 无盐摘要与低于 120000 轮的弱摘要一律拒绝（填写摘要时仍须输入原始口令，本项不向任何公开接口下发）。连续失败只锁对应来源 IP 并施加渐进延迟，不误锁其他正常申请人，审计写入 [AUDIT][OFFICIAL-BYPASS] 与后台可查记录。'
         - $formkit: switch
           id: claimEmailRequired
           name: claimEmailRequired
@@ -202,7 +202,7 @@ spec:
           name: trustedProxyCidrs
           key: trustedProxyCidrs
           label: 可信反向代理 CIDR
-          help: '留空时除本机回环外一律不信任 X-Forwarded-For；反代在其它地址时填真实 CIDR（逗号或换行分隔，如 10.0.0.0/8、fd00::/8）。兼容性说明：旧前缀 10. 按 10.0.0.0/8、10.0. 按 10.0.0.0/16 解析并限频告警；不再读取 X-Real-IP，仅从配置的可信代理读取 X-Forwarded-For 并做 IPv6 规范化；本机回环默认可信，可用 -Dmember.trustedLoopback=false 关闭；可信跳数可用 -Dmember.trustedProxyHops=N 设置。设置保存后约 5 分钟内同步生效（HALO-059/222/252）'
+          help: '留空时除本机回环外一律不信任 X-Forwarded-For；反代在其它地址时填真实 CIDR（逗号或换行分隔，如 10.0.0.0/8、fd00::/8）。链路本地地址 169.254.0.0/16 与 fe80::/10 默认不可信；非法 CIDR/IP 会在后台日志显式报错并忽略。兼容性说明：旧前缀 10. 按 10.0.0.0/8、10.0. 按 10.0.0.0/16 解析并限频告警；不再读取 X-Real-IP，仅从配置的可信代理读取 X-Forwarded-For 并做 IPv6 规范化；本机回环默认可信，可用 -Dmember.trustedLoopback=false 关闭；可信跳数可用 -Dmember.trustedProxyHops=N 设置。设置保存后约 5 分钟内同步生效（HALO-059/222/252）'
           value: ""
         - $formkit: switch
           id: ipRegionRemoteLookup

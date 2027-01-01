@@ -8,9 +8,28 @@ export const QK_CURRENT_USER = "plugin:members:current-user";
 
 /**
  * 同页多个组件都渲染 UiPermissionsError 时只允许第一个挂载者显示横幅（HALO-251）。
- * 组件卸载后自动释放，路由切换进入新页面可重新显示一条。
+ * 登记所有已挂载实例，首个挂载者持有展示权；owner 卸载时自动移交给下一个仍在挂载的实例，
+ * 既不会出现两条重复横幅，也不会变成零条。
  */
-export const permissionsErrorBannerOwner = ref<symbol | null>(null);
+export const permissionsErrorBannerOwners = ref<symbol[]>([]);
+export const permissionsErrorBannerOwner = computed(
+  () => permissionsErrorBannerOwners.value[0] ?? null,
+);
+
+export function registerPermissionsErrorBanner(owner: symbol) {
+  if (!permissionsErrorBannerOwners.value.includes(owner)) {
+    permissionsErrorBannerOwners.value = [
+      ...permissionsErrorBannerOwners.value,
+      owner,
+    ];
+  }
+}
+
+export function unregisterPermissionsErrorBanner(owner: symbol) {
+  permissionsErrorBannerOwners.value = permissionsErrorBannerOwners.value.filter(
+    (item) => item !== owner,
+  );
+}
 
 interface CurrentUserResponse {
   user?: { metadata?: { name?: string } };

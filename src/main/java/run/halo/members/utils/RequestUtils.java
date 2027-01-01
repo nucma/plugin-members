@@ -23,9 +23,15 @@ public class RequestUtils {
     /** 由插件后台设置定时同步的可信代理 CIDR 列表（优先于 JVM 参数/环境变量）。 */
     private static volatile String configuredTrustedProxies = "";
 
-    /** 旧前缀告警限频：同一配置每 60 秒最多一条，避免每个请求刷一条 warn（HALO-252）。 */
-    private static volatile String legacyWarnedConfig = "";
-    private static volatile long legacyWarnAtMillis = 0L;
+    /** 旧前缀告警限频：同一配置每 60 秒最多一条，CAS 保证并发触发也只发一条（HALO-252）。 */
+    private static final java.util.concurrent.atomic.AtomicReference<String> legacyWarnedConfig =
+        new java.util.concurrent.atomic.AtomicReference<>("");
+    private static final java.util.concurrent.atomic.AtomicLong legacyWarnAtMillis =
+        new java.util.concurrent.atomic.AtomicLong(0L);
+
+    /** 非法可信代理配置报错限频：同一配置只报一次，避免刷日志（HALO-222）。 */
+    private static final java.util.concurrent.atomic.AtomicReference<String> invalidWarnedConfig =
+        new java.util.concurrent.atomic.AtomicReference<>("");
 
     /** 是否默认信任回环地址；可通过 -Dmember.trustedLoopback=false 关闭（HALO-059）。 */
     private static boolean trustLoopback() {
@@ -138,7 +144,81 @@ public class RequestUtils {
 
     /** 由后台设置同步可信代理 CIDR；传空表示回落到 JVM 参数/环境变量。 */
     public static void setConfiguredTrustedProxies(String cidrs) {
-        configuredTrustedProxies = cidrs == null ? "" : cidrs.trim();
+        String normalized = cidrs == null ? "" : cidrs.trim();
+        configuredTrustedProxies = normalized;
+        java.util.List<String> invalid = invalidTrustedProxyEntries(normalized);
+        if (!invalid.isEmpty() && !invalidWarnedConfig.getAndSet(normalized).equals(normalized)) {
+            log.error("可信代理配置 '{}' 含非法 CIDR/IP 条目 {}，这些条目不会生效，"
+                + "请在后台「可信代理 CIDR」中改用标准 CIDR 或单个 IP（如 10.0.0.0/8、fd00::/8）",
+                normalized, invalid);
+        }
+    }
+
+    /**
+     * 校验可信代理配置中的非法条目（旧版前缀写法除外，它按等价 CIDR 兼容并告警）。
+     * 供后台同步与测试显式检查，非法配置不再静默不匹配（HALO-222）。
+     */
+    public static java.util.List<String> invalidTrustedProxyEntries(String cidrs) {
+        if (cidrs == null || cidrs.isBlank()) {
+            return java.util.List.of();
+        }
+        java.util.List<String> invalid = new java.util.ArrayList<>();
+        for (String raw : cidrs.split("[,\\r\\n]+")) {
+            String spec = raw.trim();
+            if (spec.isEmpty()) {
+                continue;
+            }
+            if (spec.matches("\\d{1,3}(?:\\.\\d{1,3})*\\.$")) {
+                String[] parts = spec.substring(0, spec.length() - 1).split("\\.");
+                if (parts.length <= 4 && allOctetsValid(parts)) {
+                    continue;
+                }
+            }
+            if (!isValidCidrOrIp(spec)) {
+                invalid.add(spec);
+            }
+        }
+        return java.util.List.copyOf(invalid);
+    }
+
+    private static boolean allOctetsValid(String[] parts) {
+        for (String part : parts) {
+            if (part.isEmpty() || part.length() > 3 || !part.matches("\\d{1,3}")) {
+                return false;
+            }
+            if (Integer.parseInt(part) > 255) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static boolean isValidCidrOrIp(String spec) {
+        int slash = spec.indexOf('/');
+        String ip = spec;
+        int prefix = -1;
+        if (slash >= 0) {
+            ip = spec.substring(0, slash).trim();
+            try {
+                prefix = Integer.parseInt(spec.substring(slash + 1).trim());
+            } catch (NumberFormatException e) {
+                return false;
+            }
+        }
+        if (ip.startsWith("[") && ip.endsWith("]")) {
+            ip = ip.substring(1, ip.length() - 1);
+        }
+        InetAddress parsed;
+        try {
+            parsed = parseTrustedLiteral(ip);
+        } catch (Exception e) {
+            return false;
+        }
+        if (parsed == null) {
+            return false;
+        }
+        int maxBits = parsed.getAddress().length * 8;
+        return prefix < 0 ? true : prefix >= 0 && prefix <= maxBits;
     }
 
     /**
@@ -200,11 +280,13 @@ public class RequestUtils {
         int prefix = parts.length * 8;
         String result = cidr + "/" + prefix;
         long now = System.currentTimeMillis();
-        if (!java.util.Objects.equals(configured, legacyWarnedConfig)
-            || now - legacyWarnAtMillis >= 60_000L) {
-            legacyWarnedConfig = configured;
-            legacyWarnAtMillis = now;
-            log.warn("可信代理配置 '{}' 使用了旧版前缀写法，已按 '{}' 兼容解析；建议改用标准 CIDR", raw, result);
+        long previous = legacyWarnAtMillis.get();
+        if (!java.util.Objects.equals(configured, legacyWarnedConfig.get())
+            || now - previous >= 60_000L) {
+            if (legacyWarnAtMillis.compareAndSet(previous, now)) {
+                legacyWarnedConfig.set(configured);
+                log.warn("可信代理配置 '{}' 使用了旧版前缀写法，已按 '{}' 兼容解析；建议改用标准 CIDR", raw, result);
+            }
         }
         return result;
     }
