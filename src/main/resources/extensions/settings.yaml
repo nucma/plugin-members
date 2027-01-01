@@ -111,10 +111,10 @@ spec:
           name: officialApplyCode
           key: officialApplyCode
           label: 官方直通密码（内部代录专用）
-          placeholder: 留空即关闭；推荐填 sha256: 开头的 64 位摘要，或 12-128 位随机口令（不向公开接口下发任何片段）
+          placeholder: '留空即关闭；推荐填 sha256: 开头的 64 位摘要，或 12-128 位随机口令（不向公开接口下发任何片段）'
           autocomplete: new-password
           validation: length:12,128
-          help: 仅供官方人员代录成员使用：在申请表「图形验证码」输入框里填入此密码并提交，不发邮箱验证码、成员直接审核通过，并自动向 <QQ号>@qq.com 发送成功加入邮件。密码 12-128 位、至少含 3 类字符（大小写/数字/符号）、区分大小写；填错只按普通图形码报错，正常图形验证码输入不会计入密码失败次数。为避免明文保存在设置里，推荐先用 OfficialApplyBypass.hashPassword 生成 sha256: 前缀摘要后填入本项（填写摘要时仍须输入原始口令，本项不向任何公开接口下发）；连续失败触发 IP/全局锁定并写入 [AUDIT][OFFICIAL-BYPASS] 审计日志。
+          help: '仅供官方人员代录成员使用：在申请表「图形验证码」输入框里填入此密码并提交，不发邮箱验证码、成员直接审核通过，并自动向 <QQ号>@qq.com 发送成功加入邮件。密码 12-128 位、至少含 3 类字符（大小写/数字/符号）、区分大小写；填错只按普通图形码报错，正常图形验证码输入不会计入密码失败次数。为避免明文保存在设置里，推荐先用 OfficialApplyBypass.hashPassword 生成 sha256: 前缀摘要后填入本项（填写摘要时仍须输入原始口令，本项不向任何公开接口下发）；连续失败触发 IP/全局锁定并写入 [AUDIT][OFFICIAL-BYPASS] 审计日志。'
         - $formkit: switch
           id: claimEmailRequired
           name: claimEmailRequired
