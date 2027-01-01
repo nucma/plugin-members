@@ -35,20 +35,19 @@ public final class OfficialApplyBypass {
     private static final long FAIL_WINDOW_MS = 5L * 60L * 1000L;
     private static final long LOCK_MS = 5L * 60L * 1000L;
     private static final int MAX_FAILURE_IPS = 1000;
-    private static final int MAX_AUDIT_EVENTS = 200;
+    private static final int MAX_AUDIT_EVENTS = 1000;
     private static final String HASH_PREFIX = "sha256:";
     private static final String PBKDF2_PREFIX = "pbkdf2:";
     private static final int PBKDF2_ITERATIONS = 120_000;
     private static final int SALT_BYTES = 16;
     private static final String AUDIT_MARKER = "[AUDIT][OFFICIAL-BYPASS]";
+    private static final String UNKNOWN_IP = "no-ip";
 
     private static final SecureRandom RANDOM = new SecureRandom();
     private static final Map<String, Ticket> TICKETS = new ConcurrentHashMap<>();
     private static final Map<String, FailureWindow> IP_FAILURES = new ConcurrentHashMap<>();
     private static final FailureWindow GLOBAL_FAILURES = new FailureWindow();
     private static final java.util.Deque<String> AUDIT_EVENTS = new java.util.concurrent.ConcurrentLinkedDeque<>();
-    /** 明文配置在内存自动转带盐慢哈希的缓存：即使管理员暂时存明文，校验也绝不做明文/快哈希比较（HALO-048）。 */
-    private static final Map<String, String> AUTO_HASH_CACHE = new ConcurrentHashMap<>();
     private static volatile java.util.function.Consumer<String> auditSink;
     /** 全局失败计数仅用于审计，不再锁住所有 IP，避免正常流量被他人误锁（HALO-151）。 */
     private static volatile long globalLockedUntil;
@@ -94,35 +93,28 @@ public final class OfficialApplyBypass {
 
     public static boolean matchesPassword(String configured, String input, String clientIp) {
         long now = System.currentTimeMillis();
-        String ip = StringUtils.trimToEmpty(clientIp);
+        // IP 为空时统一落到独立键，仍受单来源失败锁定约束，不影响其他来源（HALO-151）
+        String ip = StringUtils.defaultIfBlank(StringUtils.trimToEmpty(clientIp), UNKNOWN_IP);
         // 只按来源 IP 锁定；不再设置全局锁，避免一个来源误锁所有正常申请人（HALO-151）
-        if (!ip.isEmpty() && IP_FAILURES.getOrDefault(ip, new FailureWindow()).isLocked(now)) {
+        if (IP_FAILURES.getOrDefault(ip, new FailureWindow()).isLocked(now)) {
             log.warn("官方直通密码因该 IP 连续失败被锁定，拒绝校验 ip={}", ip);
             return false;
         }
         String expected = StringUtils.trimToEmpty(configured);
-        boolean slowHash = isSlowHash(expected);
-        boolean legacySha256 = isHashedPassword(expected);
-        if (legacySha256) {
-            // 旧 sha256: 无盐快哈希不再接受，强制迁移到 pbkdf2: 带盐慢哈希（HALO-048）
-            audit("CONFIG_REJECTED", ip, 0, false);
-            return false;
-        }
-        if (!slowHash && !isStrongEnough(expected)) {
+        // 只接受后台生成的 pbkdf2: 带盐慢哈希（>= 生成轮次）；明文与 sha256: 快哈希一律拒绝（HALO-048）
+        if (!isSlowHash(expected)) {
             audit("CONFIG_REJECTED", ip, 0, false);
             return false;
         }
         String actual = StringUtils.trimToEmpty(input);
         // 渐进延迟：同一 IP 已有失败时线性增加校验耗时，抬高在线爆破成本而不误锁他人（HALO-151）
-        if (!ip.isEmpty()) {
-            int prior = IP_FAILURES.getOrDefault(ip, new FailureWindow()).recentFailures(now);
-            if (prior > 0) {
-                try {
-                    Thread.sleep(Math.min(200L * prior, 1000L));
-                } catch (InterruptedException interrupted) {
-                    Thread.currentThread().interrupt();
-                    return false;
-                }
+        int prior = IP_FAILURES.getOrDefault(ip, new FailureWindow()).recentFailures(now);
+        if (prior > 0) {
+            try {
+                Thread.sleep(Math.min(200L * prior, 1000L));
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                return false;
             }
         }
         // 正常流量里图形验证码只有 6 位，永远不可能是直通密码（最小 12 位）。
@@ -130,30 +122,17 @@ public final class OfficialApplyBypass {
         if (actual.length() < MIN_PASSWORD_LENGTH || actual.length() > MAX_PASSWORD_LENGTH) {
             return false;
         }
-        // 明文配置自动转带盐慢哈希后比较；落库推荐的 pbkdf2: 摘要直接按自带盐/轮次校验
-        String stored = slowHash ? expected
-            : AUTO_HASH_CACHE.computeIfAbsent(expected, ignored -> {
-                if (AUTO_HASH_CACHE.size() >= 32) {
-                    AUTO_HASH_CACHE.clear();
-                }
-                return hashPassword(expected);
-            });
-        boolean matched = verifySlowHash(stored, actual);
+        boolean matched = verifySlowHash(expected, actual);
         if (matched) {
             GLOBAL_FAILURES.recordSuccess();
-            if (!ip.isEmpty()) {
-                IP_FAILURES.getOrDefault(ip, new FailureWindow()).recordSuccess();
-            }
+            IP_FAILURES.getOrDefault(ip, new FailureWindow()).recordSuccess();
             audit("SUCCESS", ip, 0, true);
             return true;
         }
         int globalCount = GLOBAL_FAILURES.recordFailure(now, Integer.MAX_VALUE);
-        int ipCount = 0;
-        if (!ip.isEmpty()) {
-            boundFailureWindows(now);
-            ipCount = IP_FAILURES.computeIfAbsent(ip, ignored -> new FailureWindow())
-                .recordFailure(now, IP_FAIL_LIMIT);
-        }
+        boundFailureWindows(now);
+        int ipCount = IP_FAILURES.computeIfAbsent(ip, ignored -> new FailureWindow())
+            .recordFailure(now, IP_FAIL_LIMIT);
         audit("FAILED", ip, globalCount, ipCount);
         return false;
     }
@@ -183,7 +162,7 @@ public final class OfficialApplyBypass {
         }
         try {
             int iterations = Integer.parseInt(parts[1]);
-            return iterations >= 10_000 && iterations <= 1_000_000
+            return iterations >= PBKDF2_ITERATIONS && iterations <= 1_000_000
                 && parts[2].matches("[0-9a-f]{32}")
                 && parts[3].matches("[0-9a-f]{64}");
         } catch (NumberFormatException ignored) {

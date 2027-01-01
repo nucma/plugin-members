@@ -70,6 +70,16 @@ class SettingConfigMemberImplTest {
             Optional.empty(), Optional.empty(), Optional.empty(),
             Optional.of(verification), Optional.empty());
         assertTrue(mergedOn.isEnableSubmitCaptcha());
+
+        // 老站升级：verification 组存在但缺 enableSubmitCaptcha 键时回退旧值，不悄悄重开（HALO-221/248）
+        var upgraded = new VerificationGroupConfig();
+        upgraded.setApplyEmailRequired(false);
+        basic.setEnableSubmitCaptcha(false);
+        var mergedLegacy = SettingConfigMemberImpl.merge(basic, Optional.empty(),
+            Optional.empty(), Optional.empty(), Optional.empty(),
+            Optional.of(upgraded), Optional.empty());
+        assertFalse(mergedLegacy.isEnableSubmitCaptcha());
+        assertFalse(mergedLegacy.isApplySendCaptcha());
     }
 
     @Test

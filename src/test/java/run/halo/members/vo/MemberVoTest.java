@@ -103,6 +103,36 @@ class MemberVoTest {
             .containsEntry("member.plugin.halo.run/review-action", "APPROVED");
     }
 
+    @Test
+    @DisplayName("Finder 公开视图白名单剔除 remark/description/website/origin 与其中的 QQ/邮箱")
+    void publicViewWhitelistsOnlyDisplayFields() {
+        var member = member("m6", "2024-03-01T10:00:00Z");
+        member.getSpec().setQq("12345678");
+        member.getSpec().setRemark("加我 12345678 或 12345678@qq.com");
+        member.getSpec().setDescription("私聊 12345678");
+        member.getSpec().setWebsite("https://example.com/12345678");
+        member.getSpec().setOrigin("FORM");
+        member.getSpec().setStatus("APPROVED");
+        member.getSpec().setBackground("邮箱 contact@example.com");
+        member.getSpec().setDisplayName("张三");
+        member.getSpec().setSchool("示范大学");
+
+        var publicView = MemberVo.from(member).publicView();
+        var spec = publicView.getSpec();
+        assertThat(spec.getRemark()).isNull();
+        assertThat(spec.getDescription()).isNull();
+        assertThat(spec.getWebsite()).isNull();
+        assertThat(spec.getOrigin()).isNull();
+        assertThat(spec.getStatus()).isNull();
+        assertThat(spec.getEmail()).isNull();
+        assertThat(spec.getQq()).isNull();
+        assertThat(spec.getBackground()).isNull();
+        assertThat(spec.getDisplayName()).isEqualTo("张三");
+        assertThat(spec.getSchool()).isEqualTo("示范大学");
+        assertThat(publicView.getContactUrl()).isNullOrEmpty();
+        assertThat(publicView.getContactPcUrl()).isNullOrEmpty();
+    }
+
     private static Member member(String name, String joinedAt) {
         var metadata = new Metadata();
         metadata.setName(name);

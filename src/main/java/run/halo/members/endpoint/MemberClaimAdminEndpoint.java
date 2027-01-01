@@ -59,6 +59,7 @@ public class MemberClaimAdminEndpoint implements CustomEndpoint {
     private final NotificationReasonPublisher notificationReasonPublisher;
     private final MailDeliveryGuard mailDeliveryGuard;
     private final run.halo.members.finders.impl.MemberFinderImpl memberFinder;
+    private final run.halo.members.security.SecurityService securityService;
 
     @Override
     public RouterFunction<ServerResponse> endpoint() {
@@ -410,27 +411,51 @@ public class MemberClaimAdminEndpoint implements CustomEndpoint {
                         if (raw == null) {
                             return errorResponse(409, "该成员没有待复核的认领资料");
                         }
-                        Map<String, String> pending = parsePending(raw);
+                        Map<String, String> pending;
+                        try {
+                            pending = parsePending(raw);
+                        } catch (IllegalArgumentException parseError) {
+                            // 解析失败绝不删除注解并报成功，保留待审供人工处理（HALO-247）
+                            return errorResponse(400, "待审资料解析失败，未做任何修改");
+                        }
                         if (Boolean.TRUE.equals(body.approve())) {
                             var spec = member.getSpec();
                             if (spec == null) {
                                 return errorResponse(409, "成员数据异常");
                             }
                             if (pending.containsKey("displayName")) {
-                                String value = pending.get("displayName");
-                                if (StringUtils.isBlank(value) || value.length() > 64) {
+                                String value = StringUtils.trimToEmpty(pending.get("displayName"));
+                                if (value.isEmpty() || value.length() > 100
+                                    || !securityService.isValidDisplayName(value, 100)) {
                                     return errorResponse(400, "拟改昵称不合法");
                                 }
-                                spec.setDisplayName(value.trim());
+                                spec.setDisplayName(value);
                             }
                             if (pending.containsKey("school")) {
-                                spec.setSchool(StringUtils.defaultString(pending.get("school")).trim());
+                                String value = StringUtils.trimToEmpty(pending.get("school"));
+                                if (!value.isEmpty() && !securityService.isValidSchoolName(value)) {
+                                    return errorResponse(400, "拟改学校不合法");
+                                }
+                                spec.setSchool(value.isEmpty() ? null : value);
                             }
                             if (pending.containsKey("qqFriendLink")) {
-                                spec.setQqFriendLink(StringUtils.trimToNull(pending.get("qqFriendLink")));
+                                String link = StringUtils.trimToNull(pending.get("qqFriendLink"));
+                                if (link != null) {
+                                    String linkError = run.halo.members.utils.QqLinkUtils.validate(link);
+                                    if (linkError != null) {
+                                        return errorResponse(400, "拟改 QQ 链接不合法：" + linkError);
+                                    }
+                                }
+                                spec.setQqFriendLink(link);
                             }
                             if (pending.containsKey("avatar")) {
-                                spec.setAvatar(StringUtils.trimToNull(pending.get("avatar")));
+                                String avatar = StringUtils.trimToNull(pending.get("avatar"));
+                                String expected = run.halo.members.utils.AvatarUtils
+                                    .defaultQqAvatar(spec.getQq());
+                                if (avatar != null && !avatar.equals(expected)) {
+                                    return errorResponse(400, "拟改头像地址不合法");
+                                }
+                                spec.setAvatar(avatar);
                             }
                         }
                         annotations.remove(PENDING_ANNOTATION);
@@ -453,7 +478,7 @@ public class MemberClaimAdminEndpoint implements CustomEndpoint {
                 PENDING_MAPPER.getTypeFactory().constructMapType(LinkedHashMap.class, String.class, String.class));
         } catch (Exception error) {
             log.warn("认领待审资料解析失败: {}", error.toString());
-            return Map.of();
+            throw new IllegalArgumentException("待审资料解析失败", error);
         }
     }
 }

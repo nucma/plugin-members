@@ -149,16 +149,15 @@ public class MemberEndpoint implements CustomEndpoint {
         final String warning;
         if (requestedPurpose.isEmpty()) {
             // 主题前端未传 purpose 时仅按 Referer 的路径段精确推断，绝不看 query 子串（HALO-254）；
-            // 推断不出时回落 apply 并显式告警，不再静默无提示（HALO-150/192）。
+            // 推断不出时明确 400，绝不静默按 apply 签发导致认领/撤回发码永远失败（HALO-150/192）。
             String inferred = inferPurposeFromReferer(request.headers().firstHeader("Referer"));
             if (inferred != null) {
                 purpose = inferred;
-                warning = "";
+                warning = "未显式传 purpose，已根据来源路径按 " + inferred + " 用途签发";
             } else {
-                purpose = MemberCaptchaService.PURPOSE_APPLY;
-                warning = "未声明图形码用途，已按申请用途签发；认领/撤回请显式传 purpose";
-                log.warn("issueCaptcha 未收到显式 purpose 且 Referer 路径不匹配，"
-                    + "按 apply 签发：{}", request.headers().firstHeader("Referer"));
+                return problem(HttpStatus.BAD_REQUEST,
+                    "https://halo.run/probs/invalid-argument",
+                    "参数错误", "缺少图形码用途参数 purpose，请显式传入 apply/claim/withdraw");
             }
         } else if (MemberCaptchaService.PURPOSE_APPLY.equals(requestedPurpose)
             || MemberCaptchaService.PURPOSE_CLAIM.equals(requestedPurpose)
@@ -265,7 +264,9 @@ public class MemberEndpoint implements CustomEndpoint {
                                 }
                             }
                             return java.util.Optional.<String>empty();
-                        }))
+                        })
+                            // PBKDF2 + 渐进延迟是 CPU/阻塞操作，必须离开事件循环线程（HALO-151/296）
+                            .subscribeOn(Schedulers.boundedElastic()))
                         .flatMap(bypassTicket -> {
                             if (bypassTicket.isPresent()) {
                                 return ServerResponse.ok().contentType(MediaType.APPLICATION_JSON)
@@ -326,8 +327,14 @@ public class MemberEndpoint implements CustomEndpoint {
                 "https://halo.run/probs/invalid-member-application",
                 "申请验证码请求无效", "QQ 号格式不正确");
         }
-        String key = applyCodeKey(qq, normalizedFieldHash(
-            body.displayName(), body.school(), body.groupName(), body.qqFriendLink()));
+        String fieldHash = normalizedFieldHash(
+            body.displayName(), body.school(), body.groupName(), body.qqFriendLink());
+        if (fieldHash.isEmpty()) {
+            return problem(HttpStatus.BAD_REQUEST,
+                "https://halo.run/probs/invalid-member-application",
+                "申请验证码请求无效", "发码必须携带申请资料以绑定验证码");
+        }
+        String key = applyCodeKey(qq, fieldHash);
         String code = codeService.generateCodeIfAbsent(key);
         if (code == null) {
             return problem(HttpStatus.TOO_MANY_REQUESTS,
@@ -365,14 +372,9 @@ public class MemberEndpoint implements CustomEndpoint {
             .timeout(Duration.ofSeconds(22)); // > 内层 SMTP 的 20s（含投递前一次重试）
     }
 
-    private static String applyCodeKey(String qq) {
-        // 与下架/认领验证码分命名空间：都是发到 QQ 邮箱，不能互相覆盖或复用
-        return "apply:" + qq;
-    }
-
     private static String applyCodeKey(String qq, String fieldHash) {
-        // 老主题只传 qq 时字段哈希为空，沿用旧键；新流程带字段哈希，改了资料即验证码不匹配
-        return fieldHash.isEmpty() ? applyCodeKey(qq) : "apply:" + qq + ":" + fieldHash;
+        // 与下架/认领验证码分命名空间；必须带字段哈希，禁止回落旧键（HALO-082/300）
+        return "apply:" + qq + ":" + fieldHash;
     }
 
     /**
@@ -544,19 +546,16 @@ public class MemberEndpoint implements CustomEndpoint {
             if (code.isEmpty()) {
                 throw new IllegalArgumentException("请填写邮箱验证码");
             }
-            String boundKey = applyCodeKey(qq, normalizedFieldHash(
+            String fieldHash = normalizedFieldHash(
                 request.displayName(), request.school(), request.groupName(),
-                request.qqFriendLink()));
-            if (!boundKey.equals(applyCodeKey(qq)) && codeService.hasValidCode(boundKey)) {
-                // 只校验不消费：改了资料导致不匹配时，原表单的验证码仍应可用（HALO-082）
-                if (!codeService.peekCode(boundKey, code)
-                    || !codeService.verifyCode(boundKey, code)) {
-                    throw new IllegalArgumentException("申请资料与邮箱验证码不匹配，请重新获取验证码");
-                }
-                return;
+                request.qqFriendLink());
+            if (fieldHash.isEmpty()) {
+                throw new IllegalArgumentException("申请资料不完整，请重新获取邮箱验证码");
             }
-            if (!codeService.verifyCode(applyCodeKey(qq), code)) {
-                throw new IllegalArgumentException("邮箱验证码错误或已过期，请重新获取");
+            String boundKey = applyCodeKey(qq, fieldHash);
+            if (!codeService.peekCode(boundKey, code)
+                || !codeService.verifyCode(boundKey, code)) {
+                throw new IllegalArgumentException("申请资料与邮箱验证码不匹配，请重新获取");
             }
         });
     }

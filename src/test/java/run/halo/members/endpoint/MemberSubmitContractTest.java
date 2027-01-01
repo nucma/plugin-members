@@ -81,6 +81,7 @@ class MemberSubmitContractTest {
         when(rateLimitService.isRequestAllowed(any(), anyInt(), any(Duration.class)))
             .thenReturn(true);
         when(captchaService.verifyChallenge(any(), any(org.springframework.web.reactive.function.server.ServerRequest.class), any(), any())).thenReturn(true);
+        when(codeService.peekCode(any(), any())).thenReturn(true);
         when(codeService.verifyCode(any(), any())).thenReturn(true);
     }
 
@@ -88,6 +89,7 @@ class MemberSubmitContractTest {
     @DisplayName("邮箱验证码无效返回 400 problem+json")
     void invalidApplyCodeIsBadRequest() {
         // 0.0.58 起图形验证码只作发码闸门，提交阶段唯一的凭据是邮箱码。
+        when(codeService.peekCode(any(), any())).thenReturn(false);
         when(codeService.verifyCode(any(), any())).thenReturn(false);
 
         submit()
@@ -187,6 +189,7 @@ class MemberSubmitContractTest {
     @Test
     @DisplayName("错误响应使用 application/problem+json")
     void errorUsesProblemJsonContentType() {
+        when(codeService.peekCode(any(), any())).thenReturn(false);
         when(codeService.verifyCode(any(), any())).thenReturn(false);
 
         submit().expectHeader().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON);
@@ -198,7 +201,7 @@ class MemberSubmitContractTest {
         when(captchaService.issue(any(), any(), any())).thenReturn(
             Mono.just(captchaIssue(MemberCaptchaService.IssueStatus.RATE_LIMITED)));
 
-        client.post().uri(CAPTCHA).exchange()
+        client.post().uri(CAPTCHA + "?purpose=apply").exchange()
             .expectStatus().isEqualTo(429)
             .expectBody().jsonPath("$.type")
             .isEqualTo("https://halo.run/probs/request-not-permitted");
@@ -206,7 +209,7 @@ class MemberSubmitContractTest {
         when(captchaService.issue(any(), any(), any())).thenReturn(
             Mono.just(captchaIssue(MemberCaptchaService.IssueStatus.UNAVAILABLE)));
 
-        client.post().uri(CAPTCHA).exchange()
+        client.post().uri(CAPTCHA + "?purpose=apply").exchange()
             .expectStatus().isEqualTo(503)
             .expectBody().jsonPath("$.type")
             .isEqualTo("https://halo.run/probs/member-application-unavailable");
@@ -220,10 +223,18 @@ class MemberSubmitContractTest {
                 MemberCaptchaService.IssueStatus.ISSUED, "challenge-1",
                 new byte[] {1, 2, 3}, 300, 0)));
 
-        client.post().uri(CAPTCHA).exchange()
+        client.post().uri(CAPTCHA + "?purpose=apply").exchange()
             .expectStatus().isOk()
             .expectHeader().cacheControl(CacheControl.noStore())
             .expectBody().jsonPath("$.challengeId").isEqualTo("challenge-1");
+    }
+
+    @Test
+    @DisplayName("缺少 purpose 且无法从 Referer 推断时明确 400，不静默落 apply（HALO-192）")
+    void captchaRequiresPurpose() {
+        client.post().uri(CAPTCHA).exchange()
+            .expectStatus().isBadRequest()
+            .expectBody().jsonPath("$.title").isEqualTo("参数错误");
     }
 
     private WebTestClient.ResponseSpec submit() {

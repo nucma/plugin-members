@@ -316,8 +316,8 @@ public interface SettingConfigMember {
     class VerificationGroupConfig {
         public static final String GROUP = "verification";
         private boolean applyEmailRequired = true;
-        /** 申请图形验证码总开关（旧版 enableSubmitCaptcha 同源，HALO-221）。 */
-        private boolean enableSubmitCaptcha = true;
+        /** 申请图形验证码总开关（旧版 enableSubmitCaptcha 同源，HALO-221；可空以便缺键回退旧组）。 */
+        private Boolean enableSubmitCaptcha;
         private boolean applySendCaptcha = true;
         private String officialApplyCode = "";
         private boolean claimEmailRequired = true;
