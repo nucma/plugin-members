@@ -94,7 +94,10 @@ public class MemberQueryService {
                 log.warn("成员索引查询失败，回退全表扫描", error);
                 return client.listAll(Member.class, new ListOptions(),
                     ExtensionUtil.defaultSort());
-            });
+            })
+            // 索引流出到一半报错再切全表会重复发射已发出的条目，按资源名去重
+            .distinct(member -> member.getMetadata() != null
+                ? member.getMetadata().getName() : member);
     }
 
     /**

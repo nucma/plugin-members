@@ -5,7 +5,10 @@ import static org.springdoc.webflux.core.fn.SpringdocRouteBuilder.route;
 import java.security.Principal;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Set;
+import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
 import org.springframework.web.reactive.function.server.RouterFunction;
@@ -13,6 +16,7 @@ import org.springframework.web.reactive.function.server.ServerRequest;
 import org.springframework.web.reactive.function.server.ServerResponse;
 import reactor.core.publisher.Mono;
 import run.halo.app.core.extension.endpoint.CustomEndpoint;
+import run.halo.app.core.user.service.RoleService;
 import run.halo.app.extension.GroupVersion;
 import run.halo.members.service.StudentCountService;
 
@@ -28,7 +32,11 @@ import run.halo.members.service.StudentCountService;
 @RequiredArgsConstructor
 public class StudentCountEndpoint implements CustomEndpoint {
 
+    private static final String VIEW_ROLE = "role-template-member-view";
+    private static final String MANAGE_ROLE = "role-template-member-manage";
+
     private final StudentCountService service;
+    private final RoleService roleService;
 
     @Override
     public RouterFunction<ServerResponse> endpoint() {
@@ -63,38 +71,56 @@ public class StudentCountEndpoint implements CustomEndpoint {
     }
 
     private Mono<ServerResponse> tasks(ServerRequest request) {
-        return authenticated(request)
-            .flatMap(principal -> service.tasks())
-            .flatMap(this::json)
-            .switchIfEmpty(json(forbidden()));
+        return hasRole(request, VIEW_ROLE)
+            .flatMap(granted -> granted
+                ? service.tasks().flatMap(this::json)
+                : denied());
     }
 
     private Mono<ServerResponse> refresh(ServerRequest request) {
-        return authenticated(request)
-            .flatMap(principal -> request.bodyToMono(Map.class)
-                .defaultIfEmpty(Map.of())
-                .flatMap(body -> {
-                    var school = text(body.get("school"));
-                    return school.isEmpty() ? service.refreshAll()
-                        : service.refreshNow("", school);
-                }))
-            .flatMap(this::json)
-            .switchIfEmpty(json(forbidden()));
+        return hasRole(request, MANAGE_ROLE)
+            .flatMap(granted -> granted
+                ? request.bodyToMono(Map.class)
+                    .defaultIfEmpty(Map.of())
+                    .flatMap(body -> {
+                        var school = text(body.get("school"));
+                        return school.isEmpty() ? service.refreshAll()
+                            : service.refreshNow("", school);
+                    })
+                    .flatMap(this::json)
+                : denied());
     }
 
     private Mono<ServerResponse> update(ServerRequest request) {
-        return authenticated(request)
-            .flatMap(principal -> request.bodyToMono(Map.class)
-                .defaultIfEmpty(Map.of())
-                .flatMap(body -> service.update(
-                    text(body.get("school")),
-                    number(body.get("count")),
-                    text(body.get("mode")),
-                    text(body.get("sourceTitle")),
-                    text(body.get("sourceUrl")),
-                    text(body.get("sourceDate")))))
-            .flatMap(this::json)
-            .switchIfEmpty(json(forbidden()));
+        return hasRole(request, MANAGE_ROLE)
+            .flatMap(granted -> granted
+                ? request.bodyToMono(Map.class)
+                    .defaultIfEmpty(Map.of())
+                    .flatMap(body -> service.update(
+                        text(body.get("school")),
+                        number(body.get("count")),
+                        text(body.get("mode")),
+                        text(body.get("sourceTitle")),
+                        text(body.get("sourceUrl")),
+                        text(body.get("sourceDate"))))
+                    .flatMap(this::json)
+                : denied());
+    }
+
+    /** 与 MCP 工具一致的 RBAC 判定：内置超管放行，其余账号按角色模板及依赖关系判断。 */
+    private Mono<Boolean> hasRole(ServerRequest request, String role) {
+        return request.principal()
+            .filter(principal -> !"anonymousUser".equals(principal.getName()))
+            .flatMap(principal -> roleService.getRolesByUsername(principal.getName())
+                .collect(Collectors.toSet()))
+            .flatMap(names -> roleService.contains(names, Set.of(role)))
+            .defaultIfEmpty(false);
+    }
+
+    private Mono<ServerResponse> denied() {
+        return ServerResponse.status(HttpStatus.FORBIDDEN)
+            .contentType(MediaType.APPLICATION_JSON)
+            .bodyValue(forbidden());
     }
 
     private Mono<ServerResponse> json(Object body) {
@@ -103,15 +129,10 @@ public class StudentCountEndpoint implements CustomEndpoint {
             .bodyValue(body);
     }
 
-    private static Mono<? extends Principal> authenticated(ServerRequest request) {
-        return request.principal()
-            .filter(principal -> !"anonymousUser".equals(principal.getName()));
-    }
-
     private static Map<String, Object> forbidden() {
         var map = new LinkedHashMap<String, Object>();
         map.put("accepted", false);
-        map.put("reason", "auth-required");
+        map.put("reason", "forbidden");
         return map;
     }
 

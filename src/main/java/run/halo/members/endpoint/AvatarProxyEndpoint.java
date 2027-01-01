@@ -84,18 +84,60 @@ public class AvatarProxyEndpoint implements CustomEndpoint {
         return GroupVersion.parseAPIVersion("api.plugin.halo.run/v1alpha1");
     }
 
+    /** 单 IP 每分钟最多代理 60 次头像：随机 query 绕缓存时也不至于被当成无限上游代理。 */
+    private static final int RATE_LIMIT_PER_MINUTE = 60;
+    private static final int MAX_RATE_KEYS = 2000;
+    private final java.util.Map<String, RateWindow> rateWindows = new ConcurrentHashMap<>();
+
+    private static final class RateWindow {
+        private long start = System.currentTimeMillis();
+        private int count;
+
+        synchronized boolean tryAcquire(int limit) {
+            long now = System.currentTimeMillis();
+            if (now - start >= 60_000L) {
+                start = now;
+                count = 0;
+            }
+            if (count >= limit) {
+                return false;
+            }
+            count++;
+            return true;
+        }
+    }
+
+    private boolean rateAllowed(String clientIp) {
+        if (rateWindows.size() > MAX_RATE_KEYS) {
+            long now = System.currentTimeMillis();
+            rateWindows.entrySet().removeIf(e -> e.getValue() == null
+                || now - e.getValue().start >= 60_000L);
+            if (rateWindows.size() > MAX_RATE_KEYS) {
+                rateWindows.keySet().stream().limit(rateWindows.size() - MAX_RATE_KEYS)
+                    .toList().forEach(rateWindows::remove);
+            }
+        }
+        return rateWindows.computeIfAbsent(clientIp, ignored -> new RateWindow())
+            .tryAcquire(RATE_LIMIT_PER_MINUTE);
+    }
+
     private Mono<ServerResponse> avatar(ServerRequest request) {
         URI target = AvatarProxyUrl.resolve(request.queryParam("url").orElse("")).orElse(null);
         if (target == null) {
             return ProblemResponses.problem(HttpStatus.BAD_REQUEST, "invalid-avatar-request",
                 "头像地址无效", "头像地址不在允许范围内");
         }
-        CachedAvatar cached = cache.get(target.toString());
+        if (!rateAllowed(run.halo.members.utils.RequestUtils.getClientIP(request))) {
+            return ProblemResponses.problem(HttpStatus.TOO_MANY_REQUESTS, "too-many-requests",
+                "请求过于频繁", "头像请求过于频繁，请稍后再试");
+        }
+        String cacheKey = run.halo.members.utils.AvatarProxyUrl.cacheKey(target);
+        CachedAvatar cached = cache.get(cacheKey);
         if (cached != null && cached.expiresAt() > System.currentTimeMillis()) {
             return respond(cached);
         }
         return fetch(target)
-            .doOnNext(avatar -> remember(target.toString(), avatar))
+            .doOnNext(avatar -> remember(cacheKey, avatar))
             .flatMap(this::respond)
             .onErrorResume(error -> {
                 log.warn("代理头像失败：{} - {}", target, error.getMessage());
@@ -106,7 +148,13 @@ public class AvatarProxyEndpoint implements CustomEndpoint {
 
     private void remember(String key, CachedAvatar avatar) {
         if (cache.size() >= MAX_CACHE_ENTRIES) {
-            cache.clear();
+            // 只淘汰最早过期的若干条，不整表 clear（清空会让缓存雪崩，全部请求落到上游）
+            cache.entrySet().stream()
+                .sorted(java.util.Comparator.comparingLong(e -> e.getValue().expiresAt()))
+                .limit(Math.max(1, cache.size() - MAX_CACHE_ENTRIES + 32))
+                .map(java.util.Map.Entry::getKey)
+                .toList()
+                .forEach(cache::remove);
         }
         cache.put(key, avatar);
     }
@@ -115,6 +163,7 @@ public class AvatarProxyEndpoint implements CustomEndpoint {
         return ServerResponse.ok()
             .contentType(MediaType.parseMediaType(avatar.contentType()))
             .header("Cache-Control", "public, max-age=86400")
+            .header("X-Content-Type-Options", "nosniff")
             .body(BodyInserters.fromValue(avatar.body()));
     }
 

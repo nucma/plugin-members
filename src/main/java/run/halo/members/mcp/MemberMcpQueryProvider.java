@@ -309,10 +309,8 @@ public class MemberMcpQueryProvider extends AbstractMemberMcpToolProvider {
                 }
                 var status = stringArg(args, "status");
                 var groupName = stringArg(args, "groupName");
-                if (status == null && groupName == null) {
-                    return exportMembers(null, format);
-                }
                 // 导出要求覆盖全部匹配记录：走流式索引查询，不再用分页 size 上限截断。
+                // 未给 names 且未给筛选条件时导出全部成员（旧实现传 null 会得到空名单只剩表头）。
                 return memberQueryService.streamMembers(status, groupName)
                     .map(member -> member.getMetadata().getName())
                     .collectList()

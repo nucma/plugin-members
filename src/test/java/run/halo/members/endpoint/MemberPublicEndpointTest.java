@@ -70,8 +70,8 @@ class MemberPublicEndpointTest {
     }
 
     @Test
-    @DisplayName("只有 QQ 号时公开视图也给出插件算好的手机/电脑兜底链接，但 spec.qq 仍脱敏为空")
-    void exposesFallbackContactLinksWithoutLeakingQqField() {
+    @DisplayName("只有 QQ 号时公开视图不再拼带 QQ 的兜底链接，避免匿名接口泄漏明文号码")
+    void omitsFallbackContactLinksWithoutLeakingQq() {
         MemberVo source = fullMember();
         source.getSpec().setQqFriendLink(null);
 
@@ -79,11 +79,9 @@ class MemberPublicEndpointTest {
 
         assertNull(publicMember.getSpec().getQq());
         assertNull(publicMember.getSpec().getQqFriendLink());
-        assertEquals(Boolean.TRUE, publicMember.getContactFallback());
-        org.junit.jupiter.api.Assertions.assertTrue(
-            publicMember.getContactMobileUrl().startsWith("https://nucma.cn/q/"));
-        org.junit.jupiter.api.Assertions.assertTrue(
-            publicMember.getContactPcUrl().startsWith("tencent://ntqq-open"));
+        assertEquals(Boolean.FALSE, publicMember.getContactFallback());
+        assertEquals("", publicMember.getContactMobileUrl());
+        assertEquals("", publicMember.getContactPcUrl());
     }
 
     @Test

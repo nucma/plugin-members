@@ -235,6 +235,10 @@ public class MemberFinderImpl implements MemberFinder {
             })
             .filter(member -> member.getSpec() != null
                 && "APPROVED".equals(member.getSpec().getStatus()))
+            // 索引查询中途报错时 onErrorResume 会重新订阅全表，已经发出的条目会被再发一遍，
+            // 这里按资源名去重，保证回退场景下结果不重复
+            .distinct(member -> member.getMetadata() != null
+                ? member.getMetadata().getName() : member)
             .map(MemberVo::from)
             .collectList();
     }

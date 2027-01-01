@@ -141,9 +141,19 @@ public class MemberEndpoint implements CustomEndpoint {
      * 创建图形验证码：challengeId 与图片一次性有效，提交时随表单回传，接口不依赖 Cookie。
      */
     private Mono<ServerResponse> issueCaptcha(ServerRequest request) {
+        // 图形码绑定用途：认领/撤回流程与申请流程校验时按各自用途比对，签发必须按调用方声明的用途，
+        // 否则认领/撤回拿到的码签发在 apply 用途下，校验永远不匹配（开启图码后永远失败）。
+        String requestedPurpose = request.queryParam("purpose")
+            .map(String::trim).orElse("");
+        String purpose = switch (requestedPurpose) {
+            case MemberCaptchaService.PURPOSE_CLAIM,
+                 MemberCaptchaService.PURPOSE_WITHDRAW,
+                 MemberCaptchaService.PURPOSE_QQ_RESOLVE -> requestedPurpose;
+            default -> MemberCaptchaService.PURPOSE_APPLY;
+        };
         return settingConfigMember.getBasicConfig()
             .flatMap(config -> performSecurityCheck(request, config)
-                .then(captchaService.issue(request, null, MemberCaptchaService.PURPOSE_APPLY))
+                .then(captchaService.issue(request, null, purpose))
                 .flatMap(result -> switch (result.status()) {
                     case ISSUED -> ServerResponse.ok()
                         .contentType(MediaType.APPLICATION_JSON)
@@ -270,12 +280,12 @@ public class MemberEndpoint implements CustomEndpoint {
                 "申请验证码请求无效", "QQ 号格式不正确");
         }
         String key = applyCodeKey(qq);
-        if (codeService.hasValidCode(key)) {
+        String code = codeService.generateCodeIfAbsent(key);
+        if (code == null) {
             return problem(HttpStatus.TOO_MANY_REQUESTS,
                 "https://halo.run/probs/request-not-permitted",
                 "请求过于频繁", "验证码已在 5 分钟内发送过，请查收邮件或稍后重试");
         }
-        String code = codeService.generateCode(key);
         return publishApplyCode(qq, email, code)
             .doOnError(error -> codeService.invalidate(key))
             .then(ServerResponse.ok().contentType(MediaType.APPLICATION_JSON)

@@ -105,6 +105,33 @@ public class VerificationCodeService {
     }
 
     /**
+     * 原子占位发码：仅当该 key 当前不存在有效验证码时才生成并写入。
+     *
+     * <p>原实现先用 {@link #hasValidCode} 检查再 {@link #generateCode} 写入，两个并发请求
+     * 会同时通过检查，导致同一邮箱收到两封验证码邮件。这里用 {@code compute} 在桶锁内
+     * 一步完成「判空 + 写入」，已存在有效码返回 {@code null}。
+     *
+     * @param email 邮箱地址（作为验证码的 key）
+     * @return 新生成的 6 位验证码；若已存在有效验证码则返回 {@code null}
+     */
+    public String generateCodeIfAbsent(String email) {
+        pruneIfNeeded();
+        String generated = generateRandomCode();
+        VerificationCodeEntry entry = new VerificationCodeEntry(generated, Instant.now());
+        VerificationCodeEntry previous = codeStore.compute(email, (key, existing) -> {
+            if (existing != null && !existing.isExpired()) {
+                return existing;
+            }
+            return entry;
+        });
+        if (previous != entry) {
+            return null;
+        }
+        log.info("验证码已生成并存储");
+        return generated;
+    }
+
+    /**
      * 检查是否有有效的验证码（未过期）
      * 
      * @param email 邮箱地址
@@ -140,14 +167,20 @@ public class VerificationCodeService {
         codeStore.entrySet().removeIf(entry -> entry.getValue().isExpired());
     }
 
-    /** 清理过期条目；仍超上限时整体清空最旧（防 key 膨胀）。 */
+    /** 清理过期条目；仍超上限时只淘汰最旧条目（不再整表 clear，避免把全部未过期验证码一起作废）。 */
     private void pruneIfNeeded() {
         if (codeStore.size() < MAX_TRACKED_EMAILS) {
             return;
         }
         cleanup();
-        if (codeStore.size() >= MAX_TRACKED_EMAILS) {
-            codeStore.clear();
+        int excess = codeStore.size() - (MAX_TRACKED_EMAILS - 1);
+        if (excess > 0) {
+            codeStore.entrySet().stream()
+                .sorted(java.util.Comparator.comparing(e -> e.getValue().getCreatedAt()))
+                .limit(excess)
+                .map(java.util.Map.Entry::getKey)
+                .toList()
+                .forEach(codeStore::remove);
         }
     }
 
@@ -181,6 +214,10 @@ public class VerificationCodeService {
 
         boolean isExpired() {
             return Instant.now().isAfter(createdAt.plus(CODE_EXPIRE_DURATION));
+        }
+
+        Instant getCreatedAt() {
+            return createdAt;
         }
     }
 }

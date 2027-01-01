@@ -98,16 +98,46 @@ public class MemberBatchServiceImpl implements MemberBatchService {
 
     @Override
     public Mono<BatchOperationResult> batchChangeGroup(List<String> memberNames, String groupName) {
-        if (groupName == null || groupName.isEmpty()) {
+        var requested = trimToNull(groupName);
+        if (requested == null) {
             return Mono.just(BatchOperationResult.failed(sizeOf(memberNames), "分组名称不能为空"));
         }
+        if (memberNames == null || memberNames.isEmpty()) {
+            return Mono.just(BatchOperationResult.failed(0, "成员列表为空"));
+        }
+        // 分组必须真实存在：支持传资源名或显示名，最终统一写资源名（与导入解析口径一致）。
+        // 分组不存在时直接失败，避免整批成员被写成谁也不认识的「伪分组」落进未分组。
+        return client.listAll(MemberGroup.class, new ListOptions(), ExtensionUtil.defaultSort())
+            .collectList()
+            .flatMap(groups -> {
+                String canonical = null;
+                for (MemberGroup group : groups) {
+                    String name = group.getMetadata() == null ? null : group.getMetadata().getName();
+                    if (name == null) {
+                        continue;
+                    }
+                    String display = group.getSpec() == null ? null
+                        : trimToNull(group.getSpec().getDisplayName());
+                    if (requested.equals(name) || (display != null && requested.equals(display))) {
+                        canonical = name;
+                        break;
+                    }
+                }
+                if (canonical == null) {
+                    return Mono.just(BatchOperationResult.failed(sizeOf(memberNames),
+                        "分组不存在：" + requested));
+                }
+                final String target = canonical;
+                log.info("批量修改分组: count={}, groupName={}", sizeOf(memberNames), target);
 
-        log.info("批量修改分组: count={}, groupName={}", sizeOf(memberNames), groupName);
-
-        return executeBatch(memberNames, "修改成员分组失败", member -> {
-            member.getSpec().setGroupName(groupName);
-            return client.update(member).thenReturn(true);
-        });
+                return executeBatch(memberNames, "修改成员分组失败", member -> {
+                    if (member.getSpec() == null) {
+                        return Mono.just(false);
+                    }
+                    member.getSpec().setGroupName(target);
+                    return client.update(member).thenReturn(true);
+                });
+            });
     }
 
     private Mono<BatchOperationResult> executeBatch(List<String> memberNames, String errorMessage,
@@ -290,13 +320,13 @@ public class MemberBatchServiceImpl implements MemberBatchService {
             for (var node : rootNode) {
                 index++;
                 Member.MemberSpec spec = new Member.MemberSpec();
-                if (node.has("displayName")) spec.setDisplayName(node.get("displayName").asText());
-                if (node.has("email")) spec.setEmail(node.get("email").asText());
-                if (node.has("school")) spec.setSchool(node.get("school").asText());
-                if (node.has("qq")) spec.setQq(node.get("qq").asText());
+                spec.setDisplayName(jsonText(node, "displayName"));
+                spec.setEmail(jsonText(node, "email"));
+                spec.setSchool(jsonText(node, "school"));
+                spec.setQq(jsonText(node, "qq"));
                 if (node.has("groupName")) {
-                    String groupName = node.get("groupName").asText("");
-                    if (!groupName.isBlank()) {
+                    String groupName = jsonText(node, "groupName");
+                    if (groupName != null && !groupName.isBlank()) {
                         spec.setGroupName(groupName.trim());
                     } else if (defaultGroup != null && !defaultGroup.isBlank()) {
                         spec.setGroupName(defaultGroup);
@@ -304,9 +334,9 @@ public class MemberBatchServiceImpl implements MemberBatchService {
                 } else if (defaultGroup != null && !defaultGroup.isBlank()) {
                     spec.setGroupName(defaultGroup);
                 }
-                if (node.has("qqFriendLink")) spec.setQqFriendLink(node.get("qqFriendLink").asText());
-                if (node.has("avatar")) spec.setAvatar(node.get("avatar").asText());
-                if (node.has("background")) spec.setBackground(node.get("background").asText());
+                spec.setQqFriendLink(jsonText(node, "qqFriendLink"));
+                spec.setAvatar(jsonText(node, "avatar"));
+                spec.setBackground(jsonText(node, "background"));
                 spec.setStatus("PENDING");
                 rows.add(new ImportRow(rowLabel(spec, index), spec));
             }
@@ -323,33 +353,29 @@ public class MemberBatchServiceImpl implements MemberBatchService {
 
         return Mono.fromCallable(() -> {
             requireImportSize(csvData);
-            String[] lines = sanitizeCsvText(csvData).split("\n");
-            if (lines.length < 2) {
+            // 按 RFC 4180 记录解析：引号内的换行属于同一字段，不能先按行切分（否则多行字段被拆坏）
+            List<List<String>> records = parseCsvRecords(sanitizeCsvText(csvData));
+            if (records.size() < 2) {
                 throw new IllegalArgumentException("CSV数据必须包含头部和至少一行数据");
             }
 
-            // 表头必须和数据行用同一套解析。数据行支持引号包裹，表头若直接 split(",")，
-            // 带引号的表头（Excel 另存 CSV 的常见形态）会解析成 "\"账号名称" 这种名字，
-            // 于是每一列都匹配不上，整批成员都是空 spec。
-            String[] rawHeaders = parseCsvLine(lines[0]);
-            List<String> headers = new ArrayList<>(rawHeaders.length);
-            for (String rawHeader : rawHeaders) {
+            List<String> headers = new ArrayList<>(records.get(0).size());
+            for (String rawHeader : records.get(0)) {
                 headers.add(stripBom(rawHeader).trim());
             }
 
             List<ImportRow> rows = new ArrayList<>();
-            for (int i = 1; i < lines.length; i++) {
-                String line = lines[i].trim();
-                if (line.isEmpty()) {
+            for (int i = 1; i < records.size(); i++) {
+                List<String> record = records.get(i);
+                if (record.size() == 1 && record.get(0).trim().isEmpty()) {
                     continue;
                 }
 
-                String[] parsed = parseCsvLine(line);
                 Member.MemberSpec spec = new Member.MemberSpec();
                 for (int j = 0; j < headers.size(); j++) {
                     // 列数不足按空值补齐。旧实现直接 continue 丢掉整行：
                     // 导 100 行只入库 90 行却报"全部成功"，用户无从发现。
-                    String value = j < parsed.length ? stripBom(parsed[j]).trim() : "";
+                    String value = j < record.size() ? stripBom(record.get(j)).trim() : "";
                     // 空单元格不写字段：写进去是空字符串，而「未填分组」的判定用的是
                     // groupName == null，空串会绕过默认分组变成「空名字分组」。
                     if (value.isEmpty()) {
@@ -465,19 +491,30 @@ public class MemberBatchServiceImpl implements MemberBatchService {
                 List<ImportRow> toCreate = new ArrayList<>();
                 int skipped = 0;
                 for (ImportRow row : candidates) {
-                    String key = dedupeKey(row.spec());
-                    if (key == null) {
+                    String qqKey = qqKey(row.spec());
+                    String emailKey = emailKey(row.spec());
+                    if (qqKey == null && emailKey == null) {
                         // 既无 QQ 也无邮箱，没有可靠的判重依据，只能照常入库
                         toCreate.add(row);
                         continue;
                     }
-                    if (index.containsKey(key)) {
-                        log.info("导入跳过重复成员: {} -> 已存在 {}", row.label(), index.get(key));
+                    // QQ 与邮箱任一命中即视为重复：旧实现有 QQ 时只查 QQ，
+                    // 邮箱与已存在成员相同也能再落一条，判定口径必须与两条索引一致。
+                    String existing = qqKey != null && index.containsKey(qqKey)
+                        ? index.get(qqKey)
+                        : emailKey != null ? index.get(emailKey) : null;
+                    if (existing != null) {
+                        log.info("导入跳过重复成员: {} -> 已存在 {}", row.label(), existing);
                         skipped++;
                         continue;
                     }
                     // 同一份文件里的重复行同样要挡掉，否则一次导入就能造出两条一样的记录
-                    index.put(key, row.label());
+                    if (qqKey != null) {
+                        index.put(qqKey, row.label());
+                    }
+                    if (emailKey != null) {
+                        index.put(emailKey, row.label());
+                    }
                     toCreate.add(row);
                 }
                 int skippedRows = skipped;
@@ -586,34 +623,40 @@ public class MemberBatchServiceImpl implements MemberBatchService {
             });
     }
 
-    private static String dedupeKey(Member.MemberSpec spec) {
+    private static String qqKey(Member.MemberSpec spec) {
         String qq = trimToNull(spec.getQq());
-        if (qq != null) {
-            return "qq:" + qq;
-        }
-        String email = trimToNull(spec.getEmail());
-        if (email != null) {
-            return "email:" + email.toLowerCase(Locale.ROOT);
-        }
-        return null;
+        return qq == null ? null : "qq:" + qq;
     }
 
-    /**
-     * 行级预校验：账号名称、QQ 号、邮箱三者全空才算无效行。
-     *
-     * <p>注意这里<b>不</b>要求标识必须含 ASCII 字符——中文名是常态，
-     * 资源名清洗后为空会由 {@link #generateMemberName} 兜底，不该因此拒收这一行。
-     *
-     * @return 失败原因，{@code null} 表示这一行可以入库
-     */
+    private static String emailKey(Member.MemberSpec spec) {
+        String email = trimToNull(spec.getEmail());
+        return email == null ? null : "email:" + email.toLowerCase(Locale.ROOT);
+    }
+
+    private static final java.util.regex.Pattern EMAIL_PATTERN =
+        java.util.regex.Pattern.compile("^[^@\\s,;]+@[^@\\s,;]+\\.[^@\\s,;]+$");
+
     private static String validateRow(Member.MemberSpec spec) {
         String displayName = trimToNull(spec.getDisplayName());
         String qq = trimToNull(spec.getQq());
         String email = trimToNull(spec.getEmail());
-        if (displayName == null && qq == null && email == null) {
-            return "缺少账号名称 / QQ 号 / 邮箱";
+        if (displayName == null) {
+            return "缺少账号名称";
+        }
+        if (email != null && !EMAIL_PATTERN.matcher(email).matches()) {
+            return "邮箱格式不正确";
         }
         return null;
+    }
+
+    /** JSON 字段取值：缺失或 JSON null 一律返回 null，避免 NullNode.asText() 变成字符串 "null"。 */
+    private static String jsonText(com.fasterxml.jackson.databind.JsonNode node, String field) {
+        var value = node.get(field);
+        if (value == null || value.isNull() || value.isMissingNode()) {
+            return null;
+        }
+        String text = value.asText();
+        return text == null || "null".equals(text) ? null : text;
     }
 
     /**
@@ -738,30 +781,60 @@ public class MemberBatchServiceImpl implements MemberBatchService {
         return value;
     }
 
-    private static String[] parseCsvLine(String line) {
-        List<String> values = new ArrayList<>();
-        StringBuilder current = new StringBuilder();
+    /** 解析完整 CSV 文本为记录列表（支持引号转义与引号内换行，兼容 CRLF / LF）。 */
+    private static List<List<String>> parseCsvRecords(String text) {
+        List<List<String>> records = new ArrayList<>();
+        List<String> row = new ArrayList<>();
+        var current = new StringBuilder();
         boolean inQuotes = false;
-
-        for (int i = 0; i < line.length(); i++) {
-            char c = line.charAt(i);
-            if (c == '"') {
-                if (inQuotes && i + 1 < line.length() && line.charAt(i + 1) == '"') {
-                    current.append('"');
-                    i++;
+        boolean any = false;
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (inQuotes) {
+                if (c == '"') {
+                    if (i + 1 < text.length() && text.charAt(i + 1) == '"') {
+                        current.append('"');
+                        i++;
+                    } else {
+                        inQuotes = false;
+                    }
                 } else {
-                    inQuotes = !inQuotes;
+                    current.append(c);
                 }
-            } else if (c == ',' && !inQuotes) {
-                values.add(current.toString());
-                current = new StringBuilder();
+                any = true;
+            } else if (c == '"') {
+                inQuotes = true;
+                any = true;
+            } else if (c == ',') {
+                row.add(current.toString());
+                current.setLength(0);
+                any = true;
+            } else if (c == '\r') {
+                // 忽略行尾 CR，兼容 CRLF
+            } else if (c == '\n') {
+                row.add(current.toString());
+                current.setLength(0);
+                records.add(row);
+                row = new ArrayList<>();
+                any = false;
             } else {
                 current.append(c);
+                any = true;
             }
         }
-        values.add(current.toString());
+        if (any || current.length() > 0 || !row.isEmpty()) {
+            row.add(current.toString());
+            records.add(row);
+        }
+        return records;
+    }
 
-        return values.toArray(new String[0]);
+    private static String[] parseCsvLine(String line) {
+        var records = parseCsvRecords(line == null ? "" : line);
+        if (records.isEmpty()) {
+            return new String[]{""};
+        }
+        return records.get(0).toArray(new String[0]);
     }
 
     /**
