@@ -1,6 +1,8 @@
 <script lang="ts" setup>
 import {
   permissionsErrorBannerOwner,
+  registerPermissionsErrorBanner,
+  unregisterPermissionsErrorBanner,
   useUiPermissions,
 } from "@/composables/use-ui-permissions";
 import { VButton } from "@halo-dev/components";
@@ -10,18 +12,10 @@ import { computed, onMounted, onUnmounted } from "vue";
 // 读取失败时显示错误提示与重试，而不是让管理入口静默消失（HALO-200）。
 const { isError, isLoading, refetch } = useUiPermissions();
 
-// 同页只渲染一条权限错误横幅：首个挂载的组件持有展示权，卸载后释放（HALO-251）
+// 同页只渲染一条权限错误横幅：首个挂载的组件持有展示权，卸载后自动移交给下一个挂载者（HALO-251）
 const owner = Symbol("UiPermissionsError");
-onMounted(() => {
-  if (permissionsErrorBannerOwner.value === null) {
-    permissionsErrorBannerOwner.value = owner;
-  }
-});
-onUnmounted(() => {
-  if (permissionsErrorBannerOwner.value === owner) {
-    permissionsErrorBannerOwner.value = null;
-  }
-});
+onMounted(() => registerPermissionsErrorBanner(owner));
+onUnmounted(() => unregisterPermissionsErrorBanner(owner));
 const shouldShow = computed(
   () => isError.value && permissionsErrorBannerOwner.value === owner,
 );

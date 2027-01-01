@@ -88,33 +88,44 @@ public final class AvatarProxyUrl {
         java.util.regex.Pattern.compile("^[A-Za-z0-9._~=-]{0,64}$");
 
     /**
-     * 规范化缓存键：主机小写 + 路径 + 语义头像参数（按名称排序）。
+     * 规范化缓存键：主机小写 + 路径 + 全部查询参数（按名称排序）。
      *
-     * <p>只保留真正决定图片内容的参数：既避免仅随机时间戳/_trace 不同导致串图（同一头像），
-     * 也避免任意非白名单随机参数生成无限个缓存键绕缓存或打满缓存（HALO-193/194）。</p>
+     * <p>未知参数或非常规取值会改变上游返回的图片，绝不能从缓存键里丢弃，
+     * 否则不同头像会串图（HALO-194）。这类请求由 {@link #cacheKey(URI)} 返回空，
+     * 调用方绕过缓存直接回源；单飞仍用 {@link #flightKey(URI)} 隔离。</p>
      */
-    public static String cacheKey(URI uri) {
+    public static String flightKey(URI uri) {
         StringBuilder key = new StringBuilder();
         String host = uri.getHost();
         key.append(host == null ? "" : host.toLowerCase(Locale.ROOT));
         key.append(uri.getPath() == null ? "" : uri.getPath());
         String query = uri.getRawQuery();
         if (query != null && !query.isBlank()) {
-            java.util.List<String> kept = new java.util.ArrayList<>();
+            java.util.List<String> parts = java.util.Arrays.asList(query.split("&"));
+            java.util.Collections.sort(parts);
+            key.append('?').append(String.join("&", parts));
+        }
+        return key.toString();
+    }
+
+    /**
+     * 可缓存的规范化键：仅当所有查询参数都在语义白名单且取值形态安全时返回；
+     * 只要出现未知参数或非常规值就返回 {@link Optional#empty()}，要求调用方绕过缓存，
+     * 避免「丢弃未知参数」导致不同头像复用同一缓存条目串图（HALO-194）。
+     */
+    public static Optional<String> cacheKey(URI uri) {
+        String query = uri.getRawQuery();
+        if (query != null && !query.isBlank()) {
             for (String part : query.split("&")) {
                 int eq = part.indexOf('=');
                 String name = eq < 0 ? part : part.substring(0, eq);
                 String value = eq < 0 ? "" : part.substring(eq + 1);
-                if (IMAGE_QUERY_KEYS.contains(name.toLowerCase(Locale.ROOT))
-                    && SAFE_VALUE.matcher(value).matches()) {
-                    kept.add(part);
+                if (!IMAGE_QUERY_KEYS.contains(name.toLowerCase(Locale.ROOT))
+                    || !SAFE_VALUE.matcher(value).matches()) {
+                    return Optional.empty();
                 }
             }
-            java.util.Collections.sort(kept);
-            if (!kept.isEmpty()) {
-                key.append('?').append(String.join("&", kept));
-            }
         }
-        return key.toString();
+        return Optional.of(flightKey(uri));
     }
 }

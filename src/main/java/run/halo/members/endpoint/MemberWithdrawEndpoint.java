@@ -246,6 +246,11 @@ public class MemberWithdrawEndpoint {
                 return NoticeOutcome.responseOnly(genericSentResponse());
             }
 
+            String key = verificationKey(identity);
+            // 已有有效码时直接复用且不扣额度，必须前置到额度检查之前（HALO-057）
+            if (codeService.hasValidCode(key)) {
+                return NoticeOutcome.responseOnly(genericSentResponse());
+            }
             // 成员级额度耗尽与「已发送」统一回通用成功文案：匿名调用方无法从状态码/文案
             // 区分成员是否存在、是否有邮箱或是否已发码（HALO-057）。
             if (!rateLimitService.isRequestAllowed("withdraw-code:" + identity,
@@ -253,9 +258,7 @@ public class MemberWithdrawEndpoint {
                 return NoticeOutcome.responseOnly(genericSentResponse());
             }
 
-            String key = verificationKey(identity);
-            // 已存在未失效的验证码时直接复用，不再重发：
-            // 否则刷新界面就能反复触发发信，把验证码接口变成向任意邮箱投递的入口
+            // 原子占位发码：并发下同一 key 只生成一个码，避免重复发信
             String code = codeService.generateCodeIfAbsent(key);
             if (code == null) {
                 return NoticeOutcome.responseOnly(genericSentResponse());
@@ -473,7 +476,7 @@ public class MemberWithdrawEndpoint {
         try {
             return settingConfigMember.getBasicConfig()
                 .timeout(NOTIFY_TIMEOUT)
-                .block();
+                .block(NOTIFY_TIMEOUT);
         } catch (RuntimeException error) {
             log.warn("下架配置读取超时，按「无通知」处理", error);
             return null;

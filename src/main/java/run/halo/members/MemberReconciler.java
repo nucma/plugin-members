@@ -62,6 +62,7 @@ public class MemberReconciler implements Reconciler<Reconciler.Request> {
     private final run.halo.app.notification.NotificationCenter notificationCenter;
     private final SettingConfigMember settingConfigMember;
     private final MemberFinderImpl memberFinder;
+    private final run.halo.members.service.NotificationOutboxStore outboxStore;
 
     @Override
     public Result reconcile(Request request) {
@@ -273,11 +274,10 @@ public class MemberReconciler implements Reconciler<Reconciler.Request> {
         PendingSubscription pending = new PendingSubscription(username, submitName == null ? "" : submitName);
         try {
             registerSubscription(pending);
-            SUBSCRIPTION_OUTBOX.remove(pending);
         } catch (Exception error) {
-            log.warn("注册管理员站内通知订阅失败，已入 outbox: {} -> {}: {}",
+            log.warn("注册管理员站内通知订阅失败，已入持久化 outbox: {} -> {}: {}",
                 username, submitName, error.toString());
-            enqueueOutbox(pending);
+            outboxStore.enqueueSubscription(pending.username(), pending.submitName());
         }
     }
 
@@ -307,32 +307,9 @@ public class MemberReconciler implements Reconciler<Reconciler.Request> {
     private record PendingSubscription(String username, String submitName) {
     }
 
-    /** 有界内存 outbox：订阅注册瞬时失败时保留待重试项，不阻塞当前成员审核（HALO-053）。 */
-    private static final java.util.Queue<PendingSubscription> SUBSCRIPTION_OUTBOX =
-        new java.util.concurrent.ConcurrentLinkedQueue<>();
-    private static final int MAX_OUTBOX = 200;
-
-    private static void enqueueOutbox(PendingSubscription pending) {
-        if (SUBSCRIPTION_OUTBOX.size() >= MAX_OUTBOX) {
-            SUBSCRIPTION_OUTBOX.poll();
-        }
-        SUBSCRIPTION_OUTBOX.offer(pending);
-    }
-
-    /** 由定时任务周期重试 outbox 中未成功的管理员站内订阅。 */
+    /** 由定时任务周期重试持久化 outbox 中未成功的管理员站内订阅与通知（HALO-053/244）。 */
     public void flushSubscriptionOutbox() {
-        PendingSubscription pending;
-        int remaining = MAX_OUTBOX;
-        while (remaining-- > 0 && (pending = SUBSCRIPTION_OUTBOX.poll()) != null) {
-            try {
-                registerSubscription(pending);
-            } catch (Exception error) {
-                log.warn("重试管理员站内通知订阅失败，稍后再试: {} -> {}: {}",
-                    pending.username(), pending.submitName(), error.toString());
-                enqueueOutbox(pending);
-                break;
-            }
-        }
+        outboxStore.flush();
     }
 
     /**

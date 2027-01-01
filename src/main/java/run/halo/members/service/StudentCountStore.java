@@ -76,7 +76,11 @@ public class StudentCountStore {
     }
 
     public record Snapshot(List<Entry> entries, long total, long previousTotal,
-                           String computedAt) {
+                           String computedAt, List<String> tombstones) {
+
+        public Snapshot(List<Entry> entries, long total, long previousTotal, String computedAt) {
+            this(entries, total, previousTotal, computedAt, List.of());
+        }
     }
 
     /**
@@ -105,10 +109,19 @@ public class StudentCountStore {
                     entries.add(MAPPER.treeToValue(item, Entry.class));
                 }
             }
+            var tombstones = new ArrayList<String>();
+            if (node.hasNonNull("tombstones") && node.get("tombstones").isArray()) {
+                for (var item : node.get("tombstones")) {
+                    if (item.isTextual() && !item.asText().isBlank()) {
+                        tombstones.add(normalize(item.asText()));
+                    }
+                }
+            }
             return new Snapshot(entries,
                 node.path("total").asLong(0),
                 node.path("previousTotal").asLong(0),
-                node.path("computedAt").asText(""));
+                node.path("computedAt").asText(""),
+                List.copyOf(tombstones));
         } catch (Exception e) {
             log.warn("[student-count] snapshot 解析失败，按拒绝覆盖处理: {}", e.getMessage());
             throw new IllegalStateException("在校生统计快照损坏，已暂停更新以保护已有数据", e);
@@ -137,7 +150,20 @@ public class StudentCountStore {
      */
     public Mono<Snapshot> save(List<Entry> entries, long total, long previousTotal,
                                String computedAt, java.util.Set<String> deletedSchools) {
-        return saveAttempt(entries, previousTotal, computedAt, deletedSchools, 0);
+        return saveAttempt(entries, previousTotal, computedAt, normalizeDeleted(deletedSchools), 0);
+    }
+
+    private static java.util.Set<String> normalizeDeleted(java.util.Set<String> deletedSchools) {
+        var result = new java.util.HashSet<String>();
+        if (deletedSchools != null) {
+            for (String school : deletedSchools) {
+                String key = normalize(school);
+                if (!key.isEmpty()) {
+                    result.add(key);
+                }
+            }
+        }
+        return result;
     }
 
     private Mono<Snapshot> saveAttempt(List<Entry> entries, long previousTotal,
@@ -146,13 +172,19 @@ public class StudentCountStore {
         final String stamp = computedAt == null ? "" : computedAt;
         return client.fetch(ConfigMap.class, NAME)
             .flatMap(existing -> {
-                var replaced = new Snapshot(List.copyOf(entries), sumOf(entries),
-                    previousTotal, stamp);
+                var current = parse(existing.getData() == null
+                    ? "" : existing.getData().getOrDefault("snapshot", ""));
+                var tombstones = unionTombstones(deletedSchools, current.tombstones());
+                var kept = withoutTombstones(entries, tombstones);
+                var replaced = new Snapshot(List.copyOf(kept), sumOf(kept),
+                    previousTotal, stamp, List.copyOf(tombstones));
                 existing.setData(payloadOf(replaced));
                 return client.update(existing).thenReturn(replaced);
             })
             .switchIfEmpty(Mono.defer(() -> {
-                var merged = new Snapshot(List.copyOf(entries), sumOf(entries), previousTotal, stamp);
+                var kept = withoutTombstones(entries, deletedSchools);
+                var merged = new Snapshot(List.copyOf(kept), sumOf(kept), previousTotal, stamp,
+                    List.copyOf(deletedSchools));
                 var cm = new ConfigMap();
                 var metadata = new Metadata();
                 metadata.setName(NAME);
@@ -165,12 +197,39 @@ public class StudentCountStore {
                     .then(client.fetch(ConfigMap.class, NAME)
                         .map(cm -> parse(cm.getData() == null ? "" : cm.getData().getOrDefault("snapshot", "")))
                         .flatMap(latest -> {
-                            var merged = mergeBySchool(entries, latest.entries(), deletedSchools);
-                            // previousTotal 取远端较新的值，避免用本地过期值覆盖动画基准（HALO-218）
-                            long previous = Math.max(latest.previousTotal(), Math.max(previousTotal, 0L));
-                            return saveAttempt(merged, previous, computedAt, deletedSchools, attempt + 1);
+                            var tombstones = unionTombstones(deletedSchools, latest.tombstones());
+                            var merged = mergeBySchool(entries, latest.entries(), tombstones);
+                            // previousTotal 取远端值，避免用本地过期值覆盖动画基准（HALO-218）
+                            long previous = latest.previousTotal() > 0
+                                ? latest.previousTotal() : previousTotal;
+                            return saveAttempt(merged, previous, computedAt, tombstones, attempt + 1);
                         }))
                 : Mono.error(error));
+    }
+
+    private static java.util.Set<String> unionTombstones(java.util.Set<String> deleted,
+                                                          List<String> stored) {
+        var result = new java.util.HashSet<String>();
+        if (deleted != null) {
+            result.addAll(deleted);
+        }
+        if (stored != null) {
+            for (String school : stored) {
+                String key = normalize(school);
+                if (!key.isEmpty()) {
+                    result.add(key);
+                }
+            }
+        }
+        return result;
+    }
+
+    private static List<Entry> withoutTombstones(List<Entry> entries,
+                                                 java.util.Set<String> tombstones) {
+        return entries.stream()
+            .filter(entry -> entry == null || entry.school() == null
+                || !tombstones.contains(normalize(entry.school())))
+            .toList();
     }
 
     public static List<Entry> mergeBySchool(List<Entry> local, List<Entry> remote) {
@@ -222,6 +281,8 @@ public class StudentCountStore {
         try {
             var payload = new LinkedHashMap<String, String>();
             payload.put("snapshot", MAPPER.writeValueAsString(snapshot));
+            // 墓碑独立字段便于运维与兼容旧快照（HALO-077/154/218）
+            payload.put("tombstones", MAPPER.writeValueAsString(snapshot.tombstones()));
             return payload;
         } catch (Exception e) {
             throw new IllegalStateException("序列化在校生统计快照失败", e);

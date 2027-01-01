@@ -132,8 +132,10 @@ public class CronMemberSubmitReconciler implements Reconciler<Reconciler.Request
             // 实现与注释一致，避免每 30 秒全量空转（HALO-216/253）
             int previousBackoff = status.getFailureBackoffSeconds() == null
                 ? 0 : Math.max(0, status.getFailureBackoffSeconds());
+            // 直接使用已存档位作为本轮退避（首次为 30s），再推进到下一档，
+            // 实际序列 30→60→120→240→300，不再跳档（HALO-253）
             int backoffSeconds = cleanResult.failed() > 0
-                ? backoffSeconds(previousBackoff) : 30;
+                ? (previousBackoff <= 0 ? BACKOFF_LADDER[0] : previousBackoff) : 30;
             int nextBackoff = cleanResult.failed() > 0
                 ? backoffSeconds(backoffSeconds) : 0;
             status.setFailureBackoffSeconds(nextBackoff);
@@ -236,7 +238,8 @@ public class CronMemberSubmitReconciler implements Reconciler<Reconciler.Request
                 }
             }
         }
-        return new CleanResult(cleaned, truncated, failed);
+        // 只要本轮有删除失败就必须按退避重入，不能因页不满而提前回归 cron 节奏（HALO-253）
+        return new CleanResult(cleaned, truncated || failed > 0, failed);
     }
 
     private record CleanResult(int cleaned, boolean truncated, int failed) {

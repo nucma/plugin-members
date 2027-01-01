@@ -148,8 +148,11 @@ public class MemberMcpQueryProvider extends AbstractMemberMcpToolProvider {
             .build();
     }
 
-    /** 单次 MCP 全量扫描上限：超限显式标记 truncated，避免无界 collectList（HALO-072）。 */
-    private static final int MAX_MCP_SCAN = 20_000;
+    /**
+     * 单次 MCP 扫描上限：固定上限使内存不随成员表大小线性增长，
+     * 超限显式标记 truncated 并提示缩小筛选范围（HALO-072）。
+     */
+    private static final int MAX_MCP_SCAN = 2_000;
 
     private McpToolDefinition getMemberTool() {
         return McpToolDefinition.builder()
@@ -321,13 +324,16 @@ public class MemberMcpQueryProvider extends AbstractMemberMcpToolProvider {
                 // 未给 names 且未给筛选条件时导出全部成员（旧实现传 null 会得到空名单只剩表头）。
                 return memberQueryService.streamMembers(status, groupName)
                     .map(member -> member.getMetadata().getName())
-                    // 导出全量也必须封顶，避免无界 collectList 驻留与超长响应（HALO-072）
-                    .take(run.halo.members.service.impl.MemberBatchServiceImpl.MAX_EXPORT_ITEMS)
+                    // 多取一条判定是否真截断：恰等于上限时 truncated=false（HALO-072/302）
+                    .take(run.halo.members.service.impl.MemberBatchServiceImpl.MAX_EXPORT_ITEMS + 1)
                     .collectList()
                     .doOnNext(all -> log.info("MCP export_member_data: format={} status={} group={} count={}",
                         format, status, groupName, all.size()))
-                    .flatMap(memberNames -> exportMembers(memberNames, format,
-                        memberNames.size() >= run.halo.members.service.impl.MemberBatchServiceImpl.MAX_EXPORT_ITEMS));
+                    .flatMap(all -> exportMembers(
+                        all.subList(0, Math.min(all.size(),
+                            run.halo.members.service.impl.MemberBatchServiceImpl.MAX_EXPORT_ITEMS)),
+                        format,
+                        all.size() > run.halo.members.service.impl.MemberBatchServiceImpl.MAX_EXPORT_ITEMS));
             }))
             .build();
     }
@@ -338,9 +344,11 @@ public class MemberMcpQueryProvider extends AbstractMemberMcpToolProvider {
 
     private Mono<McpToolResult> exportMembers(List<String> memberNames, String format,
         boolean truncated) {
-        var export = "json".equalsIgnoreCase(format)
-            ? memberBatchService.exportToJSON(memberNames)
-            : memberBatchService.exportToCSV(memberNames);
+        // 走单遍分片流式导出，避免先拼 8M 全文再二次取数（HALO-250）
+        var export = ("json".equalsIgnoreCase(format)
+            ? memberBatchService.exportToJSONChunks(memberNames)
+            : memberBatchService.exportToCSVChunks(memberNames))
+            .collect(java.util.stream.Collectors.joining());
         return export.map(data -> {
             var content = new java.util.LinkedHashMap<String, Object>();
             content.put("format", format);
@@ -558,10 +566,11 @@ public class MemberMcpQueryProvider extends AbstractMemberMcpToolProvider {
                 // query must not pre-filter on keyword or paginate. status/groupName 下推索引；
                 // 不再用 MAX_SIZE 分页，避免超过上限时静默丢结果。
                 return memberQueryService.streamMembers(status, groupName)
-                    .take(MAX_MCP_SCAN)
+                    .take(MAX_MCP_SCAN + 1)
                     .map(MemberVo::from)
                     .collectList()
-                    .map(all -> {
+                    .map(scanned -> {
+                        var all = scanned.subList(0, Math.min(scanned.size(), MAX_MCP_SCAN));
                         var matched = new ArrayList<>(all.stream()
                             .filter(member -> keyword == null
                                 || (fuzzy ? fuzzyKeywordMatch(member, keyword)
@@ -583,7 +592,7 @@ public class MemberMcpQueryProvider extends AbstractMemberMcpToolProvider {
                         content.put("page", page);
                         content.put("size", size);
                         content.put("total", total);
-                        content.put("truncated", all.size() >= MAX_MCP_SCAN);
+                        content.put("truncated", scanned.size() > MAX_MCP_SCAN);
                         content.put("items", items);
                         content.put("filters", Map.of(
                             "keyword", keyword == null ? "" : keyword,
@@ -818,10 +827,11 @@ public class MemberMcpQueryProvider extends AbstractMemberMcpToolProvider {
                 // 重复检测必须看全量，但没有可用作过滤的索引条件；用流式查询避免
                 // MAX_SIZE 分页在这类站点上静默截断（截断会让重复簇统计失真）。
                 return memberQueryService.streamMembers(null, null)
-                    .take(MAX_MCP_SCAN)
+                    .take(MAX_MCP_SCAN + 1)
                     .map(MemberVo::from)
                     .collectList()
-                    .map(members -> {
+                    .map(scanned -> {
+                        var members = scanned.subList(0, Math.min(scanned.size(), MAX_MCP_SCAN));
                         Map<String, List<MemberVo>> byValue = members.stream()
                             .filter(member -> {
                                 String value = MemberMcpAudit.duplicateValue(member, field);
@@ -849,7 +859,7 @@ public class MemberMcpQueryProvider extends AbstractMemberMcpToolProvider {
                         content.put("field", field);
                         content.put("minCount", minCount);
                         content.put("scannedMembers", members.size());
-                        content.put("truncated", members.size() >= MAX_MCP_SCAN);
+                        content.put("truncated", scanned.size() > MAX_MCP_SCAN);
                         content.put("clusterCount", clusters.size());
                         content.put("clusters", clusters);
                         return McpToolResult.success(content,
@@ -890,11 +900,13 @@ public class MemberMcpQueryProvider extends AbstractMemberMcpToolProvider {
                 }
                 final int limit = Math.clamp(intArg(args, "limit", 20), 1, 100);
                 return client.list(Member.class, member -> true, null)
-                    .take(MAX_MCP_SCAN)
+                    .take(MAX_MCP_SCAN + 1)
                     .collectList()
-                    .flatMap(members -> memberFinder.listAllGroups()
+                    .flatMap(scanned -> memberFinder.listAllGroups()
                         .collectList()
-                        .map(groups -> auditResult(members, groups, checks, limit)));
+                        .map(groups -> auditResult(
+                            scanned.subList(0, Math.min(scanned.size(), MAX_MCP_SCAN)),
+                            groups, checks, limit, scanned.size() > MAX_MCP_SCAN)));
             }))
             .build();
     }
@@ -955,7 +967,7 @@ public class MemberMcpQueryProvider extends AbstractMemberMcpToolProvider {
     }
 
     private McpToolResult auditResult(List<Member> members, List<MemberGroupVo> groups,
-        List<String> checks, int limit) {
+        List<String> checks, int limit, boolean truncated) {
         var groupNames = MemberMcpAudit.groupIdentifiers(groups);
         var reports = new ArrayList<Map<String, Object>>();
         long issueTotal = 0;
@@ -967,7 +979,7 @@ public class MemberMcpQueryProvider extends AbstractMemberMcpToolProvider {
 
         Map<String, Object> content = new LinkedHashMap<>();
         content.put("scanned", members.size());
-        content.put("truncated", members.size() >= MAX_MCP_SCAN);
+        content.put("truncated", truncated);
         content.put("issueTotal", issueTotal);
         content.put("healthy", issueTotal == 0);
         content.put("checks", reports);

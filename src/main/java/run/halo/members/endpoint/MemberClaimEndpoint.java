@@ -352,8 +352,8 @@ public class MemberClaimEndpoint implements CustomEndpoint {
                             .collectList()
                             .flatMap(matches -> {
                                 if (matches.size() != 1) {
-                                    // 0 条与多条同响应，避免探测成员存在/重复状态
-                                    return errorResponse(400, "验证码错误或已过期");
+                                    // 0 条与多条同响应，且与状态/占用冲突同文案，避免关闭邮箱码时枚举（HALO-217）
+                                    return errorResponse(409, "该成员暂不可认领，请联系管理员");
                                 }
                                 return handleClaimByQq(matches.get(0), body, qq, friendLink, config);
                             });
@@ -409,10 +409,13 @@ public class MemberClaimEndpoint implements CustomEndpoint {
                 return errorResponse(400, "验证码错误或已过期");
             }
         }
-        // 已公示成员在 autoApprove=false 时改资料/链接/头像不经复核不能直接公示（HALO-196/247）：
-        // 拟改字段全部写待审注解，管理员复核后才落库，公开视图绝不外泄。
-        boolean deferProfile = !config.isAutoApproveClaim() && changesProfile;
+        // 已公示成员在 autoApprove=false 时任何拟改（含仅改链接/头像）都必须复核后才生效（HALO-196/247）
+        boolean deferProfile = !config.isAutoApproveClaim();
         if (deferProfile) {
+            String profileError = validateClaimProfile(body.displayName(), body.school(), friendLink);
+            if (profileError != null) {
+                return errorResponse(400, profileError);
+            }
             storePendingProfileAndNotifyAdmin(member, body.displayName(), body.school(),
                 friendLink, AvatarUtils.defaultQqAvatar(spec.getQq()), config);
         } else {
@@ -503,6 +506,30 @@ public class MemberClaimEndpoint implements CustomEndpoint {
     public static final String CLAIM_PROFILE_PENDING_ANNOTATION =
         "member.plugin.halo.run/claim-profile-pending";
 
+    /** 待审资料入库前统一按公示字段口径校验，防止超长 school / 非法链接写入注解（HALO-062）。 */
+    private String validateClaimProfile(String displayName, String school, String qqFriendLink) {
+        if (displayName != null) {
+            String name = displayName.trim();
+            if (name.isEmpty() || name.length() > 100
+                || !securityService.isValidDisplayName(name, 100)) {
+                return "账号名称不合法（2-100 个字符，仅中英文/日韩文/数字/空格及常见标点）";
+            }
+        }
+        if (school != null) {
+            String value = school.trim();
+            if (!value.isEmpty() && !securityService.isValidSchoolName(value)) {
+                return "学校名称不合法";
+            }
+        }
+        if (qqFriendLink != null && !qqFriendLink.isBlank()) {
+            String linkError = validateFriendLink(qqFriendLink.trim());
+            if (linkError != null) {
+                return linkError;
+            }
+        }
+        return null;
+    }
+
     /**
      * 把认领拟改的昵称/学校/头像/QQ 链接全部写入待审注解，并向管理员投递站内通知；
      * 随本次 update 一起落库，复核通过前不直接改 spec、也不进公开白名单（HALO-196/247）。
@@ -535,10 +562,6 @@ public class MemberClaimEndpoint implements CustomEndpoint {
                 interest.setReasonType("admin-member-claim-profile");
                 interest.setExpression("props.memberName == '"
                     + member.getMetadata().getName().replace("'", "''") + "'");
-                run.halo.members.AsyncTaskRegistry.track(notificationCenter.subscribe(subscriber, interest)
-                    .timeout(java.time.Duration.ofSeconds(5))
-                    .subscribe(ignored -> {}, error -> log.warn("订阅认领资料待审通知失败: {}",
-                        error.toString())));
                 var attrs = new run.halo.app.notification.ReasonAttributes();
                 attrs.put("adminUsername", admin);
                 attrs.put("memberName", member.getMetadata().getName());
@@ -557,10 +580,14 @@ public class MemberClaimEndpoint implements CustomEndpoint {
                 spec.setSubject(subject);
                 spec.setAttributes(attrs);
                 reason.setSpec(spec);
-                run.halo.members.AsyncTaskRegistry.track(notificationCenter.notify(reason)
-                    .timeout(java.time.Duration.ofSeconds(5))
-                    .subscribe(ignored -> {}, error -> log.warn("认领资料待审管理员通知失败: {}",
-                        error.toString())));
+                // 先完成订阅再 notify，串行化避免订阅尚未生效导致管理员漏收通知（HALO-196/247）
+                run.halo.members.AsyncTaskRegistry.track(
+                    notificationCenter.subscribe(subscriber, interest)
+                        .timeout(java.time.Duration.ofSeconds(5))
+                        .then(notificationCenter.notify(reason))
+                        .timeout(java.time.Duration.ofSeconds(10))
+                        .subscribe(ignored -> {}, error -> log.warn("认领资料待审管理员通知失败: {}",
+                            error.toString())));
             }
             log.info("[AUDIT][CLAIM-PROFILE-PENDING] member={} proposed={}",
                 member.getMetadata().getName(), annotations.get(CLAIM_PROFILE_PENDING_ANNOTATION));
@@ -592,8 +619,12 @@ public class MemberClaimEndpoint implements CustomEndpoint {
             return errorResponse(409, "该成员资料待复核，请联系管理员");
         }
         // token 路径同样遵守审核开关（HALO-062）：未开自动通过时资料/链接/头像全部待审（HALO-196/247）
-        boolean deferProfile = !config.isAutoApproveClaim() && changesProfile;
+        boolean deferProfile = !config.isAutoApproveClaim();
         if (deferProfile) {
+            String profileError = validateClaimProfile(body.displayName(), body.school(), friendLink);
+            if (profileError != null) {
+                return errorResponse(400, profileError);
+            }
             storePendingProfileAndNotifyAdmin(member, body.displayName(), body.school(),
                 friendLink, AvatarUtils.defaultQqAvatar(spec.getQq()), config);
         } else {
@@ -667,8 +698,11 @@ public class MemberClaimEndpoint implements CustomEndpoint {
         var matches = client.list(Member.class,
                 member -> qq.equals(member.getSpec().getQq()),
                 null)
+            .take(2)
             .collectList()
-            .block();
+            // 必须带超时：请求跑在 boundedElastic 上，无界 block 会拖垮共享 worker 池（HALO-195）
+            .timeout(java.time.Duration.ofSeconds(10))
+            .block(java.time.Duration.ofSeconds(10));
         // 同一 QQ 存在多条成员记录时不能任取一条（HALO-062）：视为无效，需管理员清理
         if (matches == null || matches.size() != 1) {
             if (matches != null && matches.size() > 1) {

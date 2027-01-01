@@ -13,6 +13,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.HashMap;
 import java.util.Locale;
+import java.util.Optional;
 import java.util.Map;
 import java.util.Properties;
 import lombok.RequiredArgsConstructor;
@@ -38,13 +39,21 @@ import run.halo.app.infra.ExternalLinkProcessor;
 @RequiredArgsConstructor
 public class MemberDirectMailService {
 
+    /**
+     * 按 Halo 2.27.1 {@code DefaultNotifierConfigStore} 的规范约定读取邮件通知器配置：
+     * Secret 名 {@code notifier-setting-secret}、键 {@code <notifierName>.json}。
+     * 该 Store 未暴露在 compileOnly 的 halo api jar 中，因此通过公开
+     * {@link ReactiveExtensionClient} 读取同一 Secret，不再直连数据库或文件（HALO-086）。
+     */
     static final String SECRET_NAME = "notifier-setting-secret";
     static final String CONFIG_KEY = "default-email-notifier.json";
     static final String TEMPLATE_PREFIX = "template-";
 
-    // 总预算 12*2 + 2(退避) + 10(配置读取) = 36s，小于外层 block(40s)，不再超时后仍延迟投递（HALO-220）
-    private static final Duration SEND_TIMEOUT = Duration.ofSeconds(12);
-    private static final Duration SMTP_IO_TIMEOUT = Duration.ofSeconds(8);
+    // 统一总预算 20s：配置 4s + 单次 7s + 退避 1s + 重试 7s = 19s < 20s，小于所有调用方外层 22s/28s（HALO-220/195）
+    public static final Duration TOTAL_BUDGET = Duration.ofSeconds(20);
+    private static final Duration CONFIG_TIMEOUT = Duration.ofSeconds(4);
+    private static final Duration SEND_TIMEOUT = Duration.ofSeconds(7);
+    private static final Duration SMTP_IO_TIMEOUT = Duration.ofSeconds(6);
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
     /**
@@ -87,14 +96,14 @@ public class MemberDirectMailService {
         return Mono.zip(loadTemplate(reasonType), loadSmtp(),
                 settingConfigMember.getBasicConfig()
                     .timeout(Duration.ofSeconds(2))
-                    .onErrorResume(error -> Mono.empty())
-                    .defaultIfEmpty(null))
-            .timeout(Duration.ofSeconds(10))
+                    .map(Optional::of)
+                    .defaultIfEmpty(Optional.empty()))
+            .timeout(CONFIG_TIMEOUT)
             .flatMap(tuple -> {
                 var template = tuple.getT1().getSpec().getTemplate();
                 var smtp = tuple.getT2();
                 // 配置在响应式链里预取，渲染阶段纯内存组合，不再 blockOptional 占用事件循环（HALO-249）
-                Map<String, Object> vars = withBrandDefaults(attributes, tuple.getT3());
+                Map<String, Object> vars = withBrandDefaults(attributes, tuple.getT3().orElse(null));
                 String subject = sanitizeHeader(render(template.getTitle(), vars));
                 String html = render(template.getHtmlBody(), vars);
                 if (html == null || html.isBlank()) {
@@ -139,10 +148,12 @@ public class MemberDirectMailService {
                     .subscribeOn(Schedulers.boundedElastic())
                     .timeout(SEND_TIMEOUT)
                     // 仅对明确的「投递前」连接失败重试一次；超时/已提交投递绝不重试，避免 SMTP 已收信重复发（HALO-053/220）
-                    .retryWhen(reactor.util.retry.Retry.backoff(1, Duration.ofSeconds(2))
+                    .retryWhen(reactor.util.retry.Retry.backoff(1, Duration.ofSeconds(1))
                         .filter(MemberDirectMailService::isPreDeliveryFailure))
                     .then();
-            });
+            })
+            // 统一总预算：配置读取、渲染、SMTP 投递与重试全部受同一个 20s 上限约束（HALO-220）
+            .timeout(TOTAL_BUDGET);
     }
 
     /**
@@ -243,7 +254,7 @@ public class MemberDirectMailService {
      * 不依赖 Thymeleaf/OGNL——插件运行时缺 ognl jar 会让 TemplateEngine.process 抛
      * NoClassDefFoundError 并卡住发信（线上 502 的根因）。
      */
-    static String render(String template, Map<String, Object> attributes) {
+    public static String render(String template, Map<String, Object> attributes) {
         if (template == null) {
             return null;
         }
@@ -457,6 +468,7 @@ public class MemberDirectMailService {
         var trackedFactory = new TrackingSocketFactory(sockets, ssl);
         props.put("mail.smtp.socketFactory", trackedFactory);
         props.put("mail.smtp.socketFactory.fallback", "false");
+        props.put("mail.smtp.ssl.socketFactory", new TrackingSslSocketFactory(sockets));
         props.put("mail.smtp.auth", "true");
         props.put("mail.smtp.host", cfg.host());
         props.put("mail.smtp.port", String.valueOf(cfg.port()));
@@ -515,6 +527,12 @@ public class MemberDirectMailService {
             return socket;
         }
 
+        /** Angus/SMTP 实际调用无参 createSocket() 再 connect()：必须追踪该 socket（HALO-298）。 */
+        @Override
+        public java.net.Socket createSocket() throws java.io.IOException {
+            return track(delegate().createSocket());
+        }
+
         @Override
         public java.net.Socket createSocket(String host, int port) throws java.io.IOException {
             return track(delegate().createSocket(host, port));
@@ -537,6 +555,61 @@ public class MemberDirectMailService {
             return track(delegate().createSocket(host, port, localHost, localPort));
         }
 
+    }
+
+    /** 追踪 STARTTLS/SSL 包装后的 socket，确保超时能真正关闭底层连接（HALO-298）。 */
+    private static final class TrackingSslSocketFactory extends javax.net.ssl.SSLSocketFactory {
+        private final java.util.Queue<java.net.Socket> sockets;
+        private final javax.net.ssl.SSLSocketFactory delegate =
+            (javax.net.ssl.SSLSocketFactory) javax.net.ssl.SSLSocketFactory.getDefault();
+
+        TrackingSslSocketFactory(java.util.Queue<java.net.Socket> sockets) {
+            this.sockets = sockets;
+        }
+
+        private java.net.Socket track(java.net.Socket socket) {
+            sockets.add(socket);
+            return socket;
+        }
+
+        @Override
+        public String[] getDefaultCipherSuites() {
+            return delegate.getDefaultCipherSuites();
+        }
+
+        @Override
+        public String[] getSupportedCipherSuites() {
+            return delegate.getSupportedCipherSuites();
+        }
+
+        @Override
+        public java.net.Socket createSocket(java.net.Socket socket, String host, int port,
+            boolean autoClose) throws java.io.IOException {
+            return track(delegate.createSocket(socket, host, port, autoClose));
+        }
+
+        @Override
+        public java.net.Socket createSocket(String host, int port) throws java.io.IOException {
+            return track(delegate.createSocket(host, port));
+        }
+
+        @Override
+        public java.net.Socket createSocket(String host, int port,
+            java.net.InetAddress localHost, int localPort) throws java.io.IOException {
+            return track(delegate.createSocket(host, port, localHost, localPort));
+        }
+
+        @Override
+        public java.net.Socket createSocket(java.net.InetAddress host, int port)
+            throws java.io.IOException {
+            return track(delegate.createSocket(host, port));
+        }
+
+        @Override
+        public java.net.Socket createSocket(java.net.InetAddress host, int port,
+            java.net.InetAddress localHost, int localPort) throws java.io.IOException {
+            return track(delegate.createSocket(host, port, localHost, localPort));
+        }
     }
 
     private static String escapeHtml(String raw) {

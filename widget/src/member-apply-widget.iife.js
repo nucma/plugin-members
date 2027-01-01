@@ -2587,7 +2587,7 @@
     if (isRefresh) captchaInput.value = '';
     syncCaptchaMaxLength();
     setCaptchaHint('正在获取验证码…');
-    fetch(API_BASE + '/membersubmits/-/captcha', {
+    fetch(API_BASE + '/membersubmits/-/captcha?purpose=apply', {
       method: 'POST',
       credentials: 'omit',
       headers: { 'Accept': 'application/json' },
@@ -2601,7 +2601,7 @@
         if (captchaImage) captchaImage.src = data.image;
         showCaptchaRow(true);
         syncCaptchaMaxLength();
-        setCaptchaHint('');
+        setCaptchaHint((data && typeof data.warning === 'string') ? data.warning : '');
       })
       .catch(function(err) {
         captchaChallengeId = '';
@@ -2628,7 +2628,7 @@
     if (!verifyCaptchaImg || !verifyCaptchaRow) return;
     if (verifyCaptchaInput) verifyCaptchaInput.value = '';
     verifyCaptchaId = '';
-    fetch(API_BASE + '/membersubmits/-/captcha', {
+    fetch(API_BASE + '/membersubmits/-/captcha?purpose=apply', {
       method: 'POST',
       credentials: 'omit',
       headers: { 'Accept': 'application/json' },
@@ -2639,6 +2639,7 @@
         verifyCaptchaId = (data && data.challengeId) || '';
         verifyCaptchaImg.src = data.image;
         verifyCaptchaRow.hidden = false;
+        verifyMessage((data && typeof data.warning === 'string') ? data.warning : '');
       })
       .catch(function(err) {
         verifyMessage('图形验证码加载失败：' + err.message, 'error');

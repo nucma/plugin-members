@@ -74,4 +74,23 @@ class AvatarProxyUrlTest {
         assertTrue(AvatarProxyUrl.resolve("https://q1.qlogo.cn/g?" + "a".repeat(600)).isEmpty());
         assertTrue(AvatarProxyUrl.resolve("not a url").isEmpty());
     }
+
+    @Test
+    @DisplayName("未知参数或异常取值不进缓存，防止不同头像串图；单飞键保留全部参数")
+    void unknownParamsBypassCacheButIsolateFlight() {
+        var known = URI.create("https://q1.qlogo.cn/g?b=qq&nk=12345678&s=640");
+        var reordered = URI.create("https://q1.qlogo.cn/g?s=640&nk=12345678&b=qq");
+        assertEquals(AvatarProxyUrl.cacheKey(known), AvatarProxyUrl.cacheKey(reordered));
+        assertEquals(AvatarProxyUrl.flightKey(known), AvatarProxyUrl.flightKey(reordered));
+
+        var unknown = URI.create("https://q1.qlogo.cn/g?b=qq&nk=12345678&s=640&extra=1");
+        assertTrue(AvatarProxyUrl.cacheKey(unknown).isEmpty());
+        org.junit.jupiter.api.Assertions.assertNotEquals(
+            AvatarProxyUrl.flightKey(known), AvatarProxyUrl.flightKey(unknown));
+
+        var unsafe = URI.create("https://q1.qlogo.cn/g?b=qq&nk=12345678&s=640&spec=a/b");
+        assertTrue(AvatarProxyUrl.cacheKey(unsafe).isEmpty());
+        org.junit.jupiter.api.Assertions.assertNotEquals(
+            AvatarProxyUrl.flightKey(known), AvatarProxyUrl.flightKey(unsafe));
+    }
 }

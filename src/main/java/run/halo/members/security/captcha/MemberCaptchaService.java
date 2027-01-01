@@ -55,7 +55,7 @@ public class MemberCaptchaService {
         }
         var global = limiter.admitGlobal();
         if (!global.allowed()) {
-            limiter.refund(clientIp);
+            limiter.refund(clientIp, admission.windowStart());
             return Mono.just(IssueResult.rateLimited(global.retryAfterSeconds()));
         }
         return renderGate.execute(() -> {
@@ -65,8 +65,8 @@ public class MemberCaptchaService {
                 return IssueResult.issued(identifier, generated.png());
             })
             .doOnError(error -> {
-                limiter.refund(clientIp);
-                limiter.refundGlobal();
+                limiter.refund(clientIp, admission.windowStart());
+                limiter.refundGlobal(global.windowStart());
             })
             .onErrorResume(Exception.class,
                 error -> Mono.just(IssueResult.unavailable()));

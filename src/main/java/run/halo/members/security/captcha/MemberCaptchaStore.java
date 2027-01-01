@@ -30,6 +30,8 @@ public class MemberCaptchaStore {
     static final Duration CHALLENGE_TTL = Duration.ofMinutes(5);
     static final int MAX_CHALLENGES = 10_000;
     private static final int IDENTIFIER_BYTES = 24;
+    /** 满额淘汰只扫头部有限条目，耗时与总量无关（HALO-305）。 */
+    private static final int EVICTION_SCAN_LIMIT = 64;
 
     /** Insertion-ordered so capacity eviction can drop the oldest live challenge. */
     private final Map<String, Challenge> challenges = new LinkedHashMap<>();
@@ -57,27 +59,27 @@ public class MemberCaptchaStore {
     public synchronized String issue(String purpose, String clientIp, String answer,
         String previousIdentifier) {
         Instant now = clock.instant();
-        removeExpired(now);
+        evictExpiredHead(now);
         if (previousIdentifier != null) {
             challenges.remove(previousIdentifier);
         }
-        // 分片淘汰：容量满时优先淘汰同一 IP 的最旧挑战，只有本 IP 没有挑战时才动其他 IP，
-        // 避免单一来源灌满后把合法用户的挑战全部挤掉（HALO-060）。
+        // 头部有界淘汰：LinkedHashMap 按插入（=过期）顺序排列，只扫头部 64 条优先找同 IP 最旧挑战；
+        // 找不到就直接淘汰头部最旧条目，耗时与总量无关（HALO-060/305）。
         String ipKey = String.valueOf(clientIp);
         while (challenges.size() >= Math.max(1, capacity)) {
-            String oldestSameIp = null;
-            String oldestAny = null;
+            String victim = null;
+            int scanned = 0;
             for (var entry : challenges.entrySet()) {
-                if (oldestAny == null) {
-                    oldestAny = entry.getKey();
+                if (scanned++ >= EVICTION_SCAN_LIMIT) {
+                    break;
                 }
-                if (oldestSameIp == null && entry.getValue().clientIp().equals(ipKey)) {
-                    oldestSameIp = entry.getKey();
+                if (entry.getValue().clientIp().equals(ipKey)) {
+                    victim = entry.getKey();
+                    break;
                 }
             }
-            String victim = oldestSameIp != null ? oldestSameIp : oldestAny;
             if (victim == null) {
-                break;
+                victim = challenges.keySet().iterator().next();
             }
             challenges.remove(victim);
         }
@@ -133,8 +135,15 @@ public class MemberCaptchaStore {
         return challenges.size();
     }
 
-    private void removeExpired(Instant now) {
-        challenges.values().removeIf(challenge -> !now.isBefore(challenge.expiresAt()));
+    /** 所有挑战 TTL 相同，插入顺序即过期顺序，只需从头部移除过期项（O(过期数)）。 */
+    private void evictExpiredHead(Instant now) {
+        while (!challenges.isEmpty()) {
+            var first = challenges.entrySet().iterator().next();
+            if (now.isBefore(first.getValue().expiresAt())) {
+                break;
+            }
+            challenges.remove(first.getKey());
+        }
     }
 
     private record Challenge(String purpose, String clientIp, String normalizedAnswer,

@@ -32,23 +32,18 @@ public class MemberCaptchaRenderGate {
     }
 
     public <T> Mono<T> execute(Callable<T> rendering) {
-        return Mono.defer(() -> {
-            // 许可获取放进可取消的 Mono 链内：避免 tryAcquire 成功后、下游订阅前取消导致许可永久泄漏（HALO-088）。
-            var acquired = new java.util.concurrent.atomic.AtomicBoolean(false);
-            return Mono.fromCallable(() -> {
-                    if (!slots.tryAcquire()) {
-                        throw new BusyException();
-                    }
-                    acquired.set(true);
+        // 许可随 callable 真正结束才释放：取消 Mono 不会提前归还仍在后台运行的渲染许可（HALO-303）。
+        return Mono.defer(() -> Mono.fromCallable(() -> {
+                if (!slots.tryAcquire()) {
+                    throw new BusyException();
+                }
+                try {
                     return rendering.call();
-                })
-                .subscribeOn(scheduler)
-                .doFinally(signalType -> {
-                    if (acquired.get()) {
-                        slots.release();
-                    }
-                });
-        });
+                } finally {
+                    slots.release();
+                }
+            })
+            .subscribeOn(scheduler));
     }
 
     public static final class BusyException extends RuntimeException {

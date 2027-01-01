@@ -1,7 +1,9 @@
 package run.halo.members.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 class WebSearchClientTest {
@@ -97,6 +99,65 @@ class WebSearchClientTest {
             java.net.InetAddress.getByName("2001:0::80ff:fffe"))).isFalse();
         assertThat(WebSearchClient.isPublicAddress(
             java.net.InetAddress.getByName("2002:5db8:d822::1"))).isTrue();
+    }
+
+    @Test
+    @DisplayName("pin IP 后 SNI 与证书域名校验生效，证书域名不符时连接被拒（HALO-056）")
+    void tlsHostnameMismatchIsRejectedWithPinnedAddress() throws Exception {
+        var ks = java.security.KeyStore.getInstance("PKCS12");
+        try (var in = getClass().getClassLoader().getResourceAsStream("tls-mismatch.p12")) {
+            assertThat(in).isNotNull();
+            ks.load(in, "changeit".toCharArray());
+        }
+        var kmf = javax.net.ssl.KeyManagerFactory.getInstance(
+            javax.net.ssl.KeyManagerFactory.getDefaultAlgorithm());
+        kmf.init(ks, "changeit".toCharArray());
+        var serverCtx = javax.net.ssl.SSLContext.getInstance("TLS");
+        serverCtx.init(kmf.getKeyManagers(), null, null);
+
+        // 客户端信任自签证书，仅校验「证书域名与 SNI 主机名是否一致」
+        var trustAll = new javax.net.ssl.X509TrustManager() {
+            @Override
+            public void checkClientTrusted(java.security.cert.X509Certificate[] chain, String authType) {
+            }
+
+            @Override
+            public void checkServerTrusted(java.security.cert.X509Certificate[] chain, String authType) {
+            }
+
+            @Override
+            public java.security.cert.X509Certificate[] getAcceptedIssuers() {
+                return new java.security.cert.X509Certificate[0];
+            }
+        };
+        var clientCtx = javax.net.ssl.SSLContext.getInstance("TLS");
+        clientCtx.init(null, new javax.net.ssl.TrustManager[] {trustAll}, null);
+
+        try (var server = (javax.net.ssl.SSLServerSocket) serverCtx.getServerSocketFactory()
+            .createServerSocket(0)) {
+            int port = server.getLocalPort();
+            var serverTask = java.util.concurrent.CompletableFuture.runAsync(() -> {
+                try (var accepted = (javax.net.ssl.SSLSocket) server.accept()) {
+                    accepted.startHandshake();
+                } catch (Exception ignored) {
+                    // 客户端按预期拒绝握手
+                }
+            });
+            // 与 pinnedAddress 一致：连接固定 IP 127.0.0.1，但 SNI/证书校验用原始域名 right.example
+            var pinned = WebSearchClient.pinnedAddress("right.example",
+                java.net.InetAddress.getByName("127.0.0.1"), port);
+            try (var socket = (javax.net.ssl.SSLSocket) clientCtx.getSocketFactory().createSocket()) {
+                var params = socket.getSSLParameters();
+                params.setServerNames(java.util.List.of(
+                    new javax.net.ssl.SNIHostName(pinned.getHostString())));
+                params.setEndpointIdentificationAlgorithm("HTTPS");
+                socket.setSSLParameters(params);
+                socket.connect(pinned);
+                assertThatThrownBy(socket::startHandshake)
+                    .isInstanceOf(javax.net.ssl.SSLHandshakeException.class);
+            }
+            serverTask.get(5, java.util.concurrent.TimeUnit.SECONDS);
+        }
     }
 
     @Test

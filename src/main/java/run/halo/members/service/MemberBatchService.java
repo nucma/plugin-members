@@ -63,6 +63,9 @@ public interface MemberBatchService {
 
     /** 响应发出前逐条预检导出内容（不拼全文），缺失/空 spec/超限均抛错以便映射 400/413。 */
     reactor.core.publisher.Mono<Void> precheckExport(List<String> memberNames, boolean json);
+
+    /** 发射预检缓存的分片，避免预检与发射双取数竞态（HALO-219/250）。 */
+    reactor.core.publisher.Flux<String> cachedExportChunks(List<String> memberNames, boolean json);
     
     /**
      * 批量导入成员（从JSON数据）

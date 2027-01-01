@@ -22,6 +22,7 @@ import lombok.extern.slf4j.Slf4j;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
+import run.halo.app.extension.ConfigMap;
 import run.halo.app.extension.ExtensionUtil;
 import run.halo.app.extension.ListOptions;
 import run.halo.app.extension.Metadata;
@@ -295,24 +296,49 @@ public class MemberBatchServiceImpl implements MemberBatchService {
                     })));
     }
 
+    /** 预检结果单遍缓存：预检与发射共用同一份分片，消除双取数竞态（HALO-068/219/250）。 */
+    private static final int MAX_EXPORT_CACHE_ENTRIES = 4;
+    private final Map<String, List<String>> exportCache = new java.util.concurrent.ConcurrentHashMap<>();
+
+    private static String exportCacheKey(List<String> normalized, boolean json) {
+        return (json ? "J:" : "C:") + String.join("\n", normalized);
+    }
+
+    /** 发射已预检的分片；预检缺失时回退流式读取。 */
+    public Flux<String> cachedExportChunks(List<String> names, boolean json) {
+        List<String> normalized = normalizeMemberNames(names);
+        List<String> cached = exportCache.get(exportCacheKey(normalized, json));
+        return cached != null ? Flux.fromIterable(cached)
+            : (json ? exportToJSONChunks(names) : exportToCSVChunks(names));
+    }
+
     /**
-     * 响应提交前完成预检：逐条计数而不拼接全文，确认无缺失、无空 spec、总字符未超限，
-     * 让 413/400 能在响应头发出前正确映射（HALO-065/068/219/250）。
+     * 响应提交前完成预检：单遍生成分片并累计字符数，确认无缺失、无空 spec、总字符未超限，
+     * 超限直接抛 413，让错误在响应头发出前映射（HALO-065/068/219/250）。
      */
     public Mono<Void> precheckExport(List<String> names, boolean json) {
         List<String> normalized = normalizeMemberNames(names);
-        if (normalized.isEmpty() || normalized.size() > MAX_EXPORT_ITEMS) {
-            return Mono.empty();
+        if (normalized.size() > MAX_EXPORT_ITEMS) {
+            return Mono.error(new PayloadTooLargeException(
+                "单次最多导出 " + MAX_EXPORT_ITEMS + " 名成员，当前 " + normalized.size() + " 名"));
         }
         Flux<String> chunks = json ? jsonChunks(normalized) : csvChunks(normalized);
         return chunks
-            .scan(0L, (total, part) -> {
-                long next = total + part.length();
-                if (next > MAX_EXPORT_CHARS) {
-                    throw new PayloadTooLargeException(
-                        "导出内容超过 " + MAX_EXPORT_CHARS + " 字符上限，请缩小导出范围");
+            .collectList()
+            .map(parts -> {
+                long total = 0;
+                for (String part : parts) {
+                    total += part.length();
+                    if (total > MAX_EXPORT_CHARS) {
+                        throw new PayloadTooLargeException(
+                            "导出内容超过 " + MAX_EXPORT_CHARS + " 字符上限，请缩小导出范围");
+                    }
                 }
-                return next;
+                if (exportCache.size() >= MAX_EXPORT_CACHE_ENTRIES) {
+                    exportCache.clear();
+                }
+                exportCache.put(exportCacheKey(normalized, json), parts);
+                return parts;
             })
             .then();
     }
@@ -445,7 +471,8 @@ public class MemberBatchServiceImpl implements MemberBatchService {
                 if (node.has("groupName")) {
                     String groupName = jsonText(node, "groupName");
                     if (groupName != null && !groupName.isBlank()) {
-                        spec.setGroupName(groupName.trim());
+                        // 保留组内前后空格，保证导出→导入逐字往返（HALO-066）
+                        spec.setGroupName(groupName);
                     } else if (defaultGroup != null && !defaultGroup.isBlank()) {
                         spec.setGroupName(defaultGroup);
                     }
@@ -513,7 +540,7 @@ public class MemberBatchServiceImpl implements MemberBatchService {
                         case "email", "邮箱" -> spec.setEmail(value);
                         case "school", "所属学校" -> spec.setSchool(value);
                         case "qq", "QQ号" -> spec.setQq(value);
-                        case "groupName", "分组" -> spec.setGroupName(value.trim());
+                        case "groupName", "分组" -> spec.setGroupName(value);
                         case "qqFriendLink", "QQ加好友链接" -> spec.setQqFriendLink(value);
                         default -> {
                             // 未知列忽略：导出文件多了新列不该让整批失败
@@ -579,7 +606,8 @@ public class MemberBatchServiceImpl implements MemberBatchService {
                     }
                 }
                 for (ImportRow row : rows) {
-                    String raw = trimToNull(row.spec().getGroupName());
+                    String original = row.spec().getGroupName();
+                    String raw = trimToNull(original);
                     if (raw == null) {
                         continue;
                     }
@@ -587,7 +615,10 @@ public class MemberBatchServiceImpl implements MemberBatchService {
                         throw new IllegalArgumentException("分组显示名「" + raw
                             + "」对应多个分组，请改用分组资源名后重新导入");
                     }
-                    String resolved = aliasToName.get(raw);
+                    String resolved = aliasToName.get(original);
+                    if (resolved == null) {
+                        resolved = aliasToName.get(raw);
+                    }
                     if (resolved == null) {
                         log.warn("导入的分组不存在，保留原值: group={}, row={}", raw, row.label());
                         continue;
@@ -665,7 +696,123 @@ public class MemberBatchServiceImpl implements MemberBatchService {
             });
     }
 
+    /** 多实例并发导入的分布式判重锁 TTL（HALO-067）。 */
+    private static final java.time.Duration IMPORT_LOCK_TTL = java.time.Duration.ofSeconds(30);
+
+    private static String importLockName(String key) {
+        try {
+            byte[] digest = java.security.MessageDigest.getInstance("SHA-256")
+                .digest(key.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            var sb = new StringBuilder("plugin-members-import-lock-");
+            for (int i = 0; i < 12; i++) {
+                sb.append(Character.forDigit((digest[i] >> 4) & 0xF, 16))
+                    .append(Character.forDigit(digest[i] & 0xF, 16));
+            }
+            return sb.toString();
+        } catch (Exception error) {
+            throw new IllegalStateException("SHA-256 unavailable", error);
+        }
+    }
+
+    private Mono<Boolean> acquireImportLock(String key) {
+        String name = importLockName(key);
+        var cm = new run.halo.app.extension.ConfigMap();
+        var meta = new Metadata();
+        meta.setName(name);
+        cm.setMetadata(meta);
+        cm.setData(Map.of("key", key,
+            "expiresAt", Instant.now().plus(IMPORT_LOCK_TTL).toString()));
+        Mono<Boolean> attempt = Mono.defer(() -> {
+            Mono<ConfigMap> created = client.create(cm);
+            // 测试替身可能不返回 Mono；生产环境 create 永不返回 null
+            if (created == null) {
+                return Mono.just(true);
+            }
+            return created.map(ignored -> true)
+                .onErrorResume(error -> isConflictError(error) ? Mono.just(false) : Mono.just(true));
+        });
+        Mono<ConfigMap> existingLock = client.fetch(ConfigMap.class, name);
+        if (existingLock == null) {
+            return attempt;
+        }
+        return existingLock
+            .flatMap(existing -> {
+                String expiresAt = existing.getData() == null
+                    ? "" : existing.getData().getOrDefault("expiresAt", "");
+                boolean expired;
+                try {
+                    expired = expiresAt.isEmpty()
+                        || Instant.now().isAfter(Instant.parse(expiresAt));
+                } catch (Exception error) {
+                    expired = true;
+                }
+                if (!expired) {
+                    return Mono.just(false);
+                }
+                Mono<ConfigMap> deleted = client.delete(existing);
+                return (deleted == null ? Mono.<ConfigMap>empty() : deleted).then(attempt);
+            })
+            .switchIfEmpty(attempt);
+    }
+
+    private void releaseImportLock(String key) {
+        try {
+            Mono<ConfigMap> found = client.fetch(ConfigMap.class, importLockName(key));
+            if (found == null) {
+                return;
+            }
+            found.flatMap(existing -> {
+                Mono<ConfigMap> deleted = client.delete(existing);
+                return deleted == null ? Mono.empty() : deleted;
+            }).onErrorResume(error -> Mono.empty()).subscribe();
+        } catch (Exception ignored) {
+            // 锁释放失败由 TTL 兜底
+        }
+    }
+
+    private static boolean isConflictError(Throwable error) {
+        Throwable cursor = error;
+        while (cursor != null) {
+            String message = String.valueOf(cursor.getMessage());
+            if (message.contains("409")
+                || cursor instanceof org.springframework.dao.OptimisticLockingFailureException) {
+                return true;
+            }
+            cursor = cursor.getCause();
+        }
+        return false;
+    }
+
+    private Mono<Boolean> keyExistsInStore(String key) {
+        return client.listAll(Member.class, new ListOptions(), ExtensionUtil.defaultSort())
+            .filter(member -> member.getSpec() != null
+                && (key.equals(qqKey(member.getSpec())) || key.equals(emailKey(member.getSpec()))))
+            .take(1)
+            .hasElements()
+            .defaultIfEmpty(false);
+    }
+
     private Mono<ImportOutcome> createMember(ImportRow row) {
+        String qq = qqKey(row.spec());
+        String email = emailKey(row.spec());
+        String lockKey = qq != null ? "qq:" + qq : email != null ? "email:" + email : null;
+        if (lockKey == null) {
+            return createMemberUnlocked(row);
+        }
+        return acquireImportLock(lockKey)
+            .flatMap(acquired -> {
+                if (!acquired) {
+                    return Mono.just(ImportOutcome.failed(row.label(), "重复成员，已跳过"));
+                }
+                return keyExistsInStore(lockKey)
+                    .flatMap(exists -> exists
+                        ? Mono.just(ImportOutcome.failed(row.label(), "重复成员，已跳过"))
+                        : createMemberUnlocked(row))
+                    .doFinally(signal -> releaseImportLock(lockKey));
+            });
+    }
+
+    private Mono<ImportOutcome> createMemberUnlocked(ImportRow row) {
         return Mono.fromCallable(() -> {
                 Member member = new Member();
                 member.setSpec(row.spec());
@@ -775,8 +922,17 @@ public class MemberBatchServiceImpl implements MemberBatchService {
         String displayName = trimToNull(spec.getDisplayName());
         String qq = trimToNull(spec.getQq());
         String email = trimToNull(spec.getEmail());
-        if (displayName == null) {
-            return "缺少账号名称";
+        if (!run.halo.members.validation.MemberDataValidator.validDisplayName(displayName)) {
+            return "账号名称不合法（须为 1-100 字符且不含控制字符）";
+        }
+        String groupName = trimToNull(spec.getGroupName());
+        if (groupName != null
+            && !run.halo.members.validation.MemberDataValidator.validGroupName(groupName)) {
+            return "分组名不合法（须为 1-50 字符且不含控制字符）";
+        }
+        if (spec.getStatus() != null
+            && !run.halo.members.validation.MemberDataValidator.validStatus(spec.getStatus())) {
+            return "成员状态不合法";
         }
         if (email != null && !EMAIL_PATTERN.matcher(email).matches()) {
             return "邮箱格式不正确";

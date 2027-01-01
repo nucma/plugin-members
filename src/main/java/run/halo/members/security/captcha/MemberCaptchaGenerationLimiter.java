@@ -54,15 +54,15 @@ public class MemberCaptchaGenerationLimiter {
         if (current == null) {
             makeRoom(now);
             windows.put(remoteAddress, new Window(now, 1));
-            return Admission.allowedAdmission();
+            return Admission.allowedAdmission(now);
         }
         if (current.count() < MAX_IMAGES_PER_WINDOW) {
             windows.put(remoteAddress, new Window(current.startedAt(), current.count() + 1));
-            return Admission.allowedAdmission();
+            return Admission.allowedAdmission(current.startedAt());
         }
         Duration remaining = Duration.between(now, current.startedAt().plus(WINDOW));
         long retryAfter = remaining.getSeconds() + (remaining.getNano() == 0 ? 0 : 1);
-        return Admission.rejected(Math.max(1, retryAfter));
+        return Admission.rejected(Math.max(1, retryAfter), current.startedAt());
     }
 
     /** 全站发码速率：超过 MAX_GLOBAL_IMAGES_PER_WINDOW 后统一限流。 */
@@ -73,21 +73,21 @@ public class MemberCaptchaGenerationLimiter {
         }
         if (globalWindow == null) {
             globalWindow = new Window(now, 1);
-            return Admission.allowedAdmission();
+            return Admission.allowedAdmission(now);
         }
         if (globalWindow.count() < MAX_GLOBAL_IMAGES_PER_WINDOW) {
             globalWindow = new Window(globalWindow.startedAt(), globalWindow.count() + 1);
-            return Admission.allowedAdmission();
+            return Admission.allowedAdmission(globalWindow.startedAt());
         }
         Duration remaining = Duration.between(now, globalWindow.startedAt().plus(WINDOW));
         long retryAfter = remaining.getSeconds() + (remaining.getNano() == 0 ? 0 : 1);
-        return Admission.rejected(Math.max(1, retryAfter));
+        return Admission.rejected(Math.max(1, retryAfter), globalWindow.startedAt());
     }
 
-    /** 渲染失败/全局限流时退还本次预扣额度，确保额度只在渲染与签发成功后才真正消耗（HALO-060）。 */
-    synchronized void refund(String remoteAddress) {
+    /** 渲染失败/全局限流时退还本次预扣额度；仅在同一窗口才退，避免跨窗口退错额度（HALO-303）。 */
+    synchronized void refund(String remoteAddress, Instant windowStart) {
         Window current = windows.get(remoteAddress);
-        if (current == null || current.count() <= 0) {
+        if (current == null || current.count() <= 0 || !current.startedAt().equals(windowStart)) {
             return;
         }
         if (current.count() == 1) {
@@ -97,8 +97,9 @@ public class MemberCaptchaGenerationLimiter {
         }
     }
 
-    synchronized void refundGlobal() {
-        if (globalWindow == null || globalWindow.count() <= 0) {
+    synchronized void refundGlobal(Instant windowStart) {
+        if (globalWindow == null || globalWindow.count() <= 0
+            || !globalWindow.startedAt().equals(windowStart)) {
             return;
         }
         if (globalWindow.count() == 1) {
@@ -133,14 +134,14 @@ public class MemberCaptchaGenerationLimiter {
     private record Window(Instant startedAt, int count) {
     }
 
-    public record Admission(boolean allowed, long retryAfterSeconds) {
+    public record Admission(boolean allowed, long retryAfterSeconds, Instant windowStart) {
 
-        private static Admission allowedAdmission() {
-            return new Admission(true, 0);
+        private static Admission allowedAdmission(Instant windowStart) {
+            return new Admission(true, 0, windowStart);
         }
 
-        private static Admission rejected(long retryAfterSeconds) {
-            return new Admission(false, retryAfterSeconds);
+        private static Admission rejected(long retryAfterSeconds, Instant windowStart) {
+            return new Admission(false, retryAfterSeconds, windowStart);
         }
     }
 }

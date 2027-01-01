@@ -84,8 +84,8 @@ public class AvatarProxyEndpoint implements CustomEndpoint {
         return GroupVersion.parseAPIVersion("api.plugin.halo.run/v1alpha1");
     }
 
-    /** 单 IP 回源上限提高到 300/分，配合单飞合并与上游并发上限，NAT 出口冷缓存成员墙不再误伤（HALO-193）。 */
-    private static final int RATE_LIMIT_PER_MINUTE = 300;
+    /** 单 IP 回源上限提高到 1200/分，真正的上游压力由 16 并发闸门与单飞合并兜底，NAT 冷缓存成员墙不再误伤（HALO-193）。 */
+    private static final int RATE_LIMIT_PER_MINUTE = 1200;
     private static final int MAX_RATE_KEYS = 4000;
     private final java.util.Map<String, RateWindow> rateWindows = new ConcurrentHashMap<>();
 
@@ -120,19 +120,18 @@ public class AvatarProxyEndpoint implements CustomEndpoint {
     /**
      * 限流只针对回源（缓存未命中）请求：成员墙一屏几十个头像、NAT 共用出口时，
      * 缓存命中也计数会把正常浏览打成 429（HALO-193）。缓存命中的响应由本地缓存直接返回，
-     * 不会放大上游请求。表满时只清理已过期窗口，绝不淘汰他人活跃窗口来给自己腾位置（HALO-193）；
-     * 活跃窗口确实占满时按 fail-closed 拒绝，避免内存无界或重置别人的限流计数。
+     * 不会放大上游请求。表满时优先清理过期窗口；活跃窗口确实占满时降级为共享溢出桶
+     * （仍受全局 16 并发闸门约束），而不是拒绝新 IP（HALO-193）。
      */
     private boolean rateAllowed(String clientIp) {
         if (!rateWindows.containsKey(clientIp) && rateWindows.size() >= MAX_RATE_KEYS) {
             long now = System.currentTimeMillis();
             rateWindows.entrySet().removeIf(e ->
                 e.getValue() == null || now - e.getValue().start() >= 60_000L);
-            if (rateWindows.size() >= MAX_RATE_KEYS) {
-                return false;
-            }
         }
-        return rateWindows.computeIfAbsent(clientIp, ignored -> new RateWindow())
+        String key = !rateWindows.containsKey(clientIp) && rateWindows.size() >= MAX_RATE_KEYS
+            ? "__overflow__" : clientIp;
+        return rateWindows.computeIfAbsent(key, ignored -> new RateWindow())
             .tryAcquire(RATE_LIMIT_PER_MINUTE);
     }
 
@@ -162,19 +161,26 @@ public class AvatarProxyEndpoint implements CustomEndpoint {
             return ProblemResponses.problem(HttpStatus.BAD_REQUEST, "invalid-avatar-request",
                 "头像地址无效", "头像地址不在允许范围内");
         }
-        String cacheKey = AvatarProxyUrl.cacheKey(target);
-        CachedAvatar cached = cache.get(cacheKey);
-        if (cached != null && cached.expiresAt() > System.currentTimeMillis()) {
-            return respond(cached);
+        // 未知参数/异常取值不进缓存也不读缓存，避免不同头像复用同一条目串图（HALO-194）
+        var optionalCacheKey = AvatarProxyUrl.cacheKey(target);
+        String cacheKey = optionalCacheKey.orElse(null);
+        if (cacheKey != null) {
+            CachedAvatar cached = cache.get(cacheKey);
+            if (cached != null && cached.expiresAt() > System.currentTimeMillis()) {
+                return respond(cached);
+            }
         }
-        // 同一 cacheKey 只选一个首领回源；其余请求共用其结果，不重复计入限流或上游并发
+        String flightKey = AvatarProxyUrl.flightKey(target);
+        // 同一 flightKey 只选一个首领回源；其余请求共用其结果，不重复计入限流或上游并发
         java.util.concurrent.CompletableFuture<CachedAvatar>[] leader = new java.util.concurrent.CompletableFuture[1];
-        var flight = inFlight.computeIfAbsent(cacheKey, key -> {
+        var flight = inFlight.computeIfAbsent(flightKey, key -> {
             leader[0] = new java.util.concurrent.CompletableFuture<>();
             return leader[0];
         });
         if (leader[0] == null) {
-            return Mono.fromFuture(flight)
+            // Mono.fromFuture(flight, false)：follower 超时/断开不取消共享 future，
+            // 其余等待者仍能正常拿到首领回源结果（HALO-224/246/299）
+            return Mono.fromFuture(flight, false)
                 .timeout(FOLLOWER_TIMEOUT)
                 .flatMap(this::respond)
                 .onErrorResume(error -> {
@@ -188,37 +194,41 @@ public class AvatarProxyEndpoint implements CustomEndpoint {
                 });
         }
         if (!rateAllowed(run.halo.members.utils.RequestUtils.getClientIP(request))) {
-            finishFlight(cacheKey, flight, new RateLimitedLeader(false));
+            finishFlight(flightKey, flight, new RateLimitedLeader(false));
             return ProblemResponses.problem(HttpStatus.TOO_MANY_REQUESTS, "too-many-requests",
                 "请求过于频繁", "头像请求过于频繁，请稍后再试");
         }
         if (!upstreamPermits.tryAcquire()) {
-            finishFlight(cacheKey, flight, new RateLimitedLeader(true));
+            finishFlight(flightKey, flight, new RateLimitedLeader(true));
             return ProblemResponses.problem(HttpStatus.TOO_MANY_REQUESTS, "too-many-requests",
                 "请求过于频繁", "头像服务繁忙，请稍后再试");
         }
-        return fetch(target)
-            .doOnNext(avatar -> remember(cacheKey, avatar))
-            .doFinally(signal -> {
-                upstreamPermits.release();
-                // 首领请求被取消（doFinally=CANCEL）时必须清理 inFlight 并把取消传播给等待者，
-                // 否则同头像后续请求永远挂在已无生产者的 CompletableFuture 上（HALO-224/246）。
-                if (signal == reactor.core.publisher.SignalType.CANCEL) {
-                    finishFlight(cacheKey, flight, new java.util.concurrent.CancellationException(
-                        "头像回源首领已取消"));
+        Mono<ServerResponse> leaderResponse = fetch(target)
+            .doOnNext(avatar -> {
+                if (cacheKey != null) {
+                    remember(cacheKey, avatar);
                 }
             })
             .flatMap(avatar -> {
-                finishFlight(cacheKey, flight, null);
+                finishFlight(flightKey, flight, null);
                 flight.complete(avatar);
                 return respond(avatar);
             })
             .onErrorResume(error -> {
                 log.warn("代理头像失败：{} - {}", target, error.getMessage());
-                finishFlight(cacheKey, flight, error);
+                finishFlight(flightKey, flight, error);
                 return ProblemResponses.problem(HttpStatus.BAD_GATEWAY, "avatar-unavailable",
                     "头像获取失败", "头像获取失败，请稍后重试");
             });
+        // doFinally 挂在整个首领响应上：即使外层在 fetch 订阅前就取消，也能清理 inFlight 与并发许可，
+        // 避免首领未订阅时 flight 泄漏（HALO-224/246）
+        return leaderResponse.doFinally(signal -> {
+            upstreamPermits.release();
+            if (signal == reactor.core.publisher.SignalType.CANCEL) {
+                finishFlight(flightKey, flight, new java.util.concurrent.CancellationException(
+                    "头像回源首领已取消"));
+            }
+        });
     }
 
     private void finishFlight(String cacheKey,
