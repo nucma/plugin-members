@@ -58,8 +58,8 @@ class MemberPublicEndpointTest {
         assertEquals("张三", publicMember.getSpec().getDisplayName());
         assertEquals("清华大学", publicMember.getSpec().getSchool());
         assertEquals("union", publicMember.getSpec().getGroupName());
-        assertEquals("https://wpa.qq.com/msgrd?v=3&uin=12345678",
-            publicMember.getSpec().getQqFriendLink());
+        // 加好友链接里拼了明文 QQ 号，公开视图必须剔除（HALO-063）
+        assertNull(publicMember.getSpec().getQqFriendLink());
 
         assertNull(publicMember.getSpec().getEmail());
         assertNull(publicMember.getSpec().getQq());

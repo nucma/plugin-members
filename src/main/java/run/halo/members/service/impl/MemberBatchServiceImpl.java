@@ -82,10 +82,16 @@ public class MemberBatchServiceImpl implements MemberBatchService {
             }
             try {
                 return action.get().doFinally(signal -> importInProgress.set(false));
-            } catch (RuntimeException error) {
-                // 同步抛错时 doFinally 尚未挂上，必须在这里释放闸门，否则后续导入全被拒（HALO-223）
+            } catch (Throwable error) {
+                // 同步抛错（含 Error）时 doFinally 尚未挂上，必须在这里释放闸门，否则后续导入全被拒（HALO-223）
                 importInProgress.set(false);
-                throw error;
+                if (error instanceof RuntimeException runtime) {
+                    throw runtime;
+                }
+                if (error instanceof Error fatal) {
+                    throw fatal;
+                }
+                throw new IllegalStateException(error);
             }
         });
     }
@@ -268,33 +274,47 @@ public class MemberBatchServiceImpl implements MemberBatchService {
             return Flux.error(new PayloadTooLargeException(
                 "单次最多导出 " + MAX_EXPORT_ITEMS + " 名成员，当前 " + names.size() + " 名"));
         }
+        return csvChunks(names);
+    }
+
+    /** 按条流式生成 CSV 分片：预检与发射均不把 8M 字符全文拼进内存（HALO-250/219）。 */
+    private Flux<String> csvChunks(List<String> names) {
         DateTimeFormatter formatter = DateTimeFormatter.ISO_LOCAL_DATE_TIME;
-        // 单遍预取 + 预检：先确认全部成员存在且总字符数未超限，再开始发射响应体，
-        // 消除「响应头已提交后超限抛错导致 200 截断文件」与「双查竞态静默少行」（HALO-065/219）。
-        return fetchAllForExport(names)
-            .map(members -> {
-                var csv = new StringBuilder("\ufeff" + CSV_HEADER + "\n");
-                for (Member member : members) {
-                    if (member.getSpec() != null) {
-                        appendCsvRow(csv, member, formatter);
-                    }
-                }
-                if (csv.length() > MAX_EXPORT_CHARS) {
+        return Flux.concat(
+            Flux.just("\ufeff" + CSV_HEADER + "\n"),
+            Flux.fromIterable(names)
+                .concatMap(name -> fetchForExport(name)
+                    .switchIfEmpty(Mono.error(new IllegalArgumentException("成员不存在: " + name)))
+                    .map(member -> {
+                        if (member.getSpec() == null) {
+                            throw new IllegalArgumentException("成员资料为空: " + name);
+                        }
+                        var row = new StringBuilder();
+                        appendCsvRow(row, member, formatter);
+                        return row.toString();
+                    })));
+    }
+
+    /**
+     * 响应提交前完成预检：逐条计数而不拼接全文，确认无缺失、无空 spec、总字符未超限，
+     * 让 413/400 能在响应头发出前正确映射（HALO-065/068/219/250）。
+     */
+    public Mono<Void> precheckExport(List<String> names, boolean json) {
+        List<String> normalized = normalizeMemberNames(names);
+        if (normalized.isEmpty() || normalized.size() > MAX_EXPORT_ITEMS) {
+            return Mono.empty();
+        }
+        Flux<String> chunks = json ? jsonChunks(normalized) : csvChunks(normalized);
+        return chunks
+            .scan(0L, (total, part) -> {
+                long next = total + part.length();
+                if (next > MAX_EXPORT_CHARS) {
                     throw new PayloadTooLargeException(
                         "导出内容超过 " + MAX_EXPORT_CHARS + " 字符上限，请缩小导出范围");
                 }
-                return csv.toString();
+                return next;
             })
-            .flatMapMany(content -> Flux.defer(() -> chunkString(content, 32_768)));
-    }
-
-    /** 把已预检的内容按固定大小切片发射，避免构造超长单条响应帧。 */
-    private static Flux<String> chunkString(String content, int size) {
-        if (content.isEmpty()) {
-            return Flux.empty();
-        }
-        return Flux.range(0, (content.length() + size - 1) / size)
-            .map(i -> content.substring(i * size, Math.min((i + 1) * size, content.length())));
+            .then();
     }
 
     /** 单遍按名单读取成员；任一缺失立即报错，绝不在导出中途静默少行。 */
@@ -331,7 +351,8 @@ public class MemberBatchServiceImpl implements MemberBatchService {
         DateTimeFormatter formatter) {
         Member.MemberSpec spec = member.getSpec();
         if (spec == null) {
-            return csv;
+            throw new IllegalArgumentException("成员资料为空: "
+                + (member.getMetadata() == null ? "?" : member.getMetadata().getName()));
         }
         csv.append(escapeCsv(spec.getDisplayName())).append(",");
         csv.append(escapeCsv(spec.getEmail())).append(",");
@@ -371,31 +392,30 @@ public class MemberBatchServiceImpl implements MemberBatchService {
             return Flux.error(new PayloadTooLargeException(
                 "单次最多导出 " + MAX_EXPORT_ITEMS + " 名成员，当前 " + names.size() + " 名"));
         }
+        return jsonChunks(names);
+    }
+
+    /** 按条序列化发射 JSON 数组，不在内存中拼出完整 8M 字符串（HALO-250/219）。 */
+    private Flux<String> jsonChunks(List<String> names) {
         var writer = MAPPER.writerWithDefaultPrettyPrinter();
-        // 与 CSV 同口径：先单遍预取并预检总大小，再发射 "[" / 内容 / "]"，杜绝 200 截断与少行（HALO-219）
-        return fetchAllForExport(names)
-            .map(members -> {
-                var sb = new StringBuilder("[");
-                boolean first = true;
-                for (Member member : members) {
-                    try {
-                        if (!first) {
-                            sb.append(',');
+        return Flux.concat(
+            Flux.just("["),
+            Flux.fromIterable(names)
+                .concatMap(name -> fetchForExport(name)
+                    .switchIfEmpty(Mono.error(new IllegalArgumentException("成员不存在: " + name)))
+                    .map(member -> {
+                        if (member.getSpec() == null) {
+                            throw new IllegalArgumentException("成员资料为空: " + name);
                         }
-                        sb.append(writer.writeValueAsString(member));
-                        first = false;
-                        if (sb.length() > MAX_EXPORT_CHARS) {
-                            throw new PayloadTooLargeException(
-                                "导出内容超过 " + MAX_EXPORT_CHARS + " 字符上限，请缩小导出范围");
+                        try {
+                            return writer.writeValueAsString(member);
+                        } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+                            throw new RuntimeException("导出JSON失败: " + e.getMessage(), e);
                         }
-                    } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
-                        throw new RuntimeException("导出JSON失败: " + e.getMessage(), e);
-                    }
-                }
-                sb.append(']');
-                return sb.toString();
-            })
-            .flatMapMany(content -> Flux.defer(() -> chunkString(content, 32_768)));
+                    }))
+                .index()
+                .map(indexed -> (indexed.getT1() == 0 ? "" : ",") + indexed.getT2()),
+            Flux.just("]"));
     }
 
     @Override
@@ -459,7 +479,7 @@ public class MemberBatchServiceImpl implements MemberBatchService {
 
             List<String> headers = new ArrayList<>(records.get(0).size());
             for (String rawHeader : records.get(0)) {
-                headers.add(stripBom(rawHeader).trim());
+                headers.add(rawHeader.trim());
             }
 
             List<ImportRow> rows = new ArrayList<>();
@@ -474,11 +494,14 @@ public class MemberBatchServiceImpl implements MemberBatchService {
                     // 列数不足按空值补齐。旧实现直接 continue 丢掉整行：
                     // 导 100 行只入库 90 行却报"全部成功"，用户无从发现。
                     // 不对字段做 trim，保留引号内前后空格，保证导出→导入逐字往返（HALO-066）
-                    String value = j < record.size() ? stripBom(record.get(j)) : "";
-                    // 还原导出时为防 Excel 公式注入加的前导单引号（HALO-066）
-                    if (value.length() > 1 && value.charAt(0) == '\''
-                        && "=+-@\t\r".indexOf(value.charAt(1)) >= 0) {
-                        value = value.substring(1);
+                    String value = j < record.size() ? record.get(j) : "";
+                    // 还原导出时为防 Excel 公式注入加的前导单引号（HALO-066）：
+                    // 字面值以单引号开头时导出侧会双写首引号（''...），据此区分「转义标记」与「原始数据」
+                    if (value.length() > 1 && value.charAt(0) == '\'') {
+                        if (value.charAt(1) == '\''
+                            || "=+-@\t\r".indexOf(value.charAt(1)) >= 0) {
+                            value = value.substring(1);
+                        }
                     }
                     // 空单元格不写字段：写进去是空字符串，而「未填分组」的判定用的是
                     // groupName == null，空串会绕过默认分组变成「空名字分组」。
@@ -758,22 +781,29 @@ public class MemberBatchServiceImpl implements MemberBatchService {
         if (email != null && !EMAIL_PATTERN.matcher(email).matches()) {
             return "邮箱格式不正确";
         }
-        // 防止脏 QQ 占用判重键（HALO-067）：纯数字 QQ 限定 4-12 位；
-        // 兼容历史导入里「非法QQ@#」这类非数字脏值（由 generateMemberName 清洗资源名）。
-        if (qq != null && (qq.matches("\\d+") && !qq.matches("\\d{4,12}"))) {
+        // 与 Member.MemberSpec @Pattern 及前台校验口径一致：QQ 只允许 5-12 位纯数字（HALO-067）。
+        // 脏 QQ 不再落库，免得占用判重键或让 Halo 校验在写入阶段才整行失败。
+        if (qq != null && !qq.matches("\\d{5,12}")) {
             return "QQ号格式不正确";
         }
         return null;
     }
 
-    /** JSON 字段取值：缺失或 JSON null 一律返回 null，避免 NullNode.asText() 变成字符串 "null"。 */
+    /**
+     * JSON 字段取值：只接受字符串 / JSON null / 缺失（HALO-067/198）。
+     *
+     * <p>数字、布尔、对象、数组一律报错，不再用 {@code asText()} 静默强转；
+     * JSON {@code null} 与字面字符串 {@code "null"} 明确区分，后者按真实字符串处理。
+     */
     private static String jsonText(com.fasterxml.jackson.databind.JsonNode node, String field) {
         var value = node.get(field);
         if (value == null || value.isNull() || value.isMissingNode()) {
             return null;
         }
-        String text = value.asText();
-        return text == null || "null".equals(text) ? null : text;
+        if (!value.isTextual()) {
+            throw new IllegalArgumentException("字段 " + field + " 必须为字符串或 null");
+        }
+        return value.textValue();
     }
 
     /**
@@ -861,9 +891,10 @@ public class MemberBatchServiceImpl implements MemberBatchService {
     }
 
     /**
-     * 清洗导入的 CSV 文本：去掉 UTF-8 BOM，并把换行统一成 {@code \n}。
+     * 清洗导入的 CSV 文本：仅去掉文件开头的 UTF-8 BOM，并把<b>引号外</b>的换行统一成 {@code \n}。
      *
-     * <p>公式前缀（{@code = + - @}）<b>不在这里处理</b>。导入端的职责是保真落库，
+     * <p>引号内字段按 RFC 4180 逐字保留（包括 CRLF），保证导出→导入逐字往返（HALO-066）。
+     * 公式前缀（{@code = + - @}）<b>不在这里处理</b>。导入端的职责是保真落库，
      * 这个阶段改写首字符会把 {@code -张三} 这类合法名字变成 {@code '-张三}；
      * 需要中和的时机是「把库里的数据写成 CSV 给表格软件打开」，由
      * {@link #escapeCsv} / {@link #escapeCsvFormula} 在导出时完成。
@@ -873,7 +904,46 @@ public class MemberBatchServiceImpl implements MemberBatchService {
             return csvData;
         }
         String text = stripBom(csvData);
-        return text.replace("\r\n", "\n").replace("\r", "\n");
+        var out = new StringBuilder(text.length());
+        boolean inQuotes = false;
+        boolean fieldStart = true;
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (inQuotes) {
+                out.append(c);
+                if (c == '"') {
+                    if (i + 1 < text.length() && text.charAt(i + 1) == '"') {
+                        out.append('"');
+                        i++;
+                    } else {
+                        inQuotes = false;
+                        fieldStart = false;
+                    }
+                }
+            } else if (c == '"' && fieldStart) {
+                inQuotes = true;
+                fieldStart = false;
+                out.append(c);
+            } else if (c == '\r') {
+                // 引号外 CRLF / 单独 CR 统一成 LF；引号内 CR 在原样分支里保留
+                if (i + 1 < text.length() && text.charAt(i + 1) == '\n') {
+                    i++;
+                }
+                out.append('\n');
+                fieldStart = true;
+            } else if (c == '\n') {
+                out.append('\n');
+                fieldStart = true;
+            } else {
+                out.append(c);
+                if (c == ',') {
+                    fieldStart = true;
+                } else if (c != ' ' && c != '\t') {
+                    fieldStart = false;
+                }
+            }
+        }
+        return out.toString();
     }
 
     private static String stripBom(String value) {
@@ -891,7 +961,9 @@ public class MemberBatchServiceImpl implements MemberBatchService {
             return "";
         }
         char first = value.charAt(0);
-        if (first == '=' || first == '+' || first == '-' || first == '@'
+        // 以单引号开头时双写首引号，导入侧据此区分「字面单引号」与「公式转义标记」（HALO-066）
+        if (first == '\''
+            || first == '=' || first == '+' || first == '-' || first == '@'
             || first == '\t' || first == '\r') {
             return "'" + value;
         }

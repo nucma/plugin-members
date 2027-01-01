@@ -182,13 +182,16 @@ public class MemberPublicEndpoint implements CustomEndpoint {
         String qqFriendLink = null;
         String qq = null;
         if (from != null) {
+            String normalizedQq = run.halo.members.utils.QqContactLinks.normalizeQq(from.getQq());
             spec.setDisplayName(from.getDisplayName());
             spec.setSchool(from.getSchool());
-            spec.setQqFriendLink(from.getQqFriendLink());
             spec.setGroupName(from.getGroupName());
-            qqFriendLink = from.getQqFriendLink();
+            // 加好友链接若拼了明文 QQ 号，公开视图同样不能带上（HALO-063）
+            qqFriendLink = containsQq(from.getQqFriendLink(), normalizedQq)
+                ? null : from.getQqFriendLink();
+            spec.setQqFriendLink(qqFriendLink);
             qq = from.getQq();
-            spec.setAvatar(publicAvatar(from.getAvatar(), qq));
+            spec.setAvatar(publicAvatar(from.getAvatar(), normalizedQq));
         }
         Metadata metadata = new Metadata();
         MetadataOperator fromMetadata = source.getMetadata();
@@ -206,15 +209,16 @@ public class MemberPublicEndpoint implements CustomEndpoint {
             .build();
     }
 
+    private static boolean containsQq(String value, String normalizedQq) {
+        return value != null && !normalizedQq.isEmpty() && value.contains(normalizedQq);
+    }
+
     /** 公开视图头像：含成员 QQ 号的 qlogo 地址不上送匿名访客。 */
-    private static String publicAvatar(String avatar, String qq) {
+    private static String publicAvatar(String avatar, String normalizedQq) {
         if (avatar == null || avatar.isBlank()) {
             return null;
         }
-        if (qq != null && qq.trim().length() >= 5 && avatar.contains(qq.trim())) {
-            return null;
-        }
-        return avatar;
+        return containsQq(avatar, normalizedQq) ? null : avatar;
     }
 
     /**

@@ -132,6 +132,10 @@ public class MemberVo {
                     source.setAvatar(null);
                     avatarUrl = null;
                 }
+                // background 等自由文本字段同样可能携带明文 QQ 号，匿名视图一律剔除（HALO-063）
+                if (source.getBackground() != null && source.getBackground().contains(normalizedQq)) {
+                    source.setBackground(null);
+                }
             }
         }
         Metadata metadata = new Metadata();
@@ -185,8 +189,8 @@ public class MemberVo {
         "member.plugin.halo.run/review-description",
         "member.plugin.halo.run/offline-at",
         "member.plugin.halo.run/offline-reason",
-        "member.plugin.halo.run/offline-source",
-        "member.plugin.halo.run/claim-profile-pending");
+        "member.plugin.halo.run/offline-source");
+    // claim-profile-pending 属于未复核的拟改资料，绝不进入公开白名单（HALO-196/247）
 
     /**
      * 模板/Finder 可见的元数据副本：只保留白名单注解（HALO-049/063），

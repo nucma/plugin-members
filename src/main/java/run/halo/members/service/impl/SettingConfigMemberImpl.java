@@ -108,9 +108,13 @@ public class SettingConfigMemberImpl implements SettingConfigMember {
             ? claimConfig.isAutoApproveClaim() : basic.isAutoApproveClaim());
         // 验证策略：新组优先；老站点没有新组时按「现状全开」回退，配置零丢失。
         var verificationConfig = verification.orElse(null);
+        // 图形码总开关已在 verification 组展示：必须优先读新组，否则后台关闭开关实际无效（HALO-221/248）
+        boolean submitCaptchaEnabled = verificationConfig != null
+            ? verificationConfig.isEnableSubmitCaptcha()
+            : config.isEnableSubmitCaptcha();
+        config.setEnableSubmitCaptcha(submitCaptchaEnabled);
         config.setApplyEmailRequired(verificationConfig == null
             || verificationConfig.isApplyEmailRequired());
-        boolean submitCaptchaEnabled = config.isEnableSubmitCaptcha();
         config.setApplySendCaptcha(submitCaptchaEnabled
             && (verificationConfig == null || verificationConfig.isApplySendCaptcha()));
         config.setOfficialApplyCode(verificationConfig == null

@@ -136,7 +136,12 @@ public abstract class AbstractMemberMcpToolProvider implements McpToolProvider {
                     "The access key owner needs the member view or manage permission."));
             }
             return action.apply(arguments);
-        });
+        })
+            // MCP 工具全链路超时：全表扫描、导出等重操作不得无限挂住调用方（HALO-072）
+            .timeout(java.time.Duration.ofSeconds(30))
+            .onErrorResume(java.util.concurrent.TimeoutException.class,
+                error -> Mono.just(McpToolResult.error("TIMEOUT",
+                    "The member tool timed out; narrow the query and retry.")));
     }
 
     Map<String, Object> pageContent(ListResult<MemberVo> result, List<String> fields) {
@@ -356,6 +361,48 @@ public abstract class AbstractMemberMcpToolProvider implements McpToolProvider {
             value = "https://" + value;
         }
         return QqLinkUtils.validate(value) == null ? value : "";
+    }
+
+    /**
+     * 统一校验并规范化分组名（HALO-079/198）：接受资源名或无歧义的显示名，
+     * 不存在或显示名重复时直接报错，杜绝把成员写进「伪分组」。
+     */
+    protected Mono<String> resolveExistingGroupName(String requested) {
+        if (requested == null || requested.isBlank()) {
+            return Mono.just("");
+        }
+        String trimmed = requested.trim();
+        return client.listAll(MemberGroup.class, new run.halo.app.extension.ListOptions(),
+                run.halo.app.extension.ExtensionUtil.defaultSort())
+            .collectList()
+            .map(groups -> {
+                String canonical = null;
+                List<String> displayMatches = new java.util.ArrayList<>();
+                for (MemberGroup group : groups) {
+                    String name = group.getMetadata() == null
+                        ? null : group.getMetadata().getName();
+                    if (name == null) {
+                        continue;
+                    }
+                    String display = group.getSpec() == null
+                        ? null : group.getSpec().getDisplayName();
+                    if (trimmed.equals(name)) {
+                        return name;
+                    }
+                    if (trimmed.equals(display == null ? null : display.trim())) {
+                        displayMatches.add(name);
+                    }
+                }
+                if (displayMatches.size() > 1) {
+                    throw invalidArgument("分组显示名「" + trimmed + "」对应 "
+                        + displayMatches.size() + " 个分组，请改用分组资源名");
+                }
+                canonical = displayMatches.isEmpty() ? null : displayMatches.get(0);
+                if (canonical == null) {
+                    throw invalidArgument("分组不存在：" + trimmed);
+                }
+                return canonical;
+            });
     }
 
     static McpToolException invalidArgument(String message) {

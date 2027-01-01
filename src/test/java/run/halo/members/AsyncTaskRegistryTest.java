@@ -13,6 +13,7 @@ class AsyncTaskRegistryTest {
     void cancelAllDisposesAndIsIdempotent() {
         AsyncTaskRegistry.cancelAll();
         assertEquals(0, AsyncTaskRegistry.activeCount());
+        AsyncTaskRegistry.reopen();
 
         var subscription1 = Mono.<String>never().subscribe();
         var subscription2 = Mono.<String>never().subscribe();
@@ -26,8 +27,10 @@ class AsyncTaskRegistryTest {
         assertTrue(subscription2.isDisposed());
         assertEquals(0, AsyncTaskRegistry.activeCount());
 
-        // 重复调用不抛错
+        // 重复调用不抛错，且停用后拒绝新登记（HALO-073）
         AsyncTaskRegistry.cancelAll();
+        AsyncTaskRegistry.track(Mono.<String>never().subscribe());
         assertEquals(0, AsyncTaskRegistry.activeCount());
+        AsyncTaskRegistry.reopen();
     }
 }

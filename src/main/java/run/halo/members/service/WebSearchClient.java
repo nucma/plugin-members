@@ -84,24 +84,38 @@ public class WebSearchClient {
     @SuppressWarnings("unchecked")
     private static <T> void resolvePinned(InetSocketAddress unresolved, Promise<T> promise,
         boolean all) {
-        try {
-            var addresses = validatedPublicAddresses(unresolved.getHostString());
-            if (addresses.isEmpty()) {
-                promise.tryFailure(new UnknownHostException("拒绝连接非公网地址: "
-                    + unresolved.getHostString()));
-                return;
-            }
-            if (all) {
-                var result = new ArrayList<InetSocketAddress>(addresses.size());
-                for (var addr : addresses) {
-                    result.add(new InetSocketAddress(addr, unresolved.getPort()));
+        // DNS 解析放到 boundedElastic，绝不在 Netty 事件循环上同步解析；
+        // 解析结果随即 pin 到连接，杜绝二次解析/ rebinding（HALO-056）
+        String host = unresolved.getHostString();
+        reactor.core.publisher.Mono.fromCallable(() -> validatedPublicAddresses(host))
+            .subscribeOn(reactor.core.scheduler.Schedulers.boundedElastic())
+            .subscribe(addresses -> {
+                if (addresses.isEmpty()) {
+                    promise.tryFailure(new UnknownHostException("拒绝连接非公网地址: " + host));
+                    return;
                 }
-                promise.trySuccess((T) result);
-            } else {
-                promise.trySuccess((T) new InetSocketAddress(addresses.get(0), unresolved.getPort()));
-            }
-        } catch (Exception error) {
-            promise.tryFailure(error);
+                if (all) {
+                    var result = new ArrayList<InetSocketAddress>(addresses.size());
+                    for (var addr : addresses) {
+                        result.add(pinnedAddress(host, addr, unresolved.getPort()));
+                    }
+                    promise.trySuccess((T) result);
+                } else {
+                    promise.trySuccess((T) pinnedAddress(host, addresses.get(0), unresolved.getPort()));
+                }
+            }, promise::tryFailure);
+    }
+
+    /**
+     * 保留原始主机名的已解析地址：连接固定到校验过的 IP，同时让 TLS SNI 与证书校验
+     * 继续使用原始域名，避免 pin IP 后 HTTPS 握手 SNI 丢失（HALO-056）。
+     */
+    static InetSocketAddress pinnedAddress(String host, InetAddress pinned, int port) {
+        try {
+            return new InetSocketAddress(
+                InetAddress.getByAddress(host, pinned.getAddress()), port);
+        } catch (UnknownHostException error) {
+            return new InetSocketAddress(pinned, port);
         }
     }
 
@@ -741,6 +755,19 @@ public class WebSearchClient {
                 && (bytes[3] & 0xFF) == 0x9B) {
                 long v4 = ((long) (bytes[12] & 0xFF) << 24) | ((long) (bytes[13] & 0xFF) << 16)
                     | ((long) (bytes[14] & 0xFF) << 8) | (bytes[15] & 0xFF);
+                return isPublicIpv4(v4);
+            }
+            // 2002::/16 6to4：bytes[2..5] 内嵌 IPv4，不能因外层 2002:: 是公网就放行内网（HALO-056）
+            if (first == 0x20 && bytes[1] == 0x02) {
+                long v4 = ((long) (bytes[2] & 0xFF) << 24) | ((long) (bytes[3] & 0xFF) << 16)
+                    | ((long) (bytes[4] & 0xFF) << 8) | (bytes[5] & 0xFF);
+                return isPublicIpv4(v4);
+            }
+            // 2001:0000::/32 Teredo：bytes[12..15] 内嵌 IPv4 按位取反
+            if (first == 0x20 && bytes[1] == 0x01 && bytes[2] == 0 && bytes[3] == 0) {
+                long v4 = ((long) ((~bytes[12]) & 0xFF) << 24)
+                    | ((long) ((~bytes[13]) & 0xFF) << 16)
+                    | ((long) ((~bytes[14]) & 0xFF) << 8) | ((~bytes[15]) & 0xFF);
                 return isPublicIpv4(v4);
             }
             return true;

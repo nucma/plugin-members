@@ -44,6 +44,24 @@ class QqContactLinksTest {
     }
 
     @Test
+    @DisplayName("短链基址只接受 http(s) 绝对地址，相对路径不得污染兜底前缀（HALO-197）")
+    void siteBaseMustBeAbsoluteHttp() {
+        assertThat(QqContactLinks.isAbsoluteHttpBase("https://site.example/q/")).isTrue();
+        assertThat(QqContactLinks.isAbsoluteHttpBase("http://site.example")).isTrue();
+        assertThat(QqContactLinks.isAbsoluteHttpBase("/q/")).isFalse();
+        assertThat(QqContactLinks.isAbsoluteHttpBase("//site.example/q/")).isFalse();
+        assertThat(QqContactLinks.isAbsoluteHttpBase("javascript:alert(1)")).isFalse();
+        assertThat(QqContactLinks.isAbsoluteHttpBase("ftp://site.example")).isFalse();
+
+        QqContactLinks.useSiteBase("/q/");
+        assertThat(QqContactLinks.MOBILE_FALLBACK_PREFIX).isEmpty();
+        assertThat(QqContactLinks.mobileFallbackForQq("123456789")).isEmpty();
+        QqContactLinks.useSiteBase("https://site.example/q/");
+        assertThat(QqContactLinks.mobileUrl(null, "123456789"))
+            .isEqualTo("https://site.example/q/123456789");
+    }
+
+    @Test
     @DisplayName("qm.qq.com 主链接永远优先，不被兜底覆盖")
     void primaryLinkAlwaysWins() {
         String primary = "https://qm.qq.com/q/AbCd1234";

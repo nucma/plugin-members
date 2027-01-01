@@ -52,8 +52,12 @@ public class VerificationCodeService {
         String code = generateRandomCode();
         VerificationCodeEntry entry = new VerificationCodeEntry(code, Instant.now());
         synchronized (codeLock) {
+            boolean newKey = !codeStore.containsKey(email);
             codeStore.put(email, entry);
-            pruneIfNeededLocked(email);
+            // 仅新增 key 才需要淘汰：替换本 key 已有码不得挤掉他人验证码（HALO-199）
+            if (newKey) {
+                pruneIfNeededLocked(email);
+            }
         }
         log.info("验证码已生成并存储");
         return code;
@@ -122,6 +126,7 @@ public class VerificationCodeService {
         String generated = generateRandomCode();
         VerificationCodeEntry entry = new VerificationCodeEntry(generated, Instant.now());
         synchronized (codeLock) {
+            boolean newKey = !codeStore.containsKey(email);
             VerificationCodeEntry previous = codeStore.compute(email, (key, existing) -> {
                 if (existing != null && !existing.isExpired()) {
                     return existing;
@@ -131,10 +136,39 @@ public class VerificationCodeService {
             if (previous != entry) {
                 return null;
             }
-            pruneIfNeededLocked(email);
+            // 仅新增 key 才淘汰最旧条目，避免替换本 key 过期码时挤掉他人（HALO-199）
+            if (newKey) {
+                pruneIfNeededLocked(email);
+            }
         }
         log.info("验证码已生成并存储");
         return generated;
+    }
+
+    /**
+     * 只校验不消费：调用方完成状态/占用等冲突判定后再通过 {@link #verifyCode} 消费，
+     * 保证 409 冲突时验证码不失效（HALO-062/217）。失败次数同样受限。
+     */
+    public boolean peekCode(String email, String code) {
+        if (email == null || code == null) {
+            return false;
+        }
+        byte[] expected = code.getBytes(StandardCharsets.UTF_8);
+        boolean[] matched = {false};
+        codeStore.computeIfPresent(email, (key, entry) -> {
+            if (entry.isExpired() || entry.getAttempts() >= MAX_ATTEMPTS) {
+                return null;
+            }
+            if (MessageDigest.isEqual(entry.getCode().getBytes(StandardCharsets.UTF_8), expected)) {
+                matched[0] = true;
+                return entry;
+            }
+            if (entry.incrementAttempts() >= MAX_ATTEMPTS) {
+                return null;
+            }
+            return entry;
+        });
+        return matched[0];
     }
 
     /**

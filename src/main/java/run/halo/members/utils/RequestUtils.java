@@ -23,6 +23,32 @@ public class RequestUtils {
     /** 由插件后台设置定时同步的可信代理 CIDR 列表（优先于 JVM 参数/环境变量）。 */
     private static volatile String configuredTrustedProxies = "";
 
+    /** 旧前缀告警限频：同一配置每 60 秒最多一条，避免每个请求刷一条 warn（HALO-252）。 */
+    private static volatile String legacyWarnedConfig = "";
+    private static volatile long legacyWarnAtMillis = 0L;
+
+    /** 是否默认信任回环地址；可通过 -Dmember.trustedLoopback=false 关闭（HALO-059）。 */
+    private static boolean trustLoopback() {
+        String value = System.getProperty("member.trustedLoopback");
+        if (value == null || value.isBlank()) {
+            value = System.getenv("MEMBER_TRUSTED_LOOPBACK");
+        }
+        return value == null || value.isBlank() || Boolean.parseBoolean(value.trim());
+    }
+
+    /** 可信代理跳数：从 XFF 最右跳向左跳过这么多跳可信代理，再取真实客户端（HALO-059）。 */
+    private static int trustedProxyHops() {
+        String value = System.getProperty("member.trustedProxyHops");
+        if (value == null || value.isBlank()) {
+            value = System.getenv("MEMBER_TRUSTED_PROXY_HOPS");
+        }
+        try {
+            return value == null || value.isBlank() ? 0 : Math.max(0, Integer.parseInt(value.trim()));
+        } catch (NumberFormatException ignored) {
+            return 0;
+        }
+    }
+
     private RequestUtils() {
         // 工具类，禁止实例化
     }
@@ -85,7 +111,8 @@ public class RequestUtils {
         if (remoteAddress != null && remoteAddress.getAddress() != null) {
             // 只有来自本机/内网反向代理的请求才读取转发头，避免公网调用方伪造 IP。
             if (isTrustedProxy(remoteAddress)) {
-                String forwarded = firstForwardedIp(firstHeader.apply(forwardHeaderName()));
+                String forwarded = firstForwardedIp(firstHeader.apply(forwardHeaderName()),
+                    trustedProxyHops());
                 if (forwarded != null) {
                     return forwarded;
                 }
@@ -123,22 +150,13 @@ public class RequestUtils {
      */
     private static boolean isTrustedProxy(InetSocketAddress remoteAddress) {
         InetAddress address = remoteAddress.getAddress();
-        if (address.isAnyLocalAddress() || address.isLoopbackAddress()) {
+        if (trustLoopback() && (address.isAnyLocalAddress() || address.isLoopbackAddress())) {
             return true;
         }
-        String configured = configuredTrustedProxies;
-        if (configured.isBlank()) {
-            configured = System.getProperty("member.trustedProxies");
-        }
-        if (configured == null || configured.isBlank()) {
-            configured = System.getenv("MEMBER_TRUSTED_PROXIES");
-        }
-        if (configured == null || configured.isBlank()) {
-            return false;
-        }
         byte[] remoteBytes = normalizedBytes(address);
-        for (var raw : configured.split(",")) {
-            String spec = legacyPrefixToCidr(raw.trim());
+        String configured = trustedProxyConfig();
+        for (var raw : configured.split("[,\\r\\n]+")) {
+            String spec = legacyPrefixToCidr(raw.trim(), configured);
             if (matchesCidr(remoteBytes, spec)) {
                 return true;
             }
@@ -146,11 +164,23 @@ public class RequestUtils {
         return false;
     }
 
+    private static String trustedProxyConfig() {
+        String configured = configuredTrustedProxies;
+        if (configured == null || configured.isBlank()) {
+            configured = System.getProperty("member.trustedProxies");
+        }
+        if (configured == null || configured.isBlank()) {
+            configured = System.getenv("MEMBER_TRUSTED_PROXIES");
+        }
+        return configured == null ? "" : configured;
+    }
+
     /**
-     * 兼容旧版前缀配置（如 {@code 10.0.} → {@code 10.0.0.0/16}），不再静默失效。
+     * 兼容旧版前缀配置（如 {@code 10.} → {@code 10.0.0.0/8}、{@code 10.0.} → {@code 10.0.0.0/16}），
+     * 不再静默失效；同一配置变更或每 60 秒最多告警一次（HALO-222/252）。
      */
-    private static String legacyPrefixToCidr(String raw) {
-        if (raw == null || !raw.matches("\\d{1,3}(?:\\.\\d{1,3})+\\.$")) {
+    private static String legacyPrefixToCidr(String raw, String configured) {
+        if (raw == null || raw.isEmpty() || !raw.matches("\\d{1,3}(?:\\.\\d{1,3})*\\.$")) {
             return raw;
         }
         String[] parts = raw.substring(0, raw.length() - 1).split("\\.");
@@ -169,17 +199,33 @@ public class RequestUtils {
         }
         int prefix = parts.length * 8;
         String result = cidr + "/" + prefix;
-        log.warn("可信代理配置 '{}' 使用了旧版前缀写法，已按 '{}' 兼容解析；建议改用标准 CIDR", raw, result);
+        long now = System.currentTimeMillis();
+        if (!java.util.Objects.equals(configured, legacyWarnedConfig)
+            || now - legacyWarnAtMillis >= 60_000L) {
+            legacyWarnedConfig = configured;
+            legacyWarnAtMillis = now;
+            log.warn("可信代理配置 '{}' 使用了旧版前缀写法，已按 '{}' 兼容解析；建议改用标准 CIDR", raw, result);
+        }
         return result;
     }
 
-    /** IPv4-mapped IPv6（::ffff:a.b.c.d）归一成 IPv4 字节，防止两种写法绕过同一限流键。 */
-    private static byte[] normalizedBytes(InetAddress address) {
+    /**
+     * IPv4-mapped IPv6（::ffff:a.b.c.d）归一成 IPv4 字节，防止两种写法绕过同一限流键。
+     * 前 10 字节必须全 0、第 10/11 字节为 0xff（HALO-245），避免把 ::ffff:xxxx: 型地址误截。
+     */
+    static byte[] normalizedBytes(InetAddress address) {
         byte[] bytes = address.getAddress();
-        if (bytes.length == 16 && bytes[0] == 0 && bytes[1] == 0 && bytes[2] == 0
-            && bytes[3] == 0 && bytes[4] == 0 && bytes[5] == (byte) 0xff
-            && bytes[6] == (byte) 0xff) {
-            return new byte[] { bytes[12], bytes[13], bytes[14], bytes[15] };
+        if (bytes.length == 16 && bytes[10] == (byte) 0xff && bytes[11] == (byte) 0xff) {
+            boolean prefixZero = true;
+            for (int i = 0; i < 10; i++) {
+                if (bytes[i] != 0) {
+                    prefixZero = false;
+                    break;
+                }
+            }
+            if (prefixZero) {
+                return new byte[] { bytes[12], bytes[13], bytes[14], bytes[15] };
+            }
         }
         return bytes;
     }
@@ -282,18 +328,48 @@ public class RequestUtils {
      * 十六进制的值会进入域名解析；本方法在 Netty 事件循环上同步执行，几十个并发就足以把
      * 全站接口拖住。
      */
-    private static String firstForwardedIp(String value) {
+    private static String firstForwardedIp(String value, int trustedHops) {
         if (value == null || value.isBlank()) {
             return null;
         }
-        String[] hops = value.split(",");
+        String configured = trustedProxyConfig();
+        int skipped = 0;
+        String[] hops = value.split("[,\\r\\n]+");
         for (int i = hops.length - 1; i >= 0; i--) {
             String normalized = normalizeLiteral(hops[i].trim());
-            if (normalized != null) {
-                return normalized;
+            if (normalized == null) {
+                continue;
             }
+            if (skipped < trustedHops && isTrustedForwardedHop(normalized, configured)) {
+                skipped++;
+                continue;
+            }
+            return normalized;
         }
         return null;
+    }
+
+    private static boolean isTrustedForwardedHop(String normalized, String configured) {
+        InetAddress address;
+        try {
+            address = normalizeLiteral(normalized) == null ? null
+                : parseTrustedLiteral(normalized);
+        } catch (Exception ignored) {
+            return false;
+        }
+        if (address == null) {
+            return false;
+        }
+        if (trustLoopback() && (address.isLoopbackAddress() || address.isAnyLocalAddress())) {
+            return true;
+        }
+        byte[] bytes = normalizedBytes(address);
+        for (var raw : configured.split("[,\\r\\n]+")) {
+            if (matchesCidr(bytes, legacyPrefixToCidr(raw.trim(), configured))) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**

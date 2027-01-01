@@ -36,6 +36,7 @@ public class ScheduledTasks {
     private final VerificationCodeService verificationCodeService;
     private final PendingApplicationStore pendingApplicationStore;
     private final SettingConfigMember settingConfigMember;
+    private final run.halo.members.MemberReconciler memberReconciler;
 
     /**
      * 插件容器不保证宿主开启 @EnableScheduling（与 StudentCountService 同因），
@@ -109,6 +110,7 @@ public class ScheduledTasks {
     public void cleanupExpiredCache() {
         try {
             cacheService.cleanup();
+            memberReconciler.flushSubscriptionOutbox();
             log.debug("定时清理过期缓存完成");
         } catch (Exception e) {
             log.error("清理过期缓存失败", e);

@@ -1,5 +1,14 @@
 # 更新日志
 
+## 0.0.113 · 2027-01-01（第四轮复检总表 · 成员侧清零）
+
+*影响面：管理员订阅通知、官方直通密码、在校生核验、头像代理、批量导入导出与视图脱敏；成员数据与已有配置不变。*
+- 【高】管理员站内订阅通知用精确 `setExpression` 绑定 `adminUsername/memberName`，匿名邮箱退出订阅；投递失败落 `SUBSCRIPTION_OUTBOX` 由 `ScheduledTasks` 定时 flush，避免匿名邮箱收到审核详情。
+- 【高】官方直通密码改 PBKDF2 带盐慢哈希、明文自动转摘要、拒绝旧 `sha256:` 摘要，叠加 IP 锁定与渐进延迟，审计落 `OfficialApplyBypassAuditStore`。
+- 【中】`StudentCountStore` 尊重删除墓碑并修复并发丢校；`WebSearchClient` 加固 async DNS pin、保留 SNI、拒绝 6to4/Teredo/NAT64/IPv4-mapped 内嵌私网地址；`AvatarProxyEndpoint` 修复首领取消泄漏（`FOLLOWER_TIMEOUT=7s`、follower 超时、`doFinally` 清理 `inFlight`）。
+- 【中】`MemberBatchServiceImpl` CSV/JSON 改按条流式生成、`precheckExport` 用 scan 计数不拼全文；`MemberBatchEndpoint.readBodyLimited` 覆盖 chunked 无 `Content-Length` 请求；`RequestUtils` 修正 IPv4-mapped IPv6 偏移至 `bytes[10]/[11]`。
+- 【小】`MemberVo.SAFE_ANNOTATIONS` 移除 `claim-profile-pending` 防待审资料公开外泄；`CronMemberSubmitReconciler` 退避阶梯注释与实现统一；`AsyncTaskRegistry` `closed` 拒绝新登记；后端 285 个单测与构建全通过。
+
 ## 0.0.112 · 2027-01-01（0.0.111 设置表单 YAML 修复）
 
 *影响面：仅修复 `settings.yaml` 中「官方直通密码」提示文案未加引号导致的 YAML 解析失败；无功能与数据变更。*

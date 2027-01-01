@@ -65,9 +65,9 @@ class MemberBatchServiceImplTest {
         });
 
         var csv = CSV_HEADER + "\n"
-            + "甲同学,甲@test.local,,1001,,\n"
-            + "乙同学,乙@test.local,,1002,,\n"
-            + "丙同学,丙@test.local,,1003,,\n";
+            + "甲同学,甲@test.local,,10001,,\n"
+            + "乙同学,乙@test.local,,10002,,\n"
+            + "丙同学,丙@test.local,,10003,,\n";
 
         var result = service.batchImportFromCSV(csv, null).block();
 
@@ -82,9 +82,9 @@ class MemberBatchServiceImplTest {
     @DisplayName("整行字段全空时只判该行失败，不影响其它行")
     void emptyRowFailsAlone() {
         var csv = CSV_HEADER + "\n"
-            + "甲同学,甲@test.local,,1001,,\n"
+            + "甲同学,甲@test.local,,10001,,\n"
             + ",,,,,,,\n"
-            + "丙同学,丙@test.local,,1003,,\n";
+            + "丙同学,丙@test.local,,10003,,\n";
 
         var result = service.batchImportFromCSV(csv, null).block();
 
@@ -104,7 +104,7 @@ class MemberBatchServiceImplTest {
     @DisplayName("表头带引号也能正确匹配列")
     void quotedHeadersAreParsed() {
         var csv = "\"账号名称\",\"邮箱\",\"所属学校\",\"QQ号\"\n"
-            + "\"甲同学\",\"甲@test.local\",\"某大学\",\"1001\"\n";
+            + "\"甲同学\",\"甲@test.local\",\"某大学\",\"10001\"\n";
 
         var result = service.batchImportFromCSV(csv, null).block();
 
@@ -140,18 +140,18 @@ class MemberBatchServiceImplTest {
     void duplicateQqIsSkipped() {
         Member existing = new Member();
         Metadata metadata = new Metadata();
-        metadata.setName("existing-1001");
+        metadata.setName("existing-10001");
         existing.setMetadata(metadata);
         Member.MemberSpec spec = new Member.MemberSpec();
         spec.setDisplayName("老成员");
-        spec.setQq("1001");
+        spec.setQq("10001");
         existing.setSpec(spec);
         when(client.listAll(eq(Member.class), any(ListOptions.class), any()))
             .thenReturn(Flux.just(existing));
 
         var csv = CSV_HEADER + "\n"
-            + "重复的同学,重复@test.local,,1001,,\n"
-            + "新同学,新@test.local,,2002,,\n";
+            + "重复的同学,重复@test.local,,10001,,\n"
+            + "新同学,新@test.local,,20002,,\n";
 
         var result = service.batchImportFromCSV(csv, null).block();
 
@@ -163,15 +163,15 @@ class MemberBatchServiceImplTest {
 
         var created = captureCreated();
         assertThat(created).hasSize(1);
-        assertThat(created.get(0).getSpec().getQq()).isEqualTo("2002");
+        assertThat(created.get(0).getSpec().getQq()).isEqualTo("20002");
     }
 
     @Test
     @DisplayName("同一份 CSV 内的重复 QQ 也只入库一次")
     void duplicateInsideSameFileIsSkipped() {
         var csv = CSV_HEADER + "\n"
-            + "甲同学,甲@test.local,,1001,,\n"
-            + "甲同学再填一遍,甲2@test.local,,1001,,\n";
+            + "甲同学,甲@test.local,,10001,,\n"
+            + "甲同学再填一遍,甲2@test.local,,10001,,\n";
 
         var result = service.batchImportFromCSV(csv, null).block();
 
@@ -250,7 +250,7 @@ class MemberBatchServiceImplTest {
     @DisplayName("资源名清洗掉非法字符，删除时不需要再手工编码")
     void resourceNameIsSanitized() {
         var csv = CSV_HEADER + "\n"
-            + "某人,某@test.local,,非法QQ@#,,\n";
+            + "非法QQ@#,,,,\n";
 
         var result = service.batchImportFromCSV(csv, null).block();
 
@@ -305,9 +305,9 @@ class MemberBatchServiceImplTest {
 
         var json = """
             [
-              {"displayName": "甲", "qq": "3001"},
-              {"displayName": "乙", "qq": "3002"},
-              {"displayName": "丙", "qq": "3003"}
+              {"displayName": "甲", "qq": "30001"},
+              {"displayName": "乙", "qq": "30002"},
+              {"displayName": "丙", "qq": "30003"}
             ]
             """;
 
@@ -335,7 +335,7 @@ class MemberBatchServiceImplTest {
 
         // 模板里写的正是显示名，旧实现会原样入库，前台按分组聚合时归入「未分组」
         var csv = CSV_HEADER + "\n"
-            + "甲同学,甲@test.local,,5001,校友,\n";
+            + "甲同学,甲@test.local,,50001,校友,\n";
         var result = service.batchImportFromCSV(csv, null).block();
 
         assertThat(result).isNotNull();
@@ -347,7 +347,7 @@ class MemberBatchServiceImplTest {
     @DisplayName("分组名既不是资源名也不是显示名时保留原值，不静默改掉")
     void unknownGroupIsKeptAsIs() {
         var csv = CSV_HEADER + "\n"
-            + "甲同学,甲@test.local,,5002,查无此组,\n";
+            + "甲同学,甲@test.local,,50002,查无此组,\n";
         var result = service.batchImportFromCSV(csv, null).block();
 
         assertThat(result).isNotNull();
@@ -359,7 +359,7 @@ class MemberBatchServiceImplTest {
     @DisplayName("默认分组为空串时不写入空字符串分组")
     void blankDefaultGroupIsIgnored() {
         var csv = CSV_HEADER + "\n"
-            + "甲同学,甲@test.local,,5003,,\n";
+            + "甲同学,甲@test.local,,50003,,\n";
         var result = service.batchImportFromCSV(csv, "  ").block();
 
         assertThat(result).isNotNull();
@@ -376,9 +376,9 @@ class MemberBatchServiceImplTest {
         });
 
         var csv = CSV_HEADER + "\n"
-            + "甲,甲@test.local,,4001,,\n"
-            + "乙,乙@test.local,,4002,,\n"
-            + "丙,丙@test.local,,4003,,\n";
+            + "甲,甲@test.local,,40001,,\n"
+            + "乙,乙@test.local,,40002,,\n"
+            + "丙,丙@test.local,,40003,,\n";
 
         service.batchImportFromCSV(csv, null).block();
 

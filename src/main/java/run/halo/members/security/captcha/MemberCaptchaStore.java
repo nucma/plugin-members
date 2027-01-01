@@ -6,7 +6,6 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Base64;
-import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
@@ -62,14 +61,25 @@ public class MemberCaptchaStore {
         if (previousIdentifier != null) {
             challenges.remove(previousIdentifier);
         }
-        // 满时淘汰最旧的在有效期内的验证码，而不是抛异常让整个发码接口 503
+        // 分片淘汰：容量满时优先淘汰同一 IP 的最旧挑战，只有本 IP 没有挑战时才动其他 IP，
+        // 避免单一来源灌满后把合法用户的挑战全部挤掉（HALO-060）。
+        String ipKey = String.valueOf(clientIp);
         while (challenges.size() >= Math.max(1, capacity)) {
-            Iterator<String> oldest = challenges.keySet().iterator();
-            if (!oldest.hasNext()) {
+            String oldestSameIp = null;
+            String oldestAny = null;
+            for (var entry : challenges.entrySet()) {
+                if (oldestAny == null) {
+                    oldestAny = entry.getKey();
+                }
+                if (oldestSameIp == null && entry.getValue().clientIp().equals(ipKey)) {
+                    oldestSameIp = entry.getKey();
+                }
+            }
+            String victim = oldestSameIp != null ? oldestSameIp : oldestAny;
+            if (victim == null) {
                 break;
             }
-            oldest.next();
-            oldest.remove();
+            challenges.remove(victim);
         }
 
         String identifier;

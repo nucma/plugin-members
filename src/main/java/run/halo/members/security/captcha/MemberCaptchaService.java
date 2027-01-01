@@ -48,20 +48,25 @@ public class MemberCaptchaService {
         String purpose) {
         // 先验单 IP 额度再扣全站额度：否则一个 IP 刷满自己 10 张/分后仍继续扣全站额度，
         // 240 张/分被单个来源烧光，其他正常用户一起被全局限流。
+        String clientIp = clientIpOf(request);
         var admission = limiter.admit(request);
         if (!admission.allowed()) {
             return Mono.just(IssueResult.rateLimited(admission.retryAfterSeconds()));
         }
         var global = limiter.admitGlobal();
         if (!global.allowed()) {
+            limiter.refund(clientIp);
             return Mono.just(IssueResult.rateLimited(global.retryAfterSeconds()));
         }
-        String clientIp = clientIpOf(request);
         return renderGate.execute(() -> {
                 var generated = generator.generate();
                 String identifier = store.issue(purpose, clientIp, generated.answer(),
                     previousIdentifier);
                 return IssueResult.issued(identifier, generated.png());
+            })
+            .doOnError(error -> {
+                limiter.refund(clientIp);
+                limiter.refundGlobal();
             })
             .onErrorResume(Exception.class,
                 error -> Mono.just(IssueResult.unavailable()));

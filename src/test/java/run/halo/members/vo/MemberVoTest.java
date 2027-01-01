@@ -83,6 +83,26 @@ class MemberVoTest {
         assertThat(sortElapsed).isLessThan(Duration.ofMillis(30));
     }
 
+    @Test
+    @DisplayName("公开视图剔除含明文 QQ 的 background 与待审注解，白名单不放行 claim-profile-pending")
+    void publicViewStripsQqAndPendingProfileAnnotations() {
+        var member = member("m5", "2024-03-01T10:00:00Z");
+        member.getSpec().setQq("12345678");
+        member.getSpec().setBackground("备注联系人 12345678");
+        member.getMetadata().setAnnotations(new java.util.HashMap<>(java.util.Map.of(
+            "member.plugin.halo.run/claim-profile-pending",
+            "{\"displayName\":\"李四\"}",
+            "member.plugin.halo.run/review-action", "APPROVED")));
+
+        var publicView = MemberVo.from(member).publicView();
+        assertThat(publicView.getSpec().getBackground()).isNull();
+        assertThat(publicView.getSpec().getQq()).isNull();
+        assertThat(publicView.getMetadata().getAnnotations()).isEmpty();
+        assertThat(MemberVo.from(member).getMetadata().getAnnotations())
+            .doesNotContainKey("member.plugin.halo.run/claim-profile-pending")
+            .containsEntry("member.plugin.halo.run/review-action", "APPROVED");
+    }
+
     private static Member member(String name, String joinedAt) {
         var metadata = new Metadata();
         metadata.setName(name);
