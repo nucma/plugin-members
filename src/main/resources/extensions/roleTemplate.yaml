@@ -19,11 +19,9 @@ rules:
     resources: [ "plugins/members" ]
     resourceNames: [ "PluginMembers" ]
     verbs: [ "get", "list" ]
+  # 只授权插件自己的查询端点（MemberBatchEndpoint.listMembers 按角色返回脱敏 DTO），
+  # 不授予原始 Member 扩展（member.plugin.halo.run/members）的 get/list（HALO-049）。
   - apiGroups: [ "api.member.plugin.halo.run" ]
-    resources: [ "members" ]
-    verbs: [ "get", "list" ]
-  # MemberList uses the console query endpoint even for read-only users.
-  - apiGroups: [ "console.api.member.plugin.halo.run" ]
     resources: [ "members" ]
     verbs: [ "get", "list" ]
   # /members/-/statistics/overall 解析为子资源 members/statistics，name 为 "-"。
@@ -49,6 +47,7 @@ rules:
   - apiGroups: [ "member.plugin.halo.run" ]
     resources: [ "members", "membergroups", "cronmembersubmits" ]
     verbs: [ "create", "patch", "update", "delete", "deletecollection" ]
+  # console 分组的成员 get/list 只给 manage；view 走上方脱敏查询端点
   - apiGroups: [ "console.api.member.plugin.halo.run" ]
     resources: [ "members" ]
     verbs: [ "get", "list", "create" ]

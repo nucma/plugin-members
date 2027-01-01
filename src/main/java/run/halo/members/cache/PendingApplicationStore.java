@@ -43,6 +43,8 @@ public class PendingApplicationStore {
     static final int MAX_PENDING = 2000;
 
     private final ConcurrentHashMap<String, Pending> store = new ConcurrentHashMap<>();
+    /** 容量腾挪与写入必须原子化，否则并发 create 可超限或误淘汰他人刚写入的待审申请（HALO-223）。 */
+    private final Object createLock = new Object();
 
     /**
      * 暂存一份已校验的申请。
@@ -50,11 +52,13 @@ public class PendingApplicationStore {
      * @return 申请令牌与本次验证码
      */
     public Issued create(MemberSubmitRequest request) {
-        String token = UUID.randomUUID().toString().replace("-", "");
-        String code = generateCode();
-        makeRoom();
-        store.put(token, new Pending(request, code, Instant.now()));
-        return new Issued(token, code);
+        synchronized (createLock) {
+            String token = UUID.randomUUID().toString().replace("-", "");
+            String code = generateCode();
+            makeRoom();
+            store.put(token, new Pending(request, code, Instant.now()));
+            return new Issued(token, code);
+        }
     }
 
     /** 先清过期，再按创建时间淘汰最旧的，留出余量；不再整表清空。 */

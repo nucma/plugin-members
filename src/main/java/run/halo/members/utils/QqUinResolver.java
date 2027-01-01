@@ -117,7 +117,11 @@ public final class QqUinResolver {
     private static boolean isAllowed(URI uri) {
         return uri != null
             && "https".equalsIgnoreCase(uri.getScheme())
-            && ALLOWED_HOST.equalsIgnoreCase(uri.getHost());
+            && ALLOWED_HOST.equalsIgnoreCase(uri.getHost())
+            // 禁止 userinfo、非标准端口与 fragment，与 QqLinkUtils/AvatarProxyUrl 白名单一致（HALO-061）
+            && uri.getRawUserInfo() == null
+            && uri.getRawFragment() == null
+            && (uri.getPort() == -1 || uri.getPort() == 443);
     }
 
     private static Optional<String> extractUin(String html) {

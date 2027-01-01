@@ -268,9 +268,27 @@ public class MemberReconciler implements Reconciler<Reconciler.Request> {
             reasonType, propertyName);
     }
 
+    /**
+     * 为指定 Halo 用户/匿名邮箱注册站内通知订阅（HALO-053）。
+     *
+     * <p>此前这里是空方法，导致「管理员站内通知」开关打开后管理员收不到任何站内通知。
+     * 订阅通过 Halo NotificationCenter 注册，异步执行并限时，避免拖慢 Reconciler worker。</p>
+     */
     private void subscribeNotification(String subscriberName, String value,
         String reasonType, String propertyName) {
-        // 成员邮件已改由插件直发，不再注册通知中心订阅；保留方法签名供 reconcile 流程调用
+        if (StringUtils.isBlank(subscriberName) || StringUtils.isBlank(reasonType)) {
+            return;
+        }
+        var subscriber = new Subscription.Subscriber();
+        subscriber.setName(subscriberName);
+        var interest = new Subscription.InterestReason();
+        interest.setReasonType(reasonType);
+        AsyncTaskRegistry.track(notificationCenter.subscribe(subscriber, interest)
+            .timeout(RECONCILE_BLOCK_TIMEOUT)
+            .subscribe(subscription -> log.debug("已注册站内通知订阅: {} -> {}",
+                    subscriberName, reasonType),
+                error -> log.warn("注册站内通知订阅失败: {} -> {}: {}",
+                    subscriberName, reasonType, error.toString())));
     }
 
     /**

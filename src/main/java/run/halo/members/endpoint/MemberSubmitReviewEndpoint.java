@@ -54,6 +54,12 @@ public class MemberSubmitReviewEndpoint implements CustomEndpoint {
     static final Duration REVIEW_TOKEN_TTL = Duration.ofDays(14);
     static final int MAX_REASON_LENGTH = 500;
 
+    /** 免登录审核端点独立限流（HALO-081）：统一按客户端 IP 限制 token 爆破频率。 */
+    private static final run.halo.members.security.RateLimitService REVIEW_RATE_LIMIT =
+        new run.halo.members.security.RateLimitService();
+    private static final int REVIEW_RATE_LIMIT_MAX = 30;
+    private static final Duration REVIEW_RATE_LIMIT_WINDOW = Duration.ofMinutes(5);
+
     private final ReactiveExtensionClient client;
     private final MemberFinderImpl memberFinder;
 
@@ -80,6 +86,10 @@ public class MemberSubmitReviewEndpoint implements CustomEndpoint {
     /* ================= 页面 ================= */
 
     private Mono<ServerResponse> showReviewPage(ServerRequest request) {
+        var limited = checkRateLimit(request);
+        if (limited != null) {
+            return limited;
+        }
         String token = request.queryParam("token").orElse("");
         String action = request.queryParam("action").orElse("");
         return verifyToken(token)
@@ -93,7 +103,22 @@ public class MemberSubmitReviewEndpoint implements CustomEndpoint {
             });
     }
 
+    private Mono<ServerResponse> checkRateLimit(ServerRequest request) {
+        String ip = run.halo.members.utils.RequestUtils.getClientIP(request);
+        if (!REVIEW_RATE_LIMIT.isRequestAllowed("submit-review:" + ip,
+            REVIEW_RATE_LIMIT_MAX, REVIEW_RATE_LIMIT_WINDOW)) {
+            log.warn("免登录审核请求过于频繁，拒绝 ip={}", ip);
+            return html(429, noticePage("请求过于频繁",
+                "尝试次数过多，请稍后再试，或在 Halo 后台审核该申请。", ""));
+        }
+        return null;
+    }
+
     private Mono<ServerResponse> submitReview(ServerRequest request) {
+        var limited = checkRateLimit(request);
+        if (limited != null) {
+            return limited;
+        }
         return request.formData()
             .flatMap(form -> {
                 String token = StringUtils.defaultString(form.getFirst("token"));

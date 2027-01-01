@@ -53,8 +53,8 @@ spec:
           <a th:href="${rejectUrl}" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:11px 20px;border-radius:13px;border:1px solid #7E6E9C;color:#7E6E9C;background:#ffffff;text-decoration:none;font-size:14px;font-weight:600;">驳回申请</a>
         </div>
         <div style="margin-top:24px;background:#faf8fb;border-radius:14px;padding:14px 16px;display:flex;align-items:center;gap:12px;">
-          <img src="https://nucma.cn/themes/theme-nucma/assets/img/nucma-logo.png" width="34" alt="NUCMA" style="display:block;width:34px;height:34px;border:0;">
-          <div style="flex:1;"><div style="font-size:13px;color:#b8453c;letter-spacing:1px;font-weight:600;">全国高校自媒体联盟</div><div style="font-size:11px;color:#8b8094;letter-spacing:1px;margin-top:3px;">nucma.cn</div></div>
+          <img src="[(${brandLogoUrl})]" width="34" alt="[(${brandName})]" style="display:block;width:34px;height:34px;border:0;">
+          <div style="flex:1;"><div style="font-size:13px;color:#b8453c;letter-spacing:1px;font-weight:600;">[(${brandName})]</div><div style="font-size:11px;color:#8b8094;letter-spacing:1px;margin-top:3px;">[(${brandDomain})]</div></div>
         </div>
       </div>
       <div style="max-width:520px;margin:14px auto 0;text-align:center;font-size:11px;color:#8b8094;line-height:1.6;">此为系统通知，请勿直接回复</div>
@@ -83,8 +83,8 @@ spec:
           <div style="display:inline-block;padding:14px 26px;border-radius:14px;background:#f4f2f5;font-size:30px;font-weight:700;letter-spacing:8px;color:#16131a;">[($code)]</div>
           <div style="font-size:12px;color:#64748b;margin-top:12px;">验证码 5 分钟内有效，请勿向他人透露</div>
         </div>        <div style="margin-top:24px;background:#faf8fb;border-radius:14px;padding:14px 16px;display:flex;align-items:center;gap:12px;">
-          <img src="https://nucma.cn/themes/theme-nucma/assets/img/nucma-logo.png" width="34" alt="NUCMA" style="display:block;width:34px;height:34px;border:0;">
-          <div style="flex:1;"><div style="font-size:13px;color:#b8453c;letter-spacing:1px;font-weight:600;">全国高校自媒体联盟</div><div style="font-size:11px;color:#8b8094;letter-spacing:1px;margin-top:3px;">nucma.cn</div></div>
+          <img src="[(${brandLogoUrl})]" width="34" alt="[(${brandName})]" style="display:block;width:34px;height:34px;border:0;">
+          <div style="flex:1;"><div style="font-size:13px;color:#b8453c;letter-spacing:1px;font-weight:600;">[(${brandName})]</div><div style="font-size:11px;color:#8b8094;letter-spacing:1px;margin-top:3px;">[(${brandDomain})]</div></div>
         </div>
       </div>
       <div style="max-width:520px;margin:14px auto 0;text-align:center;font-size:11px;color:#8b8094;line-height:1.6;">如非本人操作请忽略此邮件 · 请勿转发验证码</div>
@@ -113,8 +113,8 @@ spec:
           <div style="display:inline-block;padding:14px 26px;border-radius:14px;background:#f4f2f5;font-size:30px;font-weight:700;letter-spacing:8px;color:#16131a;">[($code)]</div>
           <div style="font-size:12px;color:#64748b;margin-top:12px;">验证码 5 分钟内有效，请勿向他人透露</div>
         </div>        <div style="margin-top:24px;background:#faf8fb;border-radius:14px;padding:14px 16px;display:flex;align-items:center;gap:12px;">
-          <img src="https://nucma.cn/themes/theme-nucma/assets/img/nucma-logo.png" width="34" alt="NUCMA" style="display:block;width:34px;height:34px;border:0;">
-          <div style="flex:1;"><div style="font-size:13px;color:#b8453c;letter-spacing:1px;font-weight:600;">全国高校自媒体联盟</div><div style="font-size:11px;color:#8b8094;letter-spacing:1px;margin-top:3px;">nucma.cn</div></div>
+          <img src="[(${brandLogoUrl})]" width="34" alt="[(${brandName})]" style="display:block;width:34px;height:34px;border:0;">
+          <div style="flex:1;"><div style="font-size:13px;color:#b8453c;letter-spacing:1px;font-weight:600;">[(${brandName})]</div><div style="font-size:11px;color:#8b8094;letter-spacing:1px;margin-top:3px;">[(${brandDomain})]</div></div>
         </div>
       </div>
       <div style="max-width:520px;margin:14px auto 0;text-align:center;font-size:11px;color:#8b8094;line-height:1.6;">如非本人操作请忽略此邮件 · 请勿转发验证码</div>
@@ -159,8 +159,8 @@ spec:
           <span style="flex:1;font-size:14px;font-weight:600;color:#b8453c;background:#f3f1f4;border-radius:13px;padding:10px 13px;">[($groupName)]</span>
         </div>
         <div style="margin-top:24px;background:#faf8fb;border-radius:14px;padding:14px 16px;display:flex;align-items:center;gap:12px;">
-          <img src="https://nucma.cn/themes/theme-nucma/assets/img/nucma-logo.png" width="34" alt="NUCMA" style="display:block;width:34px;height:34px;border:0;">
-          <div style="flex:1;"><div style="font-size:13px;color:#b8453c;letter-spacing:1px;font-weight:600;">全国高校自媒体联盟</div><div style="font-size:11px;color:#8b8094;letter-spacing:1px;margin-top:3px;">nucma.cn</div></div>
+          <img src="[(${brandLogoUrl})]" width="34" alt="[(${brandName})]" style="display:block;width:34px;height:34px;border:0;">
+          <div style="flex:1;"><div style="font-size:13px;color:#b8453c;letter-spacing:1px;font-weight:600;">[(${brandName})]</div><div style="font-size:11px;color:#8b8094;letter-spacing:1px;margin-top:3px;">[(${brandDomain})]</div></div>
         </div>
       </div>
       <div style="max-width:520px;margin:14px auto 0;text-align:center;font-size:11px;color:#8b8094;line-height:1.6;">如非本人操作请忽略此邮件</div>
@@ -213,8 +213,8 @@ spec:
           [(${claimButtonHtml})]
         </div>
         <div style="margin-top:24px;background:#faf8fb;border-radius:14px;padding:14px 16px;display:flex;align-items:center;gap:12px;">
-          <img src="https://nucma.cn/themes/theme-nucma/assets/img/nucma-logo.png" width="34" alt="NUCMA" style="display:block;width:34px;height:34px;border:0;">
-          <div style="flex:1;"><div style="font-size:13px;color:#b8453c;letter-spacing:1px;font-weight:600;">全国高校自媒体联盟</div><div style="font-size:11px;color:#8b8094;letter-spacing:1px;margin-top:3px;">nucma.cn</div></div>
+          <img src="[(${brandLogoUrl})]" width="34" alt="[(${brandName})]" style="display:block;width:34px;height:34px;border:0;">
+          <div style="flex:1;"><div style="font-size:13px;color:#b8453c;letter-spacing:1px;font-weight:600;">[(${brandName})]</div><div style="font-size:11px;color:#8b8094;letter-spacing:1px;margin-top:3px;">[(${brandDomain})]</div></div>
         </div>
       </div>
       <div style="max-width:520px;margin:14px auto 0;text-align:center;font-size:11px;color:#8b8094;line-height:1.6;">如非本人操作请忽略此邮件</div>
@@ -260,8 +260,8 @@ spec:
         </div>
         <div style="margin:14px 0 2px;text-align:center;"><a th:href="${memberUrl}" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:11px 20px;border-radius:13px;border:1px solid #7E6E9C;color:#7E6E9C;background:#ffffff;text-decoration:none;font-size:14px;font-weight:600;">查看成员页</a></div>
         <div style="margin-top:24px;background:#faf8fb;border-radius:14px;padding:14px 16px;display:flex;align-items:center;gap:12px;">
-          <img src="https://nucma.cn/themes/theme-nucma/assets/img/nucma-logo.png" width="34" alt="NUCMA" style="display:block;width:34px;height:34px;border:0;">
-          <div style="flex:1;"><div style="font-size:13px;color:#b8453c;letter-spacing:1px;font-weight:600;">全国高校自媒体联盟</div><div style="font-size:11px;color:#8b8094;letter-spacing:1px;margin-top:3px;">nucma.cn</div></div>
+          <img src="[(${brandLogoUrl})]" width="34" alt="[(${brandName})]" style="display:block;width:34px;height:34px;border:0;">
+          <div style="flex:1;"><div style="font-size:13px;color:#b8453c;letter-spacing:1px;font-weight:600;">[(${brandName})]</div><div style="font-size:11px;color:#8b8094;letter-spacing:1px;margin-top:3px;">[(${brandDomain})]</div></div>
         </div>
       </div>
       <div style="max-width:520px;margin:14px auto 0;text-align:center;font-size:11px;color:#8b8094;line-height:1.6;">如非本人操作请忽略此邮件</div>
@@ -307,8 +307,8 @@ spec:
         </div>
         <div style="margin:14px 0 2px;text-align:center;"><a th:href="${memberUrl}" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:11px 20px;border-radius:13px;border:1px solid #7E6E9C;color:#7E6E9C;background:#ffffff;text-decoration:none;font-size:14px;font-weight:600;">查看成员页</a></div>
         <div style="margin-top:24px;background:#faf8fb;border-radius:14px;padding:14px 16px;display:flex;align-items:center;gap:12px;">
-          <img src="https://nucma.cn/themes/theme-nucma/assets/img/nucma-logo.png" width="34" alt="NUCMA" style="display:block;width:34px;height:34px;border:0;">
-          <div style="flex:1;"><div style="font-size:13px;color:#b8453c;letter-spacing:1px;font-weight:600;">全国高校自媒体联盟</div><div style="font-size:11px;color:#8b8094;letter-spacing:1px;margin-top:3px;">nucma.cn</div></div>
+          <img src="[(${brandLogoUrl})]" width="34" alt="[(${brandName})]" style="display:block;width:34px;height:34px;border:0;">
+          <div style="flex:1;"><div style="font-size:13px;color:#b8453c;letter-spacing:1px;font-weight:600;">[(${brandName})]</div><div style="font-size:11px;color:#8b8094;letter-spacing:1px;margin-top:3px;">[(${brandDomain})]</div></div>
         </div>
       </div>
       <div style="max-width:520px;margin:14px auto 0;text-align:center;font-size:11px;color:#8b8094;line-height:1.6;">如非本人操作请忽略此邮件</div>
@@ -373,8 +373,8 @@ spec:
           <a th:href="${rejectUrl}" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:11px 20px;border-radius:13px;border:1px solid #7E6E9C;color:#7E6E9C;background:#ffffff;text-decoration:none;font-size:14px;font-weight:600;">驳回申请</a>
         </div>
         <div style="margin-top:24px;background:#faf8fb;border-radius:14px;padding:14px 16px;display:flex;align-items:center;gap:12px;">
-          <img src="https://nucma.cn/themes/theme-nucma/assets/img/nucma-logo.png" width="34" alt="NUCMA" style="display:block;width:34px;height:34px;border:0;">
-          <div style="flex:1;"><div style="font-size:13px;color:#b8453c;letter-spacing:1px;font-weight:600;">全国高校自媒体联盟</div><div style="font-size:11px;color:#8b8094;letter-spacing:1px;margin-top:3px;">nucma.cn</div></div>
+          <img src="[(${brandLogoUrl})]" width="34" alt="[(${brandName})]" style="display:block;width:34px;height:34px;border:0;">
+          <div style="flex:1;"><div style="font-size:13px;color:#b8453c;letter-spacing:1px;font-weight:600;">[(${brandName})]</div><div style="font-size:11px;color:#8b8094;letter-spacing:1px;margin-top:3px;">[(${brandDomain})]</div></div>
         </div>
       </div>
       <div style="max-width:520px;margin:14px auto 0;text-align:center;font-size:11px;color:#8b8094;line-height:1.6;">此为系统通知，请勿直接回复</div>
@@ -418,8 +418,8 @@ spec:
         </div>
         <div style="margin:14px 0 2px;text-align:center;"><a th:href="${reviewUrl}" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:11px 20px;border-radius:13px;border:1px solid #7E6E9C;color:#7E6E9C;background:#ffffff;text-decoration:none;font-size:14px;font-weight:600;">查看成员页</a></div>
         <div style="margin-top:24px;background:#faf8fb;border-radius:14px;padding:14px 16px;display:flex;align-items:center;gap:12px;">
-          <img src="https://nucma.cn/themes/theme-nucma/assets/img/nucma-logo.png" width="34" alt="NUCMA" style="display:block;width:34px;height:34px;border:0;">
-          <div style="flex:1;"><div style="font-size:13px;color:#b8453c;letter-spacing:1px;font-weight:600;">全国高校自媒体联盟</div><div style="font-size:11px;color:#8b8094;letter-spacing:1px;margin-top:3px;">nucma.cn</div></div>
+          <img src="[(${brandLogoUrl})]" width="34" alt="[(${brandName})]" style="display:block;width:34px;height:34px;border:0;">
+          <div style="flex:1;"><div style="font-size:13px;color:#b8453c;letter-spacing:1px;font-weight:600;">[(${brandName})]</div><div style="font-size:11px;color:#8b8094;letter-spacing:1px;margin-top:3px;">[(${brandDomain})]</div></div>
         </div>
       </div>
       <div style="max-width:520px;margin:14px auto 0;text-align:center;font-size:11px;color:#8b8094;line-height:1.6;">如非本人操作请忽略此邮件</div>
@@ -467,8 +467,8 @@ spec:
         </div>
         <p style="font-size:14px;color:#16131a;line-height:1.7;margin:16px 0 12px;">期间该成员仍正常公示，处理结果会再发一封邮件通知您。</p>        <div style="margin:14px 0 2px;text-align:center;"><a th:href="${reviewUrl}" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:11px 20px;border-radius:13px;border:1px solid #7E6E9C;color:#7E6E9C;background:#ffffff;text-decoration:none;font-size:14px;font-weight:600;">查看成员页</a></div>
         <div style="margin-top:24px;background:#faf8fb;border-radius:14px;padding:14px 16px;display:flex;align-items:center;gap:12px;">
-          <img src="https://nucma.cn/themes/theme-nucma/assets/img/nucma-logo.png" width="34" alt="NUCMA" style="display:block;width:34px;height:34px;border:0;">
-          <div style="flex:1;"><div style="font-size:13px;color:#b8453c;letter-spacing:1px;font-weight:600;">全国高校自媒体联盟</div><div style="font-size:11px;color:#8b8094;letter-spacing:1px;margin-top:3px;">nucma.cn</div></div>
+          <img src="[(${brandLogoUrl})]" width="34" alt="[(${brandName})]" style="display:block;width:34px;height:34px;border:0;">
+          <div style="flex:1;"><div style="font-size:13px;color:#b8453c;letter-spacing:1px;font-weight:600;">[(${brandName})]</div><div style="font-size:11px;color:#8b8094;letter-spacing:1px;margin-top:3px;">[(${brandDomain})]</div></div>
         </div>
       </div>
       <div style="max-width:520px;margin:14px auto 0;text-align:center;font-size:11px;color:#8b8094;line-height:1.6;">如非本人操作请忽略此邮件</div>
@@ -504,8 +504,8 @@ spec:
         </div>
         <p style="font-size:14px;color:#16131a;line-height:1.7;margin:16px 0 12px;">该链接为一次性链接，补全后即失效。如非本人操作请忽略。</p>        <div style="margin:14px 0 2px;text-align:center;"><a th:href="${claimUrl}" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:11px 20px;border-radius:13px;background:#7E6E9C;color:#ffffff;text-decoration:none;font-size:14px;font-weight:600;">补全好友链接</a></div>
         <div style="margin-top:24px;background:#faf8fb;border-radius:14px;padding:14px 16px;display:flex;align-items:center;gap:12px;">
-          <img src="https://nucma.cn/themes/theme-nucma/assets/img/nucma-logo.png" width="34" alt="NUCMA" style="display:block;width:34px;height:34px;border:0;">
-          <div style="flex:1;"><div style="font-size:13px;color:#b8453c;letter-spacing:1px;font-weight:600;">全国高校自媒体联盟</div><div style="font-size:11px;color:#8b8094;letter-spacing:1px;margin-top:3px;">nucma.cn</div></div>
+          <img src="[(${brandLogoUrl})]" width="34" alt="[(${brandName})]" style="display:block;width:34px;height:34px;border:0;">
+          <div style="flex:1;"><div style="font-size:13px;color:#b8453c;letter-spacing:1px;font-weight:600;">[(${brandName})]</div><div style="font-size:11px;color:#8b8094;letter-spacing:1px;margin-top:3px;">[(${brandDomain})]</div></div>
         </div>
       </div>
       <div style="max-width:520px;margin:14px auto 0;text-align:center;font-size:11px;color:#8b8094;line-height:1.6;">如非本人操作请忽略此邮件</div>
@@ -535,8 +535,8 @@ spec:
           <div style="display:inline-block;padding:14px 26px;border-radius:14px;background:#f4f2f5;font-size:30px;font-weight:700;letter-spacing:8px;color:#16131a;">[($code)]</div>
           <div style="font-size:12px;color:#64748b;margin-top:12px;">验证码 5 分钟内有效，请勿向他人透露</div>
         </div>        <div style="margin-top:24px;background:#faf8fb;border-radius:14px;padding:14px 16px;display:flex;align-items:center;gap:12px;">
-          <img src="https://nucma.cn/themes/theme-nucma/assets/img/nucma-logo.png" width="34" alt="NUCMA" style="display:block;width:34px;height:34px;border:0;">
-          <div style="flex:1;"><div style="font-size:13px;color:#b8453c;letter-spacing:1px;font-weight:600;">全国高校自媒体联盟</div><div style="font-size:11px;color:#8b8094;letter-spacing:1px;margin-top:3px;">nucma.cn</div></div>
+          <img src="[(${brandLogoUrl})]" width="34" alt="[(${brandName})]" style="display:block;width:34px;height:34px;border:0;">
+          <div style="flex:1;"><div style="font-size:13px;color:#b8453c;letter-spacing:1px;font-weight:600;">[(${brandName})]</div><div style="font-size:11px;color:#8b8094;letter-spacing:1px;margin-top:3px;">[(${brandDomain})]</div></div>
         </div>
       </div>
       <div style="max-width:520px;margin:14px auto 0;text-align:center;font-size:11px;color:#8b8094;line-height:1.6;">如非本人操作请忽略此邮件 · 请勿转发验证码</div>

@@ -9,6 +9,18 @@ spec:
   displayName: "成员申请通知管理员"
   description: "有新的成员申请时通知管理员"
   properties:
+    - name: brandName
+      type: string
+      optional: true
+      description: "邮件页脚品牌名称（站点域名或后台配置）"
+    - name: brandDomain
+      type: string
+      optional: true
+      description: "邮件页脚品牌域名（站点基址或后台配置）"
+    - name: brandLogoUrl
+      type: string
+      optional: true
+      description: "邮件页脚品牌 Logo 地址（站点基址或后台配置）"
     - name: adminUsername
       type: string
       description: "管理员用户名"
@@ -44,6 +56,14 @@ spec:
     - name: reviewUrl
       type: string
       description: "审核链接"
+    - name: approveUrl
+      type: string
+      optional: true
+      description: "免登录通过申请链接"
+    - name: rejectUrl
+      type: string
+      optional: true
+      description: "免登录驳回申请链接"
 
 ---
 
@@ -55,6 +75,18 @@ spec:
   displayName: "成员申请提交成功通知"
   description: "提交成员申请后通知用户"
   properties:
+    - name: brandName
+      type: string
+      optional: true
+      description: "邮件页脚品牌名称（站点域名或后台配置）"
+    - name: brandDomain
+      type: string
+      optional: true
+      description: "邮件页脚品牌域名（站点基址或后台配置）"
+    - name: brandLogoUrl
+      type: string
+      optional: true
+      description: "邮件页脚品牌 Logo 地址（站点基址或后台配置）"
     - name: email
       type: string
       description: "邮箱"
@@ -84,6 +116,18 @@ spec:
   displayName: "成员申请审核通过通知"
   description: "管理员审核通过后通知用户"
   properties:
+    - name: brandName
+      type: string
+      optional: true
+      description: "邮件页脚品牌名称（站点域名或后台配置）"
+    - name: brandDomain
+      type: string
+      optional: true
+      description: "邮件页脚品牌域名（站点基址或后台配置）"
+    - name: brandLogoUrl
+      type: string
+      optional: true
+      description: "邮件页脚品牌 Logo 地址（站点基址或后台配置）"
     - name: email
       type: string
       description: "邮箱"
@@ -112,6 +156,18 @@ spec:
     - name: badgeUrl
       type: string
       description: "打开本人工作证并直接出分享图的链接"
+    - name: claimButtonHtml
+      type: string
+      optional: true
+      description: "服务端生成的补全好友链接按钮 HTML（仅此字段允许 raw）"
+    - name: claimUrlText
+      type: string
+      optional: true
+      description: "补全好友链接纯文本"
+    - name: joinedAt
+      type: string
+      optional: true
+      description: "加入日期"
 
 ---
 
@@ -123,6 +179,18 @@ spec:
   displayName: "成员申请拒绝通知"
   description: "管理员拒绝成员申请后通知用户"
   properties:
+    - name: brandName
+      type: string
+      optional: true
+      description: "邮件页脚品牌名称（站点域名或后台配置）"
+    - name: brandDomain
+      type: string
+      optional: true
+      description: "邮件页脚品牌域名（站点基址或后台配置）"
+    - name: brandLogoUrl
+      type: string
+      optional: true
+      description: "邮件页脚品牌 Logo 地址（站点基址或后台配置）"
     - name: email
       type: string
       description: "邮箱"
@@ -156,6 +224,18 @@ spec:
   displayName: "成员下架通知"
   description: "管理员下架已通过成员后通知申请人"
   properties:
+    - name: brandName
+      type: string
+      optional: true
+      description: "邮件页脚品牌名称（站点域名或后台配置）"
+    - name: brandDomain
+      type: string
+      optional: true
+      description: "邮件页脚品牌域名（站点基址或后台配置）"
+    - name: brandLogoUrl
+      type: string
+      optional: true
+      description: "邮件页脚品牌 Logo 地址（站点基址或后台配置）"
     - name: email
       type: string
       description: "邮箱"
@@ -188,6 +268,18 @@ spec:
   displayName: "成员下架验证码"
   description: "发送成员下架申请验证码"
   properties:
+    - name: brandName
+      type: string
+      optional: true
+      description: "邮件页脚品牌名称（站点域名或后台配置）"
+    - name: brandDomain
+      type: string
+      optional: true
+      description: "邮件页脚品牌域名（站点基址或后台配置）"
+    - name: brandLogoUrl
+      type: string
+      optional: true
+      description: "邮件页脚品牌 Logo 地址（站点基址或后台配置）"
     - name: email
       type: string
       description: "邮箱"
@@ -211,6 +303,18 @@ spec:
   displayName: "成员下架申请通知管理员"
   description: "成员提交下架申请时通知管理员与客服邮箱"
   properties:
+    - name: brandName
+      type: string
+      optional: true
+      description: "邮件页脚品牌名称（站点域名或后台配置）"
+    - name: brandDomain
+      type: string
+      optional: true
+      description: "邮件页脚品牌域名（站点基址或后台配置）"
+    - name: brandLogoUrl
+      type: string
+      optional: true
+      description: "邮件页脚品牌 Logo 地址（站点基址或后台配置）"
     - name: adminUsername
       type: string
       description: "管理员用户名"
@@ -260,6 +364,18 @@ spec:
   displayName: "成员下架审核结果通知"
   description: "管理员处理成员下架申请后通知用户"
   properties:
+    - name: brandName
+      type: string
+      optional: true
+      description: "邮件页脚品牌名称（站点域名或后台配置）"
+    - name: brandDomain
+      type: string
+      optional: true
+      description: "邮件页脚品牌域名（站点基址或后台配置）"
+    - name: brandLogoUrl
+      type: string
+      optional: true
+      description: "邮件页脚品牌 Logo 地址（站点基址或后台配置）"
     - name: email
       type: string
       description: "邮箱"
@@ -296,6 +412,18 @@ spec:
   displayName: "成员下架申请受理回执"
   description: "下架申请提交成功后，向申请人回执"
   properties:
+    - name: brandName
+      type: string
+      optional: true
+      description: "邮件页脚品牌名称（站点域名或后台配置）"
+    - name: brandDomain
+      type: string
+      optional: true
+      description: "邮件页脚品牌域名（站点基址或后台配置）"
+    - name: brandLogoUrl
+      type: string
+      optional: true
+      description: "邮件页脚品牌 Logo 地址（站点基址或后台配置）"
     - name: email
       type: string
       description: "邮箱"
@@ -330,6 +458,18 @@ spec:
   displayName: "成员认领链接通知"
   description: "向成员发送 QQ 链接认领通知邮件"
   properties:
+    - name: brandName
+      type: string
+      optional: true
+      description: "邮件页脚品牌名称（站点域名或后台配置）"
+    - name: brandDomain
+      type: string
+      optional: true
+      description: "邮件页脚品牌域名（站点基址或后台配置）"
+    - name: brandLogoUrl
+      type: string
+      optional: true
+      description: "邮件页脚品牌 Logo 地址（站点基址或后台配置）"
     - name: email
       type: string
       description: "收件邮箱"
@@ -357,6 +497,18 @@ spec:
   displayName: "成员认领验证码"
   description: "发送 QQ 链接补全验证码"
   properties:
+    - name: brandName
+      type: string
+      optional: true
+      description: "邮件页脚品牌名称（站点域名或后台配置）"
+    - name: brandDomain
+      type: string
+      optional: true
+      description: "邮件页脚品牌域名（站点基址或后台配置）"
+    - name: brandLogoUrl
+      type: string
+      optional: true
+      description: "邮件页脚品牌 Logo 地址（站点基址或后台配置）"
     - name: email
       type: string
       description: "收件邮箱"
@@ -377,6 +529,18 @@ spec:
   displayName: "成员加入申请验证码"
   description: "向新成员填写的 QQ 邮箱发送加入申请验证码"
   properties:
+    - name: brandName
+      type: string
+      optional: true
+      description: "邮件页脚品牌名称（站点域名或后台配置）"
+    - name: brandDomain
+      type: string
+      optional: true
+      description: "邮件页脚品牌域名（站点基址或后台配置）"
+    - name: brandLogoUrl
+      type: string
+      optional: true
+      description: "邮件页脚品牌 Logo 地址（站点基址或后台配置）"
     - name: email
       type: string
       description: "收件邮箱"
@@ -386,3 +550,23 @@ spec:
     - name: code
       type: string
       description: "验证码"
+
+---
+
+apiVersion: notification.halo.run/v1alpha1
+kind: ReasonType
+metadata:
+  name: admin-member-claim-profile
+  annotations:
+    rbac.authorization.halo.run/ui-permissions: |
+      [ "plugin:members:manage" ]
+spec:
+  displayName: "成员认领资料待复核"
+  description: "autoApprove=false 时成员自助认领拟改昵称/学校，需管理员在后台复核"
+  properties:
+    - name: displayName
+      type: string
+      description: "成员姓名"
+    - name: pendingProfile
+      type: string
+      description: "拟修改的昵称/学校 JSON"

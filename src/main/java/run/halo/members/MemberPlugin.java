@@ -109,7 +109,8 @@ public class MemberPlugin extends BasePlugin {
                 // 清理失败不阻断停用流程
             }
             try {
-                verificationCodeService.cleanup();
+                AsyncTaskRegistry.cancelAll();
+                verificationCodeService.clear();
             } catch (RuntimeException error) {
                 // 同上
             }

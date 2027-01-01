@@ -20,6 +20,7 @@ import { resolveMemberAvatar, resolveMemberEmail } from "@/utils/member-contact"
 import { approveWithdraw, getWithdrawRequests, rejectWithdraw } from "@/api";
 import { invalidateMemberViews, QK_WITHDRAW_REQUESTS } from "@/api/query-keys";
 import { useUiPermissions } from "@/composables/use-ui-permissions";
+import UiPermissionsError from "@/components/UiPermissionsError.vue";
 import { formatDatetime } from "@/utils/date";
 
 interface WithdrawRecord {
@@ -134,6 +135,7 @@ function recordStatus(record: WithdrawRecord) {
 </script>
 
 <template>
+  <UiPermissionsError />
   <VCard :body-class="[':uno: !p-0']">
     <template #header>
       <div class=":uno: flex w-full items-center justify-between bg-gray-50 px-4 py-3">

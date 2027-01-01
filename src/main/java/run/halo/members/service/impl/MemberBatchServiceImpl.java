@@ -80,7 +80,13 @@ public class MemberBatchServiceImpl implements MemberBatchService {
             if (!importInProgress.compareAndSet(false, true)) {
                 return Mono.just(BatchOperationResult.failed(0, "已有导入任务正在进行，请稍后重试"));
             }
-            return action.get().doFinally(signal -> importInProgress.set(false));
+            try {
+                return action.get().doFinally(signal -> importInProgress.set(false));
+            } catch (RuntimeException error) {
+                // 同步抛错时 doFinally 尚未挂上，必须在这里释放闸门，否则后续导入全被拒（HALO-223）
+                importInProgress.set(false);
+                throw error;
+            }
         });
     }
 
@@ -124,6 +130,7 @@ public class MemberBatchServiceImpl implements MemberBatchService {
             .collectList()
             .flatMap(groups -> {
                 String canonical = null;
+                var displayMatches = new ArrayList<String>();
                 for (MemberGroup group : groups) {
                     String name = group.getMetadata() == null ? null : group.getMetadata().getName();
                     if (name == null) {
@@ -131,10 +138,22 @@ public class MemberBatchServiceImpl implements MemberBatchService {
                     }
                     String display = group.getSpec() == null ? null
                         : trimToNull(group.getSpec().getDisplayName());
-                    if (requested.equals(name) || (display != null && requested.equals(display))) {
+                    if (requested.equals(name)) {
                         canonical = name;
                         break;
                     }
+                    if (display != null && requested.equals(display)) {
+                        displayMatches.add(name);
+                    }
+                }
+                if (canonical == null && displayMatches.size() > 1) {
+                    // 同名显示名不再静默取先到者，要求管理员明确指定资源名（HALO-198）
+                    return Mono.just(BatchOperationResult.failed(sizeOf(memberNames),
+                        "存在多个显示名相同的分组（" + displayMatches.size()
+                            + " 个），请改用分组资源名指定；候选：" + String.join("、", displayMatches)));
+                }
+                if (displayMatches.size() == 1) {
+                    canonical = displayMatches.get(0);
                 }
                 if (canonical == null) {
                     return Mono.just(BatchOperationResult.failed(sizeOf(memberNames),
@@ -250,22 +269,40 @@ public class MemberBatchServiceImpl implements MemberBatchService {
                 "单次最多导出 " + MAX_EXPORT_ITEMS + " 名成员，当前 " + names.size() + " 名"));
         }
         DateTimeFormatter formatter = DateTimeFormatter.ISO_LOCAL_DATE_TIME;
-        var written = new java.util.concurrent.atomic.AtomicLong(0);
-        return requireAllExist(names)
-            .thenMany(Flux.concat(
-                Flux.just("\ufeff" + CSV_HEADER + "\n"),
-                Flux.fromIterable(names)
-                    .concatMap(this::fetchForExport)
-                    .filter(member -> member.getSpec() != null)
-                    .map(member -> {
-                        var row = new StringBuilder();
-                        appendCsvRow(row, member, formatter);
-                        if (written.addAndGet(row.length()) > MAX_EXPORT_CHARS) {
-                            throw new PayloadTooLargeException(
-                                "导出内容超过 " + MAX_EXPORT_CHARS + " 字符上限，请缩小导出范围");
-                        }
-                        return row.toString();
-                    })));
+        // 单遍预取 + 预检：先确认全部成员存在且总字符数未超限，再开始发射响应体，
+        // 消除「响应头已提交后超限抛错导致 200 截断文件」与「双查竞态静默少行」（HALO-065/219）。
+        return fetchAllForExport(names)
+            .map(members -> {
+                var csv = new StringBuilder("\ufeff" + CSV_HEADER + "\n");
+                for (Member member : members) {
+                    if (member.getSpec() != null) {
+                        appendCsvRow(csv, member, formatter);
+                    }
+                }
+                if (csv.length() > MAX_EXPORT_CHARS) {
+                    throw new PayloadTooLargeException(
+                        "导出内容超过 " + MAX_EXPORT_CHARS + " 字符上限，请缩小导出范围");
+                }
+                return csv.toString();
+            })
+            .flatMapMany(content -> Flux.defer(() -> chunkString(content, 32_768)));
+    }
+
+    /** 把已预检的内容按固定大小切片发射，避免构造超长单条响应帧。 */
+    private static Flux<String> chunkString(String content, int size) {
+        if (content.isEmpty()) {
+            return Flux.empty();
+        }
+        return Flux.range(0, (content.length() + size - 1) / size)
+            .map(i -> content.substring(i * size, Math.min((i + 1) * size, content.length())));
+    }
+
+    /** 单遍按名单读取成员；任一缺失立即报错，绝不在导出中途静默少行。 */
+    private Mono<List<Member>> fetchAllForExport(List<String> names) {
+        return Flux.fromIterable(names)
+            .concatMap(name -> fetchForExport(name)
+                .switchIfEmpty(Mono.error(new IllegalArgumentException("成员不存在: " + name))))
+            .collectList();
     }
 
     private static final String CSV_HEADER = "账号名称,邮箱,所属学校,QQ号,分组,状态,QQ加好友链接,创建时间";
@@ -335,25 +372,30 @@ public class MemberBatchServiceImpl implements MemberBatchService {
                 "单次最多导出 " + MAX_EXPORT_ITEMS + " 名成员，当前 " + names.size() + " 名"));
         }
         var writer = MAPPER.writerWithDefaultPrettyPrinter();
-        var written = new java.util.concurrent.atomic.AtomicLong(0);
-        var first = new java.util.concurrent.atomic.AtomicBoolean(true);
-        Flux<String> body = Flux.fromIterable(names)
-            .concatMap(this::fetchForExport)
-            .map(member -> {
-                try {
-                    String json = writer.writeValueAsString(member);
-                    String chunk = (first.getAndSet(false) ? "" : ",") + json;
-                    if (written.addAndGet(chunk.length()) > MAX_EXPORT_CHARS) {
-                        throw new PayloadTooLargeException(
-                            "导出内容超过 " + MAX_EXPORT_CHARS + " 字符上限，请缩小导出范围");
+        // 与 CSV 同口径：先单遍预取并预检总大小，再发射 "[" / 内容 / "]"，杜绝 200 截断与少行（HALO-219）
+        return fetchAllForExport(names)
+            .map(members -> {
+                var sb = new StringBuilder("[");
+                boolean first = true;
+                for (Member member : members) {
+                    try {
+                        if (!first) {
+                            sb.append(',');
+                        }
+                        sb.append(writer.writeValueAsString(member));
+                        first = false;
+                        if (sb.length() > MAX_EXPORT_CHARS) {
+                            throw new PayloadTooLargeException(
+                                "导出内容超过 " + MAX_EXPORT_CHARS + " 字符上限，请缩小导出范围");
+                        }
+                    } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+                        throw new RuntimeException("导出JSON失败: " + e.getMessage(), e);
                     }
-                    return chunk;
-                } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
-                    throw new RuntimeException("导出JSON失败: " + e.getMessage(), e);
                 }
-            });
-        return requireAllExist(names)
-            .thenMany(Flux.concat(Flux.just("["), body, Flux.just("]")));
+                sb.append(']');
+                return sb.toString();
+            })
+            .flatMapMany(content -> Flux.defer(() -> chunkString(content, 32_768)));
     }
 
     @Override
@@ -431,7 +473,13 @@ public class MemberBatchServiceImpl implements MemberBatchService {
                 for (int j = 0; j < headers.size(); j++) {
                     // 列数不足按空值补齐。旧实现直接 continue 丢掉整行：
                     // 导 100 行只入库 90 行却报"全部成功"，用户无从发现。
-                    String value = j < record.size() ? stripBom(record.get(j)).trim() : "";
+                    // 不对字段做 trim，保留引号内前后空格，保证导出→导入逐字往返（HALO-066）
+                    String value = j < record.size() ? stripBom(record.get(j)) : "";
+                    // 还原导出时为防 Excel 公式注入加的前导单引号（HALO-066）
+                    if (value.length() > 1 && value.charAt(0) == '\''
+                        && "=+-@\t\r".indexOf(value.charAt(1)) >= 0) {
+                        value = value.substring(1);
+                    }
                     // 空单元格不写字段：写进去是空字符串，而「未填分组」的判定用的是
                     // groupName == null，空串会绕过默认分组变成「空名字分组」。
                     if (value.isEmpty()) {
@@ -442,7 +490,7 @@ public class MemberBatchServiceImpl implements MemberBatchService {
                         case "email", "邮箱" -> spec.setEmail(value);
                         case "school", "所属学校" -> spec.setSchool(value);
                         case "qq", "QQ号" -> spec.setQq(value);
-                        case "groupName", "分组" -> spec.setGroupName(value);
+                        case "groupName", "分组" -> spec.setGroupName(value.trim());
                         case "qqFriendLink", "QQ加好友链接" -> spec.setQqFriendLink(value);
                         default -> {
                             // 未知列忽略：导出文件多了新列不该让整批失败
@@ -490,6 +538,7 @@ public class MemberBatchServiceImpl implements MemberBatchService {
             .collectList()
             .map(groups -> {
                 Map<String, String> aliasToName = new HashMap<>();
+                Set<String> ambiguousAliases = new java.util.HashSet<>();
                 for (MemberGroup group : groups) {
                     String name = group.getMetadata() == null ? null : group.getMetadata().getName();
                     if (name == null) {
@@ -499,14 +548,21 @@ public class MemberBatchServiceImpl implements MemberBatchService {
                     String displayName = group.getSpec() == null
                         ? null : trimToNull(group.getSpec().getDisplayName());
                     if (displayName != null) {
-                        // 两个分组显示名相同时以先到者为准，不覆盖已建立的映射
-                        aliasToName.putIfAbsent(displayName, name);
+                        if (aliasToName.putIfAbsent(displayName, name) != null
+                            && !displayName.equals(name)) {
+                            // 同名显示名不再静默取先到者（HALO-198）
+                            ambiguousAliases.add(displayName);
+                        }
                     }
                 }
                 for (ImportRow row : rows) {
                     String raw = trimToNull(row.spec().getGroupName());
                     if (raw == null) {
                         continue;
+                    }
+                    if (ambiguousAliases.contains(raw)) {
+                        throw new IllegalArgumentException("分组显示名「" + raw
+                            + "」对应多个分组，请改用分组资源名后重新导入");
                     }
                     String resolved = aliasToName.get(raw);
                     if (resolved == null) {
@@ -701,6 +757,11 @@ public class MemberBatchServiceImpl implements MemberBatchService {
         }
         if (email != null && !EMAIL_PATTERN.matcher(email).matches()) {
             return "邮箱格式不正确";
+        }
+        // 防止脏 QQ 占用判重键（HALO-067）：纯数字 QQ 限定 4-12 位；
+        // 兼容历史导入里「非法QQ@#」这类非数字脏值（由 generateMemberName 清洗资源名）。
+        if (qq != null && (qq.matches("\\d+") && !qq.matches("\\d{4,12}"))) {
+            return "QQ号格式不正确";
         }
         return null;
     }

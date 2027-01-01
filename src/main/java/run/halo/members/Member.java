@@ -1,6 +1,9 @@
 package run.halo.members;
 
 import io.swagger.v3.oas.annotations.media.Schema;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.Pattern;
+import jakarta.validation.constraints.Size;
 import lombok.Data;
 import lombok.EqualsAndHashCode;
 import run.halo.app.extension.AbstractExtension;
@@ -16,23 +19,29 @@ import run.halo.app.extension.GVK;
         kind = "Member", plural = "members", singular = "member")
 public class Member extends AbstractExtension {
 
+    @Valid
     private MemberSpec spec;
 
     @Data
     public static class MemberSpec {
         @Schema(requiredMode = Schema.RequiredMode.REQUIRED, description = "账号名称")
+        @Size(max = 100, message = "账号名称不能超过 100 字符")
         private String displayName;
 
         @Schema(description = "联系邮箱")
+        @Size(max = 254, message = "邮箱不能超过 254 字符")
         private String email;
 
         @Schema(description = "账号所属学校")
+        @Size(max = 200, message = "学校名称不能超过 200 字符")
         private String school;
 
         @Schema(description = "学校简名（成员卡优先展示；为空时前台回落显示 school 全名）")
+        @Size(max = 100, message = "学校简名不能超过 100 字符")
         private String schoolAlias;
 
         @Schema(description = "QQ号")
+        @Pattern(regexp = "^$|^\\d{5,12}$", message = "QQ号格式不正确")
         private String qq;
 
 
@@ -63,15 +72,22 @@ public class Member extends AbstractExtension {
         private Integer sortOrder;
 
         @Schema(description = "所属分组")
+        @Size(max = 100, message = "分组名不能超过 100 字符")
+        @Pattern(regexp = "^[^\\r\\n\\t]*$", message = "分组名不能含控制字符")
         private String groupName;
 
         @Schema(description = "审核状态: PENDING(待审核), APPROVED(已通过), REJECTED(已拒绝), WITHDRAW_REQUESTED(申请撤回中)")
+        @Pattern(regexp = "^(PENDING|APPROVED|REJECTED|WITHDRAW_REQUESTED)$",
+            message = "成员状态必须为 PENDING/APPROVED/REJECTED/WITHDRAW_REQUESTED")
         private String status = "PENDING";
 
         @Schema(description = "加入时间（ISO-8601），由管理员自定义；为空时回退到创建时间")
+        @Pattern(regexp = "^$|^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}(:\\d{2}(\\.\\d+)?)?(Z|[+-]\\d{2}:\\d{2})?)?$",
+            message = "加入时间须为 ISO-8601 日期或日期时间")
         private String joinedAt;
 
         @Schema(description = "记录来源: FORM(前台自助提交), CONSOLE(后台创建), 历史数据为空")
+        @Pattern(regexp = "^$|^FORM$|^CONSOLE$", message = "记录来源必须为 FORM/CONSOLE")
         private String origin;
 
         // 保留旧字段以兼容现有数据
@@ -92,6 +108,7 @@ public class Member extends AbstractExtension {
          * 而且成员改名就失效，所以改成挂在成员自己身上。
          */
         @Schema(description = "工作证版式: red(品牌红，默认) / gold(黑金)")
+        @Pattern(regexp = "^$|^red$|^gold$", message = "工作证版式必须为 red/gold")
         private String badgeStyle;
 
         /**
@@ -112,6 +129,7 @@ public class Member extends AbstractExtension {
          * 炭黑底 + 金箔字）。只在 {@link #verified} 决定要显示时才有意义。
          */
         @Schema(description = "「已认证」徽标模板: classic(默认绿) / gold(黑金)；为空时跟随全局默认")
+        @Pattern(regexp = "^$|^classic$|^gold$", message = "认证徽标模板必须为 classic/gold")
         private String verifiedStyle;
     }
 }

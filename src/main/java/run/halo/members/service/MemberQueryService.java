@@ -210,17 +210,20 @@ public class MemberQueryService {
             .thenComparing((MemberVo member) -> member.getJoinedAtTs(),
                 Comparator.nullsLast(Comparator.naturalOrder()))
             .thenComparing(this::displayName, String.CASE_INSENSITIVE_ORDER)
-            .thenComparing((MemberVo member) -> member.getMetadata().getName(),
+            .thenComparing((MemberVo member) -> member.getMetadata() == null ? ""
+                : StringUtils.defaultString(member.getMetadata().getName()),
                 String.CASE_INSENSITIVE_ORDER);
     }
 
     private Instant createdAt(MemberVo member) {
-        Instant creationTimestamp = member.getMetadata().getCreationTimestamp();
+        Instant creationTimestamp = member.getMetadata() == null
+            ? null : member.getMetadata().getCreationTimestamp();
         return creationTimestamp == null ? Instant.EPOCH : creationTimestamp;
     }
 
     private String displayName(MemberVo member) {
-        return StringUtils.defaultString(member.getSpec().getDisplayName());
+        return member.getSpec() == null
+            ? "" : StringUtils.defaultString(member.getSpec().getDisplayName());
     }
 
 

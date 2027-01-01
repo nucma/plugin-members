@@ -147,7 +147,17 @@ public class MemberEndpoint implements CustomEndpoint {
             .map(String::trim).orElse("");
         String purpose;
         if (requestedPurpose.isEmpty()) {
-            purpose = MemberCaptchaService.PURPOSE_APPLY;
+            // 主题前端未传 purpose 时按来源页推断，避免认领/撤回流程拿到 apply 用途的码永远校验失败
+            // （HALO-150/192）；显式传参始终优先。
+            String referer = request.headers().firstHeader("Referer");
+            String path = referer == null ? "" : referer.toLowerCase(java.util.Locale.ROOT);
+            if (path.contains("/claim")) {
+                purpose = MemberCaptchaService.PURPOSE_CLAIM;
+            } else if (path.contains("/withdraw")) {
+                purpose = MemberCaptchaService.PURPOSE_WITHDRAW;
+            } else {
+                purpose = MemberCaptchaService.PURPOSE_APPLY;
+            }
         } else if (MemberCaptchaService.PURPOSE_APPLY.equals(requestedPurpose)
             || MemberCaptchaService.PURPOSE_CLAIM.equals(requestedPurpose)
             || MemberCaptchaService.PURPOSE_WITHDRAW.equals(requestedPurpose)
@@ -170,7 +180,8 @@ public class MemberEndpoint implements CustomEndpoint {
                             "data:image/png;base64,"
                                 + Base64.getEncoder().encodeToString(result.png()),
                             result.expiresInSeconds(),
-                            ""));
+                            "",
+                            purpose));
                     case RATE_LIMITED -> problem(HttpStatus.TOO_MANY_REQUESTS,
                         "https://halo.run/probs/request-not-permitted",
                         "请求过于频繁",
@@ -295,7 +306,7 @@ public class MemberEndpoint implements CustomEndpoint {
                 "请求过于频繁", "验证码已在 5 分钟内发送过，请查收邮件或稍后重试");
         }
         return publishApplyCode(qq, email, code)
-            .doOnError(error -> codeService.invalidate(key))
+            .doOnError(error -> codeService.invalidateIfMatches(key, code))
             .then(ServerResponse.ok().contentType(MediaType.APPLICATION_JSON)
                 .bodyValue(Map.of(
                     "success", true,
@@ -322,7 +333,7 @@ public class MemberEndpoint implements CustomEndpoint {
         attrs.put("displayName", EmailUtils.mask(email));
         attrs.put("code", code);
         return memberDirectMailService.send(USER_MEMBER_APPLY_CODE, attrs, email)
-            .timeout(Duration.ofSeconds(35)); // > 内层 SMTP 的 25s
+            .timeout(Duration.ofSeconds(22)); // > 内层 SMTP 的 20s（含投递前一次重试）
     }
 
     private static String applyCodeKey(String qq) {
@@ -444,28 +455,6 @@ public class MemberEndpoint implements CustomEndpoint {
         return ProblemResponses.write(ProblemResponses.typeOf(status, type, title, detail));
     }
 
-    /**
-     * 校验并消费图形验证码；关闭验证码时直接放行，保证既有集成方式可继续使用。
-     *
-     * @deprecated 提交阶段不再使用：图形验证码自 0.0.58 起只作为 send-apply-code 的
-     *     「发码闸门」，在那一步已校验并消费；提交阶段唯一的凭据是邮箱验证码。
-     *     保留方法体仅为存档，勿在 submitMember 中重新接入——会导致所有走 widget 的
-     *     申请被 400 拒绝（widget 提交不回传图码，且图码已被发码步骤消费）。
-     */
-    @Deprecated
-    private Mono<Void> requireValidCaptcha(SettingConfigMember.BasicConfig config,
-        MemberSubmitRequest request) {
-        return Mono.<Void>fromRunnable(() -> {
-            if (!config.isEnableSubmitCaptcha()) {
-                return;
-            }
-            if (!captchaService.verifyChallenge(request.challengeId(), request.captchaCode())) {
-                log.warn("成员申请验证码校验失败");
-                throw new CaptchaRejectedException("验证码错误或已过期，请重新获取");
-            }
-        });
-    }
-    
     /**
      * 邮箱验证码校验（成员加入申请的必填凭据）。
      *
@@ -594,5 +583,6 @@ public class MemberEndpoint implements CustomEndpoint {
     /**
      * 图形验证码响应，图片以 data URL 返回，客户端只需回传 challengeId
      */
-    public record CaptchaResponse(String challengeId, String image, long expiresInSeconds, String officialPrefix) {}
+    public record CaptchaResponse(String challengeId, String image, long expiresInSeconds,
+                                  String officialPrefix, String purpose) {}
 }

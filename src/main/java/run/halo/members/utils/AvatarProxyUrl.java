@@ -78,15 +78,15 @@ public final class AvatarProxyUrl {
         return Optional.of(uri);
     }
 
-    /** 缓存旁路参数：只有这些字段才视为缓存键的一部分，其余随机参数不影响命中。 */
-    private static final Set<String> VOLATILE_QUERY_KEYS = Set.of("t", "ts", "_", "r", "rand");
+    /** 真正决定头像图片的语义参数白名单；其余随机参数既不串图也不参与缓存键（HALO-194）。 */
+    private static final Set<String> IMAGE_QUERY_KEYS = Set.of(
+        "s", "size", "uin", "uins", "dst_uin", "src_uin", "b", "nk", "dsttype", "type", "aid", "ver");
 
     /**
-     * 规范化缓存键：主机小写 + 路径 + 全部非易变查询参数（按名称排序）。
+     * 规范化缓存键：主机小写 + 路径 + 语义头像参数（按名称排序）。
      *
-     * <p>只保留白名单参数会让「仅非白名单参数不同」的两个头像撞到同一缓存键而串图（HALO-194）；
-     * 因此保留除 {@code t} 等纯缓存破坏参数外的所有参数；{@code t} 这类随机时间戳不参与键，
-     * 避免同一头像靠随机参数无限绕缓存（HALO-193）。</p>
+     * <p>只保留真正决定图片内容的参数：既避免仅随机时间戳/_trace 不同导致串图（同一头像），
+     * 也避免任意非白名单随机参数生成无限个缓存键绕缓存或打满缓存（HALO-193/194）。</p>
      */
     public static String cacheKey(URI uri) {
         StringBuilder key = new StringBuilder();
@@ -99,10 +99,9 @@ public final class AvatarProxyUrl {
             for (String part : query.split("&")) {
                 int eq = part.indexOf('=');
                 String name = eq < 0 ? part : part.substring(0, eq);
-                if (name.isEmpty() || VOLATILE_QUERY_KEYS.contains(name.toLowerCase(Locale.ROOT))) {
-                    continue;
+                if (IMAGE_QUERY_KEYS.contains(name.toLowerCase(Locale.ROOT))) {
+                    kept.add(part);
                 }
-                kept.add(part);
             }
             java.util.Collections.sort(kept);
             if (!kept.isEmpty()) {
