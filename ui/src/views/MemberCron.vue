@@ -1,6 +1,7 @@
 <script lang="ts" setup>
 import { membersCoreApiClient } from "@/api";
 import { useUiPermissions } from "@/composables/use-ui-permissions";
+import UiPermissionsError from "@/components/UiPermissionsError.vue";
 import type { CronMemberSubmit } from "@/types";
 import { formatDatetime } from "@/utils/date";
 import { errorMessage } from "@/utils/error";
@@ -142,6 +143,7 @@ function handleSubmit() {
 
 <template>
   <div class=":uno: space-y-4 p-4">
+    <UiPermissionsError />
     <VAlert
       type="info"
       title="仅清理过期申请记录"

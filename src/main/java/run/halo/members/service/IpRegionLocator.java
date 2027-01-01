@@ -57,6 +57,28 @@ public class IpRegionLocator {
     private volatile Searcher offlineSearcher;
     private volatile boolean offlineInitAttempted;
 
+    /** 后台设置同步值；null 表示未配置，由 JVM 参数/环境变量决定。 */
+    private static volatile Boolean settingsRemoteLookup;
+
+    /** 由后台设置定时同步「第三方 IP 归属地查询」开关（默认关闭）。 */
+    public static void setRemoteLookupFromSettings(Boolean enabled) {
+        settingsRemoteLookup = enabled;
+    }
+
+    /** 日志脱敏：不记录完整访客 IP（HALO-085）。 */
+    static String maskIp(String ip) {
+        if (ip == null || ip.isBlank()) {
+            return "***";
+        }
+        String value = ip.trim();
+        int colon = value.indexOf(':');
+        if (colon > 0) {
+            return value.substring(0, Math.min(colon, 4)) + ":****";
+        }
+        int dot = value.indexOf('.');
+        return dot > 0 ? value.substring(0, dot) + ".*.*.*" : "***";
+    }
+
     /** 查询省/市归属地；私网 IP、网络异常、超时或查询不到均返回 Optional.empty()。 */
     public Mono<Optional<IpRegion>> locate(String ip) {
         if (!isUsablePublicIp(ip)) {
@@ -75,7 +97,7 @@ public class IpRegionLocator {
             .subscribeOn(Schedulers.boundedElastic())
             .timeout(Duration.ofSeconds(4))
             .onErrorResume(error -> {
-                log.debug("IP 归属地查询未成功（{}）：{}", key, error.toString());
+                log.debug("IP 归属地查询未成功（{}）：{}", maskIp(key), error.toString());
                 return Mono.just(Optional.empty());
             })
             .doOnNext(value -> putCache(key, value));
@@ -106,15 +128,20 @@ public class IpRegionLocator {
 
     /**
      * 是否允许把访客 IP 发往第三方在线接口（pconline / ipwho.is）。
-     * 默认关闭，仅使用插件内置的离线库；需要提高覆盖率时由站长显式开启
-     * （-Dmember.ipRegion.remoteLookup=true 或环境变量 MEMBER_IP_REGION_REMOTE_LOOKUP=true）。
+     * 默认关闭，仅使用插件内置的离线库；设置页已明确告知隐私影响，
+     * 站长可后台开启 ipRegionRemoteLookup，也可用
+     * -Dmember.ipRegion.remoteLookup=true 或环境变量 MEMBER_IP_REGION_REMOTE_LOOKUP=true。
      */
     static boolean remoteLookupEnabled() {
         String value = System.getProperty("member.ipRegion.remoteLookup");
         if (value == null || value.isBlank()) {
             value = System.getenv("MEMBER_IP_REGION_REMOTE_LOOKUP");
         }
-        return value != null && "true".equalsIgnoreCase(value.trim());
+        if (value != null && !value.isBlank()) {
+            return "true".equalsIgnoreCase(value.trim());
+        }
+        Boolean configured = settingsRemoteLookup;
+        return configured != null && configured;
     }
 
     Optional<IpRegion> locateIpv4Offline(String ip) {
@@ -126,7 +153,7 @@ public class IpRegionLocator {
             String raw = searcher.search(ip);
             return parseXdbRegion(raw);
         } catch (Throwable t) {
-            log.debug("ip2region 本地查询异常（{}）: {}", ip, t.toString());
+            log.debug("ip2region 本地查询异常（{}）: {}", maskIp(ip), t.toString());
             return Optional.empty();
         }
     }
@@ -202,7 +229,7 @@ public class IpRegionLocator {
             return province.isEmpty() && city.isEmpty()
                 ? Optional.empty() : Optional.of(new IpRegion(province, city));
         } catch (Throwable t) {
-            log.debug("pconline 查询失败（{}）: {}", ip, t.toString());
+            log.debug("pconline 查询失败（{}）: {}", maskIp(ip), t.toString());
             return Optional.empty();
         }
     }
@@ -234,7 +261,7 @@ public class IpRegionLocator {
             return province.isEmpty() && city.isEmpty()
                 ? Optional.empty() : Optional.of(new IpRegion(province, city));
         } catch (Throwable t) {
-            log.debug("ipwho.is 查询失败（{}）: {}", ip, t.toString());
+            log.debug("ipwho.is 查询失败（{}）: {}", maskIp(ip), t.toString());
             return Optional.empty();
         }
     }

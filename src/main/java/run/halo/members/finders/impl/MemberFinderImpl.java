@@ -79,7 +79,7 @@ public class MemberFinderImpl implements MemberFinder {
         ListResult<MemberGroupVo> cached = cachedListResult(cacheKey);
         if (cached != null) {
             log.debug("从缓存获取已审核成员列表");
-            return Mono.just(copyGroupResult(cached));
+            return Mono.just(sanitizeGroupResult(cached));
         }
         
         // 批量查询所有数据，避免N+1问题
@@ -146,11 +146,12 @@ public class MemberFinderImpl implements MemberFinder {
             
             ListResult<MemberGroupVo> result = new ListResult<>(visibleGroups);
             
-            // 缓存结果，同时记下「缓存里这些成员长什么样」
-            rememberVisibleState(visibleGroups);
+            // 缓存结果，同时用原始 spec 记下「缓存里这些成员长什么样」
+            rememberVisibleState(allMembers);
             cacheService.put(cacheKey, result, CACHE_TTL_MEMBERS);
-            
-            return result;
+
+            // 所有返回给模板/匿名接口的成员一律走脱敏视图（HALO-063/069）
+            return sanitizeGroupResult(result);
         })
         .doOnSuccess(result -> log.debug("已审核成员列表查询完成，分组数: {}", result.getItems().size()))
         .doOnError(error -> log.error("查询已审核成员列表失败", error));
@@ -468,18 +469,18 @@ public class MemberFinderImpl implements MemberFinder {
         if (fromIndex >= toIndex) {
             return List.of();
         }
-        // 返回独立副本：调用方就地修改元素不会写穿到缓存里的共享对象
+        // 返回独立脱敏副本：调用方就地修改元素不会写穿到缓存，模板也拿不到邮箱/QQ/认领令牌
         return members.subList(fromIndex, toIndex).stream()
-            .map(MemberVo::copy)
+            .map(member -> member.copy().publicView())
             .toList();
     }
 
-    private static ListResult<MemberGroupVo> copyGroupResult(ListResult<MemberGroupVo> cached) {
+    private static ListResult<MemberGroupVo> sanitizeGroupResult(ListResult<MemberGroupVo> cached) {
         List<MemberGroupVo> copies = cached.getItems().stream()
             .map(group -> group.toBuilder()
                 .members(group.getMembers() == null ? List.of()
                     : group.getMembers().stream()
-                        .map(MemberVo::copy)
+                        .map(member -> member.copy().publicView())
                         .collect(Collectors.toCollection(ArrayList::new)))
                 .build())
             .collect(Collectors.toCollection(ArrayList::new));

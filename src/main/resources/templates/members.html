@@ -77,7 +77,7 @@
         <div class="hp-member-grid" th:unless="${group.members == null or #lists.isEmpty(group.members)}">
           <th:block th:each="member : ${group.members}">
             <a th:if="${not #strings.isEmpty(member.spec.qqFriendLink)}"
-               th:href="${(#strings.startsWith(member.spec.qqFriendLink, 'https://') or #strings.startsWith(member.spec.qqFriendLink, 'http://')) ? member.spec.qqFriendLink : '#'}" target="_blank" rel="noopener noreferrer"
+               th:href="${#strings.matches(member.spec.qqFriendLink, '^https?://[^\\s]+$') ? member.spec.qqFriendLink : '#'}" target="_blank" rel="noopener noreferrer"
                class="hp-member-card">
               <span class="hp-member-avatar">
                 <img th:if="${not #strings.isEmpty(member.spec.avatar)}"

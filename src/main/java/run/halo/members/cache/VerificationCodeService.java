@@ -149,7 +149,8 @@ public class VerificationCodeService {
             return false;
         }
         if (entry.isExpired()) {
-            codeStore.remove(email);
+            // 双参删除只移除刚才看到的那一条，避免误删并发生成的新码（HALO-199）
+            codeStore.remove(email, entry);
             return false;
         }
         return true;
@@ -169,8 +170,25 @@ public class VerificationCodeService {
         codeStore.remove(email);
     }
 
+    /** 发信失败回滚时只作废指定验证码，避免误删另一请求刚生成的新码（HALO-199）。 */
+    public void invalidateIfMatches(String email, String code) {
+        if (email == null || code == null) {
+            return;
+        }
+        codeStore.computeIfPresent(email, (key, entry) ->
+            MessageDigest.isEqual(entry.getCode().getBytes(StandardCharsets.UTF_8),
+                code.getBytes(StandardCharsets.UTF_8)) ? null : entry);
+    }
+
     public void cleanup() {
         codeStore.entrySet().removeIf(entry -> entry.getValue().isExpired());
+    }
+
+    /** 插件停用：连未过期验证码与失败尝试一并清空（HALO-073/158）。 */
+    public void clear() {
+        synchronized (codeLock) {
+            codeStore.clear();
+        }
     }
 
     /**

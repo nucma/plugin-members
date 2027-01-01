@@ -127,14 +127,26 @@ public class CronMemberSubmitReconciler implements Reconciler<Reconciler.Request
         Instant next = nextExecution(expression, now);
         status.setLastCleanedCount(cleanedCount);
         if (cleanResult.truncated()) {
-            // 还有剩余记录：不推进 lastScheduledTimestamp，保证退避重入时仍判定为「已到期」而继续清理
-            status.setLastMessage("本次清理 " + cleanedCount + " 条过期申请，剩余将在稍后继续");
-            status.setNextSchedulingTimestamp(Instant.now(clock).plusSeconds(30));
+            // 确实还有可清理记录、或删除持续失败：不推进 lastScheduledTimestamp，
+            // 失败按连续次数指数退避（30s→60s→120s→240s→300s），避免每 30 秒全量空转（HALO-216）
+            int backoffSeconds = cleanResult.failed() > 0
+                ? Math.min(30 * (1 << Math.min(4,
+                    status.getFailureBackoffSeconds() == null ? 0
+                        : Math.max(0, status.getFailureBackoffSeconds() / 30))), 300)
+                : 30;
+            int nextBackoff = cleanResult.failed() > 0
+                ? Math.min(backoffSeconds * 2, 300) : 0;
+            status.setFailureBackoffSeconds(nextBackoff);
+            status.setLastMessage("本次清理 " + cleanedCount + " 条过期申请"
+                + (cleanResult.failed() > 0 ? "，删除失败 " + cleanResult.failed() + " 条" : "")
+                + "，剩余将在稍后继续");
+            status.setNextSchedulingTimestamp(Instant.now(clock).plusSeconds(backoffSeconds));
             client.update(task);
-            log.info("Cleaned {} expired member submissions, more pending", cleanedCount);
-            // 单轮只处理有限批次，剩余记录退避后再继续，避免长时间占住 Reconciler worker
-            return new Result(true, Duration.ofSeconds(30));
+            log.info("Cleaned {} expired member submissions, failed {}, retry in {}s",
+                cleanedCount, cleanResult.failed(), backoffSeconds);
+            return new Result(true, Duration.ofSeconds(backoffSeconds));
         }
+        status.setFailureBackoffSeconds(0);
         status.setLastScheduledTimestamp(now);
         status.setNextSchedulingTimestamp(next);
         status.setLastMessage("本次清理 " + cleanedCount + " 条过期申请");
@@ -150,6 +162,8 @@ public class CronMemberSubmitReconciler implements Reconciler<Reconciler.Request
     private CleanResult cleanupExpiredSubmissions(CronMemberSubmit.Spec spec, Instant now) {
         int cleaned = 0;
         int batches = 0;
+        int failed = 0;
+        int idleFullPages = 0;
         boolean truncated = false;
         for (String status : new String[] {"REJECTED", "PENDING"}) {
             if ("REJECTED".equals(status) && !spec.isCleanupRejected()) {
@@ -164,7 +178,11 @@ public class CronMemberSubmitReconciler implements Reconciler<Reconciler.Request
             int scannedPages = 0;
             while (true) {
                 if (batches >= CLEAN_MAX_BATCHES || scannedPages >= CLEAN_MAX_SCANNED_PAGES) {
-                    truncated = true;
+                    // 满页但已连续多页无删除且无失败：本次扫描视为完成，推进时间戳回归 cron 节奏；
+                    // 只有仍有待删记录或删除持续失败时才标记 truncated 并退避重入（HALO-216）
+                    truncated = failed > 0
+                        || idleFullPages < 3
+                        || batches >= CLEAN_MAX_BATCHES;
                     break;
                 }
                 var options = ListOptions.builder()
@@ -188,6 +206,7 @@ public class CronMemberSubmitReconciler implements Reconciler<Reconciler.Request
                             client.delete(member);
                             batchCleaned++;
                         } catch (RuntimeException error) {
+                            failed++;
                             log.warn("清理过期成员失败: {}", error.toString());
                         }
                     }
@@ -196,6 +215,9 @@ public class CronMemberSubmitReconciler implements Reconciler<Reconciler.Request
                 scannedPages++;
                 if (batchCleaned > 0) {
                     batches++;
+                    idleFullPages = 0;
+                } else if (page.size() >= CLEAN_PAGE_SIZE && failed == 0) {
+                    idleFullPages++;
                 }
                 if (page.size() < CLEAN_PAGE_SIZE) {
                     break;
@@ -214,10 +236,10 @@ public class CronMemberSubmitReconciler implements Reconciler<Reconciler.Request
                 }
             }
         }
-        return new CleanResult(cleaned, truncated);
+        return new CleanResult(cleaned, truncated, failed);
     }
 
-    private record CleanResult(int cleaned, boolean truncated) {
+    private record CleanResult(int cleaned, boolean truncated, int failed) {
     }
 
     static boolean intervalTooShort(CronExpression expression, Instant now) {

@@ -40,4 +40,35 @@ class RequestUtilsTest {
 
         assertThat(RequestUtils.getClientIP(request)).isEqualTo("203.0.113.8");
     }
+
+    @Test
+    void linkLocalIsNotImplicitlyTrusted() {
+        assertThat(RequestUtils.resolveForTest(
+            new InetSocketAddress("169.254.1.1", 8080),
+            name -> "203.0.113.8")).isEqualTo("169.254.1.1");
+    }
+
+    @Test
+    void supportsExplicitCidrsLegacyPrefixesAndIpv6Normalization() {
+        try {
+            RequestUtils.setConfiguredTrustedProxies("10.0., fd00::/8");
+            // 旧 10.0. 前缀按 10.0.0.0/16 兼容解析，仍不误信 10.1.x.x
+            assertThat(RequestUtils.resolveForTest(
+                new InetSocketAddress("10.0.12.3", 8080),
+                name -> "203.0.113.8")).isEqualTo("203.0.113.8");
+            assertThat(RequestUtils.resolveForTest(
+                new InetSocketAddress("10.1.12.3", 8080),
+                name -> "203.0.113.8")).isEqualTo("10.1.12.3");
+            // 同一 IPv6 不同写法归一化成同一限流键
+            String expanded = RequestUtils.resolveForTest(
+                new InetSocketAddress("fd00::1", 8080),
+                name -> "2001:0db8:0000:0000:0000:0000:0000:0001");
+            String compressed = RequestUtils.resolveForTest(
+                new InetSocketAddress("fd00::1", 8080),
+                name -> "2001:DB8::1");
+            assertThat(expanded).isEqualTo(compressed).startsWith("2001:");
+        } finally {
+            RequestUtils.setConfiguredTrustedProxies("");
+        }
+    }
 }

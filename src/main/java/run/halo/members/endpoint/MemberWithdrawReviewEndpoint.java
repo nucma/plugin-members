@@ -58,7 +58,12 @@ import static run.halo.members.MemberConstant.WITHDRAW_TOKEN_AT;
 @ApiVersion("api.plugin.halo.run/v1alpha1")
 public class MemberWithdrawReviewEndpoint implements CustomEndpoint {
 
-    private static final Duration NOTIFY_TIMEOUT = Duration.ofSeconds(35); // 必须 > 内层 SMTP 的 25s，否则发信没完成就被外层掐断
+    private static final Duration NOTIFY_TIMEOUT = Duration.ofSeconds(22); // 必须 > 内层 SMTP 的 20s（含投递前一次重试），否则发信没完成就被外层掐断
+    /** 免登录审核端点独立限流（HALO-081）：限制 token 爆破频率。 */
+    private static final run.halo.members.security.RateLimitService REVIEW_RATE_LIMIT =
+        new run.halo.members.security.RateLimitService();
+    private static final int REVIEW_RATE_LIMIT_MAX = 30;
+    private static final Duration REVIEW_RATE_LIMIT_WINDOW = Duration.ofMinutes(5);
 
     private final ReactiveExtensionClient client;
     private final MemberFinderImpl memberFinder;
@@ -87,7 +92,22 @@ public class MemberWithdrawReviewEndpoint implements CustomEndpoint {
 
     /* ================= 页面 ================= */
 
+    private Mono<ServerResponse> checkRateLimit(ServerRequest request) {
+        String ip = run.halo.members.utils.RequestUtils.getClientIP(request);
+        if (!REVIEW_RATE_LIMIT.isRequestAllowed("withdraw-review:" + ip,
+            REVIEW_RATE_LIMIT_MAX, REVIEW_RATE_LIMIT_WINDOW)) {
+            log.warn("免登录下架审核请求过于频繁，拒绝 ip={}", ip);
+            return html(429, noticePage("请求过于频繁",
+                "尝试次数过多，请稍后再试，或在 Halo 后台处理该下架申请。", ""));
+        }
+        return null;
+    }
+
     private Mono<ServerResponse> showReviewPage(ServerRequest request) {
+        var limited = checkRateLimit(request);
+        if (limited != null) {
+            return limited;
+        }
         String token = request.queryParam("token").orElse("");
         // 邮件里「驳回申请」那个按钮带的是 action=reject：落到页面上就把驳回表单展开，
         // 省掉「点开了却不知道该点哪儿」的一步
@@ -104,6 +124,10 @@ public class MemberWithdrawReviewEndpoint implements CustomEndpoint {
     }
 
     private Mono<ServerResponse> submitReview(ServerRequest request) {
+        var limited = checkRateLimit(request);
+        if (limited != null) {
+            return limited;
+        }
         return request.formData()
             .flatMap(form -> {
                 String token = StringUtils.defaultString(form.getFirst("token"));
@@ -256,6 +280,11 @@ public class MemberWithdrawReviewEndpoint implements CustomEndpoint {
         return ServerResponse.status(status)
             .contentType(MediaType.TEXT_HTML)
             .header("Cache-Control", "no-store")
+            .header("Referrer-Policy", "no-referrer")
+            .header("X-Content-Type-Options", "nosniff")
+            .header("Content-Security-Policy",
+                "default-src 'none'; style-src 'unsafe-inline'; img-src data:; "
+                    + "form-action 'self'; base-uri 'none'")
             .bodyValue(body);
     }
 

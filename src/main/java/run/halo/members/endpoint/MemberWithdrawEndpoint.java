@@ -68,7 +68,7 @@ public class MemberWithdrawEndpoint {
      * boundedElastic 线程，把整个撤回（乃至其它复用该线程池的接口）一起拖垮。
      * 这里统一给 10 秒：超时即放弃本次通知，不阻断主流程。
      */
-    static final Duration NOTIFY_TIMEOUT = Duration.ofSeconds(35); // 必须 > 内层 SMTP 的 25s，否则发信没完成就被外层掐断
+    static final Duration NOTIFY_TIMEOUT = Duration.ofSeconds(22); // 必须 > 内层 SMTP 的 20s（含投递前一次重试），否则发信没完成就被外层掐断
 
     /**
      * 下架审核链接的有效期。
@@ -224,12 +224,9 @@ public class MemberWithdrawEndpoint {
 
             Member member = found.get();
             String identity = identityOf(member);
-            if (!rateLimitService.isRequestAllowed("withdraw-code:" + identity,
-                3, Duration.ofMinutes(10))) {
-                return NoticeOutcome.responseOnly(problem(HttpStatus.TOO_MANY_REQUESTS,
-                    "request-not-permitted", "请求过于频繁", "验证码发送过于频繁，请稍后再试"));
-            }
 
+            // 先核准状态、QQ 与收件地址，全部通过后才扣成员额度：
+            // 否则伪造请求就能在状态/QQ 不符时烧掉受害者的发码额度（HALO-057）。
             String status = member.getSpec().getStatus();
             if (!"APPROVED".equals(status)
                 && !"PENDING".equals(status)
@@ -248,14 +245,19 @@ public class MemberWithdrawEndpoint {
                 return NoticeOutcome.responseOnly(genericSentResponse());
             }
 
+            // 成员级额度耗尽与「已发送」统一回通用成功文案：匿名调用方无法从状态码/文案
+            // 区分成员是否存在、是否有邮箱或是否已发码（HALO-057）。
+            if (!rateLimitService.isRequestAllowed("withdraw-code:" + identity,
+                3, Duration.ofMinutes(10))) {
+                return NoticeOutcome.responseOnly(genericSentResponse());
+            }
+
             String key = verificationKey(identity);
             // 已存在未失效的验证码时直接复用，不再重发：
             // 否则刷新界面就能反复触发发信，把验证码接口变成向任意邮箱投递的入口
             String code = codeService.generateCodeIfAbsent(key);
             if (code == null) {
-                return NoticeOutcome.responseOnly(problem(HttpStatus.TOO_MANY_REQUESTS,
-                    "verification-code-already-sent", "验证码已发送",
-                    "验证码已在有效期内发送过，请查收邮件或稍后重试"));
+                return NoticeOutcome.responseOnly(genericSentResponse());
             }
             Mono<Void> notice = publishVerificationCode(member, email, code)
                 // 邮件没提交成功就保留验证码，会让用户在有效期内既收不到邮件也无法重新获取，

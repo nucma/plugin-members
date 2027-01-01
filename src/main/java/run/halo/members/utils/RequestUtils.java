@@ -5,6 +5,8 @@ import java.net.InetSocketAddress;
 import java.net.SocketAddress;
 import java.util.Locale;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.web.reactive.function.server.ServerRequest;
 
 /**
@@ -15,6 +17,11 @@ import org.springframework.web.reactive.function.server.ServerRequest;
  * @since 2.0.0
  */
 public class RequestUtils {
+
+    private static final Logger log = LoggerFactory.getLogger(RequestUtils.class);
+
+    /** 由插件后台设置定时同步的可信代理 CIDR 列表（优先于 JVM 参数/环境变量）。 */
+    private static volatile String configuredTrustedProxies = "";
 
     private RequestUtils() {
         // 工具类，禁止实例化
@@ -102,31 +109,79 @@ public class RequestUtils {
         return trimmed.matches("[A-Za-z0-9-]+") ? trimmed : "X-Forwarded-For";
     }
 
+    /** 由后台设置同步可信代理 CIDR；传空表示回落到 JVM 参数/环境变量。 */
+    public static void setConfiguredTrustedProxies(String cidrs) {
+        configuredTrustedProxies = cidrs == null ? "" : cidrs.trim();
+    }
+
     /**
-     * 仅默认信任本机回环/链路本地反代；私网对端不再一律信任 XFF。
-     * 反代在其它固定地址时通过 -Dmember.trustedProxies 或 MEMBER_TRUSTED_PROXIES 显式配置
-     * 真实 CIDR（如 10.0.0.0/8、172.16.0.0/12、fd00::/8）或单个 IP。
+     * 默认只信任明确配置的可信代理 CIDR；回环地址是本机反代的唯一隐式例外
+     * （链路本地 169.254/fe80 不再默认可信，HALO-059）。
+     * 可通过后台设置 trustedProxyCidrs、-Dmember.trustedProxies 或 MEMBER_TRUSTED_PROXIES
+     * 配置真实 CIDR（如 10.0.0.0/8、172.16.0.0/12、fd00::/8）或单个 IP。
+     * 旧版前缀写法（如 10.0.、192.168.）按等价 CIDR 兼容解析并告警（HALO-222）。
      */
     private static boolean isTrustedProxy(InetSocketAddress remoteAddress) {
         InetAddress address = remoteAddress.getAddress();
-        if (address.isAnyLocalAddress() || address.isLoopbackAddress()
-            || address.isLinkLocalAddress()) {
+        if (address.isAnyLocalAddress() || address.isLoopbackAddress()) {
             return true;
         }
-        String configured = System.getProperty("member.trustedProxies");
+        String configured = configuredTrustedProxies;
+        if (configured.isBlank()) {
+            configured = System.getProperty("member.trustedProxies");
+        }
         if (configured == null || configured.isBlank()) {
             configured = System.getenv("MEMBER_TRUSTED_PROXIES");
         }
         if (configured == null || configured.isBlank()) {
             return false;
         }
-        byte[] remoteBytes = address.getAddress();
+        byte[] remoteBytes = normalizedBytes(address);
         for (var raw : configured.split(",")) {
-            if (matchesCidr(remoteBytes, raw.trim())) {
+            String spec = legacyPrefixToCidr(raw.trim());
+            if (matchesCidr(remoteBytes, spec)) {
                 return true;
             }
         }
         return false;
+    }
+
+    /**
+     * 兼容旧版前缀配置（如 {@code 10.0.} → {@code 10.0.0.0/16}），不再静默失效。
+     */
+    private static String legacyPrefixToCidr(String raw) {
+        if (raw == null || !raw.matches("\\d{1,3}(?:\\.\\d{1,3})+\\.$")) {
+            return raw;
+        }
+        String[] parts = raw.substring(0, raw.length() - 1).split("\\.");
+        if (parts.length > 4) {
+            return raw;
+        }
+        StringBuilder cidr = new StringBuilder();
+        for (int i = 0; i < parts.length; i++) {
+            if (i > 0) {
+                cidr.append('.');
+            }
+            cidr.append(parts[i]);
+        }
+        for (int i = parts.length; i < 4; i++) {
+            cidr.append(".0");
+        }
+        int prefix = parts.length * 8;
+        String result = cidr + "/" + prefix;
+        log.warn("可信代理配置 '{}' 使用了旧版前缀写法，已按 '{}' 兼容解析；建议改用标准 CIDR", raw, result);
+        return result;
+    }
+
+    /** IPv4-mapped IPv6（::ffff:a.b.c.d）归一成 IPv4 字节，防止两种写法绕过同一限流键。 */
+    private static byte[] normalizedBytes(InetAddress address) {
+        byte[] bytes = address.getAddress();
+        if (bytes.length == 16 && bytes[0] == 0 && bytes[1] == 0 && bytes[2] == 0
+            && bytes[3] == 0 && bytes[4] == 0 && bytes[5] == (byte) 0xff
+            && bytes[6] == (byte) 0xff) {
+            return new byte[] { bytes[12], bytes[13], bytes[14], bytes[15] };
+        }
+        return bytes;
     }
 
     /**
@@ -277,6 +332,11 @@ public class RequestUtils {
             InetAddress parsed = InetAddress.getByName("[" + value + "]");
             if (!(parsed instanceof java.net.Inet6Address)) {
                 return null;
+            }
+            byte[] normalized = normalizedBytes(parsed);
+            if (normalized.length == 4) {
+                return (normalized[0] & 0xff) + "." + (normalized[1] & 0xff)
+                    + "." + (normalized[2] & 0xff) + "." + (normalized[3] & 0xff);
             }
             return parsed.getHostAddress().toLowerCase(Locale.ROOT);
         } catch (Exception e) {

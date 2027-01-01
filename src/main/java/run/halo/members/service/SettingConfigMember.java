@@ -43,6 +43,8 @@ public interface SettingConfigMember {
         private String blockedIpList;
         private String blockedUserAgentKeywords;
         private boolean rejectMissingUserAgent;
+        private String trustedProxyCidrs = "";
+        private boolean ipRegionRemoteLookup;
         private boolean autoApproveClaim = false;
         /**
          * 发送认领验证码前是否先校验图形验证码。
@@ -86,6 +88,10 @@ public interface SettingConfigMember {
         private Boolean showVerifiedBadge;
         /** 「已认证」徽标的默认模板：classic(绿) / gold(黑金)；null（未配置）按 classic 处理。 */
         private String verifiedStyle;
+        /** 邮件品牌设置（转发自 notification 组，HALO-078）。 */
+        private String mailBrandLogoUrl = "";
+        private String mailBrandName = "";
+        private String mailBrandDomain = "";
         /** 黑金工作证金箔·电脑：video/canvas/none，null 则用默认 video。 */
         private String badgeFoilDesktop;
         /** 黑金工作证金箔·手机：video/canvas/none，null 则用默认 canvas。 */
@@ -255,6 +261,8 @@ public interface SettingConfigMember {
         private String blockedIpList;
         private String blockedUserAgentKeywords;
         private boolean rejectMissingUserAgent;
+        private String trustedProxyCidrs = "";
+        private boolean ipRegionRemoteLookup;
         private boolean autoApproveClaim = false;
         private boolean claimSendCaptcha = true;
     }
@@ -268,6 +276,12 @@ public interface SettingConfigMember {
         private String adminEmail = "";
         /** 下架申请抄送邮箱，设置页就在这个组里；不声明会永远读到默认值。 */
         private String supportEmail = "";
+        /** 邮件品牌 Logo 地址；留空则按站点基址动态推导（HALO-078）。 */
+        private String mailBrandLogoUrl = "";
+        /** 邮件品牌名称；留空则使用站点域名（HALO-078）。 */
+        private String mailBrandName = "";
+        /** 邮件品牌域名；留空则按站点基址动态推导（HALO-078）。 */
+        private String mailBrandDomain = "";
     }
 
     @Data
@@ -280,6 +294,8 @@ public interface SettingConfigMember {
         private String blockedIpList = "";
         private String blockedUserAgentKeywords = "";
         private boolean rejectMissingUserAgent;
+        private String trustedProxyCidrs = "";
+        private boolean ipRegionRemoteLookup;
     }
 
     /**
@@ -300,6 +316,8 @@ public interface SettingConfigMember {
     class VerificationGroupConfig {
         public static final String GROUP = "verification";
         private boolean applyEmailRequired = true;
+        /** 申请图形验证码总开关（旧版 enableSubmitCaptcha 同源，HALO-221）。 */
+        private boolean enableSubmitCaptcha = true;
         private boolean applySendCaptcha = true;
         private String officialApplyCode = "";
         private boolean claimEmailRequired = true;

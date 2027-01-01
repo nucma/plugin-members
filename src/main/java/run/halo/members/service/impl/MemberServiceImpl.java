@@ -72,26 +72,40 @@ public class MemberServiceImpl implements MemberService {
     public Mono<Member> submitMember(MemberEndpoint.MemberSubmitRequest request,
                                      boolean officialBypass) {
         return Mono.fromCallable(() -> requestValidator.validateAndSanitize(request))
-            .flatMap(validatedRequest -> acquireCreationPermit()
-                .flatMap(ignored -> settingConfigMember.getBasicConfig()
-                    .flatMap(config -> ensureNoActiveDuplicate(validatedRequest)
-                        // 官方直通成员直接 APPROVED，不占用待审核容量
-                        .then(officialBypass ? Mono.empty() : ensurePendingCapacity(config))
-                        .then(resolveGroupName(validatedRequest, config))
-                        .map(groupName -> createMember(validatedRequest, config, groupName, officialBypass))
-                        .flatMap(client::create))
-                    .doFinally(signal -> applicationCreationPermit.release())));
+            .flatMap(validatedRequest -> {
+                // 许可持有状态用原子守卫：取消/超时/异常都只释放一次，绝不泄漏许可（HALO-088）
+                var held = new java.util.concurrent.atomic.AtomicBoolean(false);
+                return acquireCreationPermit(held)
+                    .flatMap(ignored -> settingConfigMember.getBasicConfig()
+                        .flatMap(config -> ensureNoActiveDuplicate(validatedRequest)
+                            // 官方直通成员直接 APPROVED，不占用待审核容量
+                            .then(officialBypass ? Mono.empty() : ensurePendingCapacity(config))
+                            .then(resolveGroupName(validatedRequest, config))
+                            .map(groupName -> createMember(validatedRequest, config, groupName, officialBypass))
+                            .flatMap(client::create)))
+                    .doFinally(signal -> {
+                        if (held.compareAndSet(true, false)) {
+                            applicationCreationPermit.release();
+                        }
+                    });
+            });
     }
 
-    private Mono<Boolean> acquireCreationPermit() {
+    private Mono<Boolean> acquireCreationPermit(
+        java.util.concurrent.atomic.AtomicBoolean held) {
         return Mono.fromCallable(() -> {
+                boolean acquired;
                 try {
-                    return applicationCreationPermit.tryAcquire(
+                    acquired = applicationCreationPermit.tryAcquire(
                         PERMIT_WAIT_TIMEOUT.toMillis(), TimeUnit.MILLISECONDS);
                 } catch (InterruptedException error) {
                     Thread.currentThread().interrupt();
                     throw new RateLimitExceededException("提交过于频繁，请稍后重试", error);
                 }
+                if (acquired) {
+                    held.set(true);
+                }
+                return acquired;
             })
             // 阻塞等待必须离开事件循环线程
             .subscribeOn(Schedulers.boundedElastic())
@@ -111,7 +125,10 @@ public class MemberServiceImpl implements MemberService {
      * 宁可慢一点也不能放过重复。
      */
     private Mono<Void> ensureNoActiveDuplicate(MemberEndpoint.MemberSubmitRequest request) {
-        String normalizedEmail = StringUtils.trimToNull(StringUtils.lowerCase(request.email()));
+        // 判重口径必须与 createMember 落库口径一致：邮箱一律由 QQ 推导，
+        // 绝不用表单自填 email 判重，否则可用自填邮箱探测他人是否登记（HALO-083）。
+        String normalizedEmail = StringUtils.trimToNull(StringUtils.lowerCase(
+            EmailUtils.resolveEmail(null, request.qq())));
         String normalizedQq = StringUtils.trimToNull(request.qq());
 
         Mono<Boolean> duplicateByQq = normalizedQq == null
