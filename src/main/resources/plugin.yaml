@@ -4,7 +4,7 @@ metadata:
   name: PluginMembers
 spec:
   version: 0.0.110
-  requires: ">=2.27.0 <3.0.0"
+  requires: ">=2.27.0"
   pluginDependencies:
     mcp-server?: ">=1.3.0 & <2.0.0"
     ai-foundation?: ">=1.0.0 & <2.0.0"
