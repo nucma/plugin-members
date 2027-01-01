@@ -84,7 +84,9 @@ public final class OfficialApplyBypass {
             return false;
         }
         String actual = StringUtils.trimToEmpty(input);
-        if (actual.isEmpty()) {
+        // 正常流量里图形验证码只有 5 位，永远不可能是直通密码（最小 12 位）。
+        // 长度不足的输入不当作密码尝试、不计失败次数，避免普通用户输错图形码把直通密码全局锁死。
+        if (actual.length() < MIN_PASSWORD_LENGTH) {
             return false;
         }
         boolean matched = MessageDigest.isEqual(

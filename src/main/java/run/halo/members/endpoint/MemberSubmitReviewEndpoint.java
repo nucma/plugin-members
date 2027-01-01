@@ -52,6 +52,7 @@ import static org.springdoc.webflux.core.fn.SpringdocRouteBuilder.route;
 public class MemberSubmitReviewEndpoint implements CustomEndpoint {
 
     static final Duration REVIEW_TOKEN_TTL = Duration.ofDays(14);
+    static final int MAX_REASON_LENGTH = 500;
 
     private final ReactiveExtensionClient client;
     private final MemberFinderImpl memberFinder;
@@ -98,6 +99,10 @@ public class MemberSubmitReviewEndpoint implements CustomEndpoint {
                 String token = StringUtils.defaultString(form.getFirst("token"));
                 String action = StringUtils.defaultString(form.getFirst("action"));
                 String reason = StringUtils.defaultString(form.getFirst("reason")).trim();
+                if (reason.length() > MAX_REASON_LENGTH) {
+                    return Mono.just(noticePage("驳回理由过长",
+                        "驳回理由不能超过 " + MAX_REASON_LENGTH + " 字。", ""));
+                }
                 return verifyToken(token)
                     .flatMap(member -> "approve".equals(action)
                         ? approve(member)
@@ -180,7 +185,10 @@ public class MemberSubmitReviewEndpoint implements CustomEndpoint {
                 if (StringUtils.isBlank(stored)) {
                     return Mono.error(new TokenException("这条申请已经处理过了。"));
                 }
-                if (!stored.equals(ReviewTokenUtil.sha256(token))) {
+                if (!java.security.MessageDigest.isEqual(
+                    stored.getBytes(java.nio.charset.StandardCharsets.UTF_8),
+                    ReviewTokenUtil.sha256(token)
+                        .getBytes(java.nio.charset.StandardCharsets.UTF_8))) {
                     return Mono.error(new TokenException("审核链接与本条申请不匹配。"));
                 }
                 if (isExpired(annotations.get(SUBMIT_REVIEW_TOKEN_AT))) {
@@ -197,7 +205,8 @@ public class MemberSubmitReviewEndpoint implements CustomEndpoint {
         try {
             return Instant.parse(issuedAt).plus(REVIEW_TOKEN_TTL).isBefore(Instant.now());
         } catch (DateTimeParseException error) {
-            return false;
+            // 过期时间畸形按已过期处理（fail-closed），否则脏值会让链接永不过期
+            return true;
         }
     }
 
@@ -207,6 +216,11 @@ public class MemberSubmitReviewEndpoint implements CustomEndpoint {
         return ServerResponse.status(status)
             .contentType(MediaType.TEXT_HTML)
             .header("Cache-Control", "no-store")
+            .header("Referrer-Policy", "no-referrer")
+            .header("X-Content-Type-Options", "nosniff")
+            .header("Content-Security-Policy",
+                "default-src 'none'; style-src 'unsafe-inline'; img-src data:; "
+                    + "form-action 'self'; base-uri 'none'")
             .bodyValue(body);
     }
 

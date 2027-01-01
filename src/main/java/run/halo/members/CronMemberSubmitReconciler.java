@@ -32,6 +32,7 @@ public class CronMemberSubmitReconciler implements Reconciler<Reconciler.Request
     static final Duration MIN_INTERVAL = Duration.ofMinutes(5);
     static final int CLEAN_PAGE_SIZE = 200;
     static final int CLEAN_MAX_BATCHES = 10;
+    static final int CLEAN_MAX_SCANNED_PAGES = 40;
 
     private final ExtensionClient client;
     private Clock clock = Clock.systemUTC();
@@ -152,8 +153,12 @@ public class CronMemberSubmitReconciler implements Reconciler<Reconciler.Request
             if ("PENDING".equals(status) && !spec.isCleanupPending()) {
                 continue;
             }
+            // 删除会让后面的记录补位，所以删到东西时停留在第 1 页继续；整页无可删记录
+            // 则翻下一页，避免第一页全是未到期记录时永远扫不到后面的过期记录。
+            int pageNum = 1;
+            int scannedPages = 0;
             while (true) {
-                if (batches >= CLEAN_MAX_BATCHES) {
+                if (batches >= CLEAN_MAX_BATCHES || scannedPages >= CLEAN_MAX_SCANNED_PAGES) {
                     truncated = true;
                     break;
                 }
@@ -161,11 +166,14 @@ public class CronMemberSubmitReconciler implements Reconciler<Reconciler.Request
                     .andQuery(Queries.equal("spec.status", status))
                     .build();
                 var page = client.listBy(Member.class, options,
-                    PageRequestImpl.of(1, CLEAN_PAGE_SIZE, defaultSort())).getItems();
+                    PageRequestImpl.of(pageNum, CLEAN_PAGE_SIZE, defaultSort())).getItems();
                 int batchCleaned = 0;
                 for (Member member : page) {
-                    Instant createdAt = member.getMetadata() == null
-                        ? null : member.getMetadata().getCreationTimestamp();
+                    if (member.getMetadata() == null
+                        || member.getMetadata().getDeletionTimestamp() != null) {
+                        continue;
+                    }
+                    Instant createdAt = member.getMetadata().getCreationTimestamp();
                     String memberStatus = member.getSpec() == null
                         ? null : member.getSpec().getStatus();
                     if (shouldClean(memberStatus, createdAt, spec, now)) {
@@ -178,10 +186,17 @@ public class CronMemberSubmitReconciler implements Reconciler<Reconciler.Request
                     }
                 }
                 cleaned += batchCleaned;
-                batches++;
-                // 一整页都不需要清理说明后续页也不会满足（按默认排序遍历完毕后退出）
-                if (page.size() < CLEAN_PAGE_SIZE || batchCleaned == 0) {
+                scannedPages++;
+                if (batchCleaned > 0) {
+                    batches++;
+                }
+                if (page.size() < CLEAN_PAGE_SIZE) {
                     break;
+                }
+                if (batchCleaned > 0) {
+                    pageNum = 1;
+                } else {
+                    pageNum++;
                 }
                 try {
                     Thread.sleep(20);

@@ -51,6 +51,12 @@ public final class QqLinkUtils {
         if (!"qm.qq.com".equalsIgnoreCase(uri.getHost())) {
             return RULE_MESSAGE;
         }
+        if (uri.getRawUserInfo() != null) {
+            return RULE_MESSAGE;
+        }
+        if (uri.getPort() != -1 && uri.getPort() != 443) {
+            return RULE_MESSAGE;
+        }
         return isOfficialPath(uri.getPath(), uri.getQuery()) ? null : RULE_MESSAGE;
     }
 

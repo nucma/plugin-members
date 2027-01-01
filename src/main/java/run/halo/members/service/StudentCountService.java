@@ -602,6 +602,21 @@ public class StudentCountService {
         return next.toInstant();
     }
 
+    /** 只接受 http/https 绝对链接，防止 javascript: 等危险 scheme 写进快照后被后台/前台渲染成可点击链接。 */
+    static boolean isHttpUrl(String value) {
+        if (value == null) {
+            return false;
+        }
+        try {
+            var uri = java.net.URI.create(value.trim());
+            var scheme = uri.getScheme();
+            return scheme != null && (scheme.equalsIgnoreCase("http") || scheme.equalsIgnoreCase("https"))
+                && uri.getHost() != null && !uri.getHost().isBlank();
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
     /** 管理员手工改数：mode=manual 锁定；mode=ai 则保留当前值并允许后续重算。 */
     public Mono<Map<String, Object>> update(String school, int count, String mode,
                                             String title, String url, String date) {
@@ -612,13 +627,17 @@ public class StudentCountService {
         if (count < 0 || count > 200_000) {
             return Mono.just(result(school, false, "invalid", "人数需在 0 到 20 万之间"));
         }
+        var sourceUrl = url == null ? "" : url.trim();
+        if (!sourceUrl.isEmpty() && !isHttpUrl(sourceUrl)) {
+            return Mono.just(result(school, false, "invalid", "来源链接只支持 http/https 链接"));
+        }
         var safeMode = "ai".equals(mode) ? "ai" : "manual";
         return store.load().flatMap(snapshot -> {
             var entries = new ArrayList<>(snapshot.entries());
             var found = findEntry(entries, key);
             var status = count > 0 ? "DONE" : "NEEDS_MANUAL";
             var entry = new Entry(found == null ? school : found.school(), count, safeMode, status,
-                title == null ? "" : title.trim(), url == null ? "" : url.trim(),
+                title == null ? "" : title.trim(), sourceUrl,
                 date == null ? "" : date.trim(), false, "", 0, "", Instant.now().toString(), "");
             replaceInList(entries, entry);
             long total = StudentCountStore.sumOf(entries);

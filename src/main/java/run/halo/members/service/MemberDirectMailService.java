@@ -147,18 +147,18 @@ public class MemberDirectMailService {
             "APPROVED".equals(vars.get("reviewResult"))
                 ? "您的下架申请已通过，成员信息已下架。" : "您的下架申请未通过，成员信息保持不变。");
         out = out.replace("[(${reviewResult == 'APPROVED' ? '' : '驳回理由：' + rejectReason})]",
-            "APPROVED".equals(vars.get("reviewResult")) ? "" : "驳回理由：" + str(vars.get("rejectReason")));
+            "APPROVED".equals(vars.get("reviewResult")) ? "" : "驳回理由：" + escapeHtml(str(vars.get("rejectReason"))));
         String approve = str(vars.get("approveUrl"));
         out = out.replace("[(${approveUrl != null and approveUrl != '' ? '通过申请（免登录）：' + approveUrl : ''})]",
-            approve.isEmpty() ? "" : "通过申请（免登录）：" + approve);
+            approve.isEmpty() ? "" : "通过申请（免登录）：" + escapeHtml(approve));
         String reject = str(vars.get("rejectUrl"));
         out = out.replace("[(${rejectUrl != null and rejectUrl != '' ? '驳回申请（免登录）：' + rejectUrl : ''})]",
-            reject.isEmpty() ? "" : "驳回申请（免登录）：" + reject);
+            reject.isEmpty() ? "" : "驳回申请（免登录）：" + escapeHtml(reject));
         // 2) 简单内联变量：[(${var})] / [($var)]
         out = replaceVars(out, vars);
         // 3) th:href / th:text / th:utext 属性 -> 原生属性
         for (Map.Entry<String, Object> e : vars.entrySet()) {
-            out = out.replace("th:href=\"${" + e.getKey() + "}\"", "href=\"" + str(e.getValue()) + "\"");
+            out = out.replace("th:href=\"${" + e.getKey() + "}\"", "href=\"" + escapeHtml(str(e.getValue())) + "\"");
         }
         // th:text="${var}" -> 去掉属性并把变量值写进元素文本
         for (Map.Entry<String, Object> e : vars.entrySet()) {
@@ -168,7 +168,7 @@ public class MemberDirectMailService {
                 int gt = out.indexOf('>', idx);
                 int lt = out.indexOf('<', gt + 1);
                 if (gt < 0 || lt < 0) { out = out.replace(attr, ""); break; }
-                String val = str(e.getValue()).replace("$", "\\$").replace("\\", "\\\\");
+                String val = escapeHtml(str(e.getValue()));
                 out = out.substring(0, idx) + out.substring(idx + attr.length(), gt + 1)
                     + val + out.substring(lt);
             }
@@ -188,14 +188,33 @@ public class MemberDirectMailService {
         return v == null ? "" : String.valueOf(v);
     }
 
-    /** 把 [(${name})] / [($name)] 替换为变量值（保留已处理过的三元结果）。 */
+    private static final java.util.regex.Pattern VAR_PATTERN =
+        java.util.regex.Pattern.compile("\\[\\(\\$\\{?([A-Za-z_][A-Za-z0-9_.-]*)\\}?\\)\\]");
+
+    /** 服务端生成的受信 HTML 片段（如认领按钮），原样输出；其余变量一律 HTML 转义，防用户输入注入。 */
+    private static final java.util.Set<String> RAW_HTML_KEYS = java.util.Set.of("claimButtonHtml");
+
+    /**
+     * 把 [(${name})] / [($name)] 替换为变量值（保留已处理过的三元结果）。
+     * 单遍扫描替换：变量值里即使含有 [(${other})] 也不会被二次替换；非受信值按 HTML 文本转义。
+     */
     private static String replaceVars(String text, Map<String, Object> vars) {
-        for (Map.Entry<String, Object> e : vars.entrySet()) {
-            String val = str(e.getValue()).replace("$", "\\$").replace("\\", "\\\\");
-            text = text.replace("[(${" + e.getKey() + "})]", val);
-            text = text.replace("[($" + e.getKey() + ")]", val);
+        var matcher = VAR_PATTERN.matcher(text);
+        var out = new java.lang.StringBuilder();
+        while (matcher.find()) {
+            String key = matcher.group(1);
+            if (!vars.containsKey(key)) {
+                matcher.appendReplacement(out,
+                    java.util.regex.Matcher.quoteReplacement(matcher.group(0)));
+                continue;
+            }
+            String value = str(vars.get(key));
+            String replacement = RAW_HTML_KEYS.contains(key) ? value : escapeHtml(value);
+            matcher.appendReplacement(out,
+                java.util.regex.Matcher.quoteReplacement(replacement));
         }
-        return text;
+        matcher.appendTail(out);
+        return out.toString();
     }
 
     private static String rawConfig(Secret secret) {
@@ -244,6 +263,8 @@ public class MemberDirectMailService {
             props.put("mail.smtp.socketFactory.port", String.valueOf(cfg.port()));
         } else if ("TLS".equalsIgnoreCase(cfg.encryption())) {
             props.put("mail.smtp.starttls.enable", "true");
+            // 必须升级成功，否则服务端不支持 STARTTLS 时会静默明文投递
+            props.put("mail.smtp.starttls.required", "true");
         }
         var session = Session.getInstance(props, new Authenticator() {
             @Override
@@ -256,7 +277,14 @@ public class MemberDirectMailService {
             ? new InternetAddress(cfg.from())
             : new InternetAddress(cfg.from(), cfg.display(), StandardCharsets.UTF_8.name());
         message.setFrom(fromAddress);
-        message.setRecipients(Message.RecipientType.TO, InternetAddress.parse(to));
+        // 收件地址严格按单个地址解析：成员邮箱字段若被污染成「a@x,b@y」，不能再扩成多收件人
+        if (isBlank(to) || to.indexOf(',') >= 0 || to.indexOf(';') >= 0
+            || to.indexOf(' ') >= 0 || to.indexOf('\n') >= 0 || to.indexOf('\r') >= 0) {
+            throw new IllegalArgumentException("收件地址不是有效的单个邮箱");
+        }
+        var recipient = new InternetAddress(to.trim());
+        recipient.validate();
+        message.setRecipient(Message.RecipientType.TO, recipient);
         message.setSubject(subject, StandardCharsets.UTF_8.name());
         message.setContent(htmlBody, "text/html; charset=UTF-8");
         message.saveChanges();
@@ -264,7 +292,8 @@ public class MemberDirectMailService {
     }
 
     private static String escapeHtml(String raw) {
-        return raw.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
+        return raw.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+            .replace("\"", "&quot;").replace("'", "&#39;");
     }
 
     @FunctionalInterface

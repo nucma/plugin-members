@@ -5,6 +5,7 @@ import { computed, ref, watch } from "vue";
 import { studentCountApiClient } from "@/api";
 import type { StudentCountItem, StudentTasksResult } from "@/api";
 import { errorMessage } from "@/utils/error";
+import { useUiPermissions } from "@/composables/use-ui-permissions";
 
 /*
  * 覆盖在校生（首页「服务人数 / 用户」）：按学校存数，同一学校只记一次，首屏按校求和。
@@ -21,6 +22,21 @@ const saving = ref<string>("");
 const refreshing = ref<string>("");
 const refreshingAll = ref(false);
 const newSchool = ref("");
+
+// 只读角色仅可查看：写操作按钮统一按 manage 权限禁用（后端同样按角色拒绝写入）。
+const { can } = useUiPermissions();
+const canManage = computed(() => can("plugin:members:manage"));
+
+/** 只把 http/https 链接渲染为可点击来源，javascript: 等 scheme 一律降级为纯文本。 */
+const safeHttpUrl = (value?: string) => {
+  if (!value) return "";
+  try {
+    const url = new URL(value);
+    return url.protocol === "http:" || url.protocol === "https:" ? url.href : "";
+  } catch {
+    return "";
+  }
+};
 
 const { data, isLoading, refetch } = useQuery<StudentTasksResult>({
   queryKey: ["plugin:members:student-tasks"],
@@ -156,7 +172,7 @@ const handleAddAndRun = () => {
           >
             待 {{ data.counts.pending }} · 计算中 {{ data.counts.running }} · 失败 {{ data.counts.failed }} · 待人工 {{ data.counts.manualNeeded }}
           </span>
-          <VButton size="sm" type="secondary" :loading="refreshingAll" @click="handleRefresh()">
+          <VButton size="sm" type="secondary" :loading="refreshingAll" :disabled="!canManage" @click="handleRefresh()">
             <template #icon><IconRefreshLine /></template>
             全部重算
           </VButton>
@@ -199,6 +215,7 @@ const handleAddAndRun = () => {
             <td class="py-2.5 pr-3">
               <input
                 v-model="draftOf(item).count"
+                :disabled="!canManage"
                 type="number"
                 min="0"
                 class=":uno: h-9 w-28 rounded-md bg-white px-2.5 text-sm outline-none transition-colors focus:border-blue-500"
@@ -208,6 +225,7 @@ const handleAddAndRun = () => {
             <td class="py-2.5 pr-3">
               <input
                 v-model="draftOf(item).ai"
+                :disabled="!canManage"
                 type="checkbox"
                 class=":uno: h-4 w-4 rounded border-gray-300 accent-blue-600"
               />
@@ -222,8 +240,8 @@ const handleAddAndRun = () => {
             </td>
             <td class="py-2.5 pr-3">
               <a
-                v-if="item.sourceUrl"
-                :href="item.sourceUrl"
+                v-if="safeHttpUrl(item.sourceUrl)"
+                :href="safeHttpUrl(item.sourceUrl)"
                 target="_blank"
                 rel="noopener"
                 class="line-clamp-2 max-w-[220px] text-xs text-blue-600 hover:underline"
@@ -244,11 +262,12 @@ const handleAddAndRun = () => {
                 size="xs"
                 type="secondary"
                 :loading="refreshing === item.school || item.status === 'RUNNING'"
+                :disabled="!canManage"
                 @click="handleRefresh(item.school)"
               >
                 重算
               </VButton>
-              <VButton size="xs" class="ml-1" :loading="saving === item.school" @click="handleSave(item)">
+              <VButton size="xs" class="ml-1" :loading="saving === item.school" :disabled="!canManage" @click="handleSave(item)">
                 保存
               </VButton>
             </td>
@@ -259,13 +278,14 @@ const handleAddAndRun = () => {
       <div class="mt-4 flex items-center gap-2 border-t border-gray-100 pt-4">
         <input
           v-model="newSchool"
+          :disabled="!canManage"
           type="text"
           placeholder="输入学校全称，如：重庆市××中学（立即检索计算并加入列表）"
           class=":uno: h-9 max-w-md flex-1 rounded-md bg-white px-2.5 text-sm outline-none transition-colors focus:border-blue-500"
           style="border: 1px solid #d1d5db"
           @keyup.enter="handleAddAndRun"
         />
-        <VButton size="sm" type="primary" :loading="!!refreshing && refreshing === newSchool.trim()" @click="handleAddAndRun">
+        <VButton size="sm" type="primary" :loading="!!refreshing && refreshing === newSchool.trim()" :disabled="!canManage" @click="handleAddAndRun">
           新增并立即计算
         </VButton>
       </div>

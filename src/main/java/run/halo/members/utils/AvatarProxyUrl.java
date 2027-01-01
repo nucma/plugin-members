@@ -77,4 +77,35 @@ public final class AvatarProxyUrl {
         }
         return Optional.of(uri);
     }
+
+    /** 参与缓存键的查询参数：其余随机参数不应造成缓存旁路。 */
+    private static final Set<String> CACHE_QUERY_KEYS = Set.of(
+        "b", "nk", "s", "dst_uin", "spec", "t", "k");
+
+    /**
+     * 规范化缓存键：主机小写 + 路径 + 白名单内的查询参数（排序）。
+     * 随机追加无关参数时仍命中同一个缓存键，避免匿名请求靠改 query 绕开缓存放大上游请求。
+     */
+    public static String cacheKey(URI uri) {
+        StringBuilder key = new StringBuilder();
+        String host = uri.getHost();
+        key.append(host == null ? "" : host.toLowerCase(Locale.ROOT));
+        key.append(uri.getPath() == null ? "" : uri.getPath());
+        String query = uri.getRawQuery();
+        if (query != null && !query.isBlank()) {
+            java.util.List<String> kept = new java.util.ArrayList<>();
+            for (String part : query.split("&")) {
+                int eq = part.indexOf('=');
+                String name = eq < 0 ? part : part.substring(0, eq);
+                if (CACHE_QUERY_KEYS.contains(name)) {
+                    kept.add(part);
+                }
+            }
+            java.util.Collections.sort(kept);
+            if (!kept.isEmpty()) {
+                key.append('?').append(String.join("&", kept));
+            }
+        }
+        return key.toString();
+    }
 }

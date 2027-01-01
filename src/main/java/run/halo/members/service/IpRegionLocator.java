@@ -89,13 +89,32 @@ public class IpRegionLocator {
             if (offline.isPresent()) {
                 return offline;
             }
+            if (!remoteLookupEnabled()) {
+                return Optional.empty();
+            }
             Optional<IpRegion> pconline = locatePconline(ip);
             if (pconline.isPresent()) {
                 return pconline;
             }
             return locateIpwhoIs(ip);
         }
+        if (!remoteLookupEnabled()) {
+            return Optional.empty();
+        }
         return locateIpwhoIs(ip);
+    }
+
+    /**
+     * 是否允许把访客 IP 发往第三方在线接口（pconline / ipwho.is）。
+     * 默认关闭，仅使用插件内置的离线库；需要提高覆盖率时由站长显式开启
+     * （-Dmember.ipRegion.remoteLookup=true 或环境变量 MEMBER_IP_REGION_REMOTE_LOOKUP=true）。
+     */
+    static boolean remoteLookupEnabled() {
+        String value = System.getProperty("member.ipRegion.remoteLookup");
+        if (value == null || value.isBlank()) {
+            value = System.getenv("MEMBER_IP_REGION_REMOTE_LOOKUP");
+        }
+        return value != null && "true".equalsIgnoreCase(value.trim());
     }
 
     Optional<IpRegion> locateIpv4Offline(String ip) {
@@ -120,7 +139,8 @@ public class IpRegionLocator {
                         if (in != null) {
                             offlineSearcher = Searcher.newWithBuffer(in.readAllBytes());
                         } else {
-                            log.warn("插件包内缺少 /ipdb/ip2region.xdb，IPv4 将走在线接口兜底");
+                            log.warn("插件包内缺少 /ipdb/ip2region.xdb；"
+                                + "未显式开启 member.ipRegion.remoteLookup 时不做在线查询");
                         }
                     } catch (Throwable t) {
                         log.warn("加载离线 IPv4 库失败，改用在线接口兜底: {}", t.toString());
@@ -243,6 +263,7 @@ public class IpRegionLocator {
         if (value.indexOf(':') >= 0) {
             String lower = value.toLowerCase(Locale.ROOT);
             return !(lower.equals("::1") || lower.equals("::") || lower.startsWith("fe80:")
+                || lower.startsWith("fec0") || lower.startsWith("ff")
                 || lower.startsWith("fc") || lower.startsWith("fd")
                 || lower.startsWith("2001:db8:") || lower.equals("2001:db8::"));
         }

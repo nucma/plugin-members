@@ -240,15 +240,14 @@ public class MemberClaimEndpoint implements CustomEndpoint {
         }
         String verificationKey = verificationKey(resolvedEmail, qq);
 
-        if (codeService.hasValidCode(verificationKey)) {
+        // 先取退回地址再占位发码：取地址失败时不会留下未发出的验证码占位
+        String url = externalLinkProcessor.processLink("/members");
+        String code = codeService.generateCodeIfAbsent(verificationKey);
+        if (code == null) {
             // 本次并未真的发信，不能再报「已发送」；这条不泄露成员存在性，可以明说
             return PreparedClaimCode.rejected(
                 errorResponse(429, "验证码已在 5 分钟内发送过，请稍后再试"));
         }
-
-        // 先取退回地址再生成验证码：取地址失败时就没有验证码需要回滚
-        String url = externalLinkProcessor.processLink("/members");
-        String code = codeService.generateCode(verificationKey);
         return new PreparedClaimCode(member, resolvedEmail, code, verificationKey, url,
             claimCodeAccepted());
     }
@@ -340,6 +339,9 @@ public class MemberClaimEndpoint implements CustomEndpoint {
                                 if (spec.getQqFriendLink() != null && !spec.getQqFriendLink().isBlank()) {
                                     return errorResponse(409, "该成员的 QQ 链接已设置，无法重复认领");
                                 }
+                                if ("REJECTED".equals(spec.getStatus())) {
+                                    return errorResponse(409, "该成员申请已被驳回，无法自助认领");
+                                }
 
                                 String profileError = applyProfile(member, body.displayName(),
                                     body.school());
@@ -349,7 +351,11 @@ public class MemberClaimEndpoint implements CustomEndpoint {
                                 spec.setQqFriendLink(friendLink);
 
                                 if (!config.isAutoApproveClaim()) {
-                                    spec.setStatus("PENDING");
+                                    // 已公示（APPROVED）的成员补全链接时不能被重新打回待审；
+                                    // 其余状态（PENDING 等）按待审处理，走管理员复核。
+                                    if (!"APPROVED".equals(spec.getStatus())) {
+                                        spec.setStatus("PENDING");
+                                    }
                                     return client.update(member)
                                         .doOnNext(updated -> memberFinder.evictCache())
                                         // 资料已落库：通知发不出去不能再报 500，否则用户以为失败并重复提交
@@ -444,6 +450,9 @@ public class MemberClaimEndpoint implements CustomEndpoint {
         var spec = member.getSpec();
         if (spec.getQqFriendLink() != null && !spec.getQqFriendLink().isBlank()) {
             return errorResponse(409, "该成员的 QQ 链接已设置，无法重复认领");
+        }
+        if ("REJECTED".equals(spec.getStatus())) {
+            return errorResponse(409, "该成员申请已被驳回，无法自助认领");
         }
         String profileError = applyProfile(member, body.displayName(), body.school());
         if (profileError != null) {

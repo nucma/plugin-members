@@ -41,8 +41,13 @@ class OfficialApplyBypassTest {
     @DisplayName("连续失败触发单 IP 与全局锁定")
     void repeatedFailuresLockOut() {
         String configured = "Nucma2026Secure";
+        // 图形验证码长短的正常输入不计入密码失败：连输 20 次短输入也不能锁住直通密码
+        for (int i = 0; i < 20; i++) {
+            assertThat(OfficialApplyBypass.matchesPassword(configured, "ABCD" + i, "9.9.9.9")).isFalse();
+        }
+        assertThat(OfficialApplyBypass.matchesPassword(configured, configured, "9.9.9.9")).isTrue();
         for (int i = 0; i < 5; i++) {
-            assertThat(OfficialApplyBypass.matchesPassword(configured, "wrong-" + i, "1.2.3.4")).isFalse();
+            assertThat(OfficialApplyBypass.matchesPassword(configured, "wrong-password-" + i, "1.2.3.4")).isFalse();
         }
         assertThat(OfficialApplyBypass.matchesPassword(configured, configured, "1.2.3.4")).isFalse();
         assertThat(OfficialApplyBypass.matchesPassword(configured, configured, "5.6.7.8")).isTrue();

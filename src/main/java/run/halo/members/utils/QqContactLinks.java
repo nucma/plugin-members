@@ -22,8 +22,20 @@ public final class QqContactLinks {
 
     private static final Pattern QQ_NUMBER = Pattern.compile("^\\d{5,12}$");
 
-    /** 手机端兜底短链前缀：29 字符级，二维码容错 M 下仅需 v3（29×29），远低于长中转链的 v9（53×53） */
-    public static final String MOBILE_FALLBACK_PREFIX = "https://nucma.cn/q/";
+    /**
+     * 手机端兜底短链前缀：默认沿用 nucma.cn；部署到其它域名时由
+     * {@code MemberLinkBaseInitializer} 用 Halo ExternalLinkProcessor 覆盖成本站地址。
+     */
+    public static volatile String MOBILE_FALLBACK_PREFIX = "https://nucma.cn/q/";
+
+    /** 供启动时按站点真实域名覆盖短链前缀，自动补齐结尾斜杠。 */
+    public static void useSiteBase(String siteBase) {
+        String value = StringUtils.trimToNull(siteBase);
+        if (value == null) {
+            return;
+        }
+        MOBILE_FALLBACK_PREFIX = value.endsWith("/") ? value : value + "/";
+    }
 
     /**
      * 短链 302 落地目标前缀：ti.qq.com 官方中转页（内层完整标准转义），

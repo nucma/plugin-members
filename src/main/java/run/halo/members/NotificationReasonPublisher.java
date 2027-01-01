@@ -329,8 +329,7 @@ public class NotificationReasonPublisher {
                 .build();
             memberDirectMailService.send(ADMIN_MEMBER_SUBMIT, ReasonDataConverter.toAttributeMap(attributes), adminEmail)
                 .timeout(NOTIFY_TIMEOUT)
-                .doOnError(err -> log.warn("成员邮件发送失败（异步，不影响主流程）: {}", err.toString()))
-                .subscribe();
+                .block(NOTIFY_TIMEOUT.plusSeconds(5));
         }
 
         @Builder
@@ -374,8 +373,7 @@ public class NotificationReasonPublisher {
                 .build();
             memberDirectMailService.send(USER_MEMBER_SUBMIT, ReasonDataConverter.toAttributeMap(attributes), email)
                 .timeout(NOTIFY_TIMEOUT)
-                .doOnError(err -> log.warn("成员邮件发送失败（异步，不影响主流程）: {}", err.toString()))
-                .subscribe();
+                .block(NOTIFY_TIMEOUT.plusSeconds(5));
         }
 
         @Builder
@@ -415,7 +413,7 @@ public class NotificationReasonPublisher {
                     sendMail(member, email, null);
                     return Mono.empty();
                 })
-                .subscribe();
+                .block(NOTIFY_TIMEOUT.plusSeconds(5));
         }
 
         private void sendMail(Member member, String email, String claimToken) {
@@ -465,8 +463,7 @@ public class NotificationReasonPublisher {
                 .build();
             memberDirectMailService.send(REVIEW_MEMBER_SUBMIT, ReasonDataConverter.toAttributeMap(attributes), email)
                 .timeout(NOTIFY_TIMEOUT)
-                .doOnError(err -> log.warn("成员邮件发送失败（异步，不影响主流程）: {}", err.toString()))
-                .subscribe();
+                .block(NOTIFY_TIMEOUT.plusSeconds(5));
         }
 
         /** 加入时间：优先成员自己的 joinedAt，没有就退回创建时间，统一按北京时日收起 */
@@ -527,8 +524,7 @@ public class NotificationReasonPublisher {
                 .build();
             memberDirectMailService.send(REVIEW_MEMBER_REJECT, ReasonDataConverter.toAttributeMap(attributes), email)
                 .timeout(NOTIFY_TIMEOUT)
-                .doOnError(err -> log.warn("成员邮件发送失败（异步，不影响主流程）: {}", err.toString()))
-                .subscribe();
+                .block(NOTIFY_TIMEOUT.plusSeconds(5));
         }
 
         @Builder
@@ -575,8 +571,7 @@ public class NotificationReasonPublisher {
                 .build();
             memberDirectMailService.send(REVIEW_MEMBER_OFFLINE, ReasonDataConverter.toAttributeMap(attributes), email)
                 .timeout(NOTIFY_TIMEOUT)
-                .doOnError(err -> log.warn("成员邮件发送失败（异步，不影响主流程）: {}", err.toString()))
-                .subscribe();
+                .block(NOTIFY_TIMEOUT.plusSeconds(5));
         }
 
         @Builder
