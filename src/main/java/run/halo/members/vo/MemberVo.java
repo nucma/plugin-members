@@ -8,6 +8,7 @@ import java.time.format.DateTimeParseException;
 import lombok.Builder;
 import lombok.Data;
 import lombok.extern.slf4j.Slf4j;
+import run.halo.app.extension.Metadata;
 import run.halo.app.extension.MetadataOperator;
 import run.halo.members.Member;
 import run.halo.members.utils.AvatarUtils;
@@ -95,7 +96,7 @@ public class MemberVo {
      */
     public MemberVo copy() {
         return MemberVo.builder()
-            .metadata(copyMetadata(metadata))
+            .metadata(sanitizeMetadata(metadata))
             .spec(copySpec(spec))
             .joinedAtTs(joinedAtTs)
             .email(email)
@@ -108,8 +109,88 @@ public class MemberVo {
     }
 
     /**
-     * 模板/Finder 可见的元数据副本：剔除认领令牌摘要等敏感注解（HALO-049/063），
-     * 其余注解（审核动作、学校、排序等）保留供主题与后台使用。
+     * 面向主题模板与匿名接口的展示视图（HALO-049/063）：
+     * 去掉邮箱、QQ 号、认领令牌与任意注解，头像/好友链接若含明文 QQ 号也一并剔除，
+     * 仅保留渲染成员卡片所需的字段，杜绝通过 contactUrl/avatar/annotations 绕过脱敏。
+     */
+    public MemberVo publicView() {
+        var source = copySpec(spec);
+        String qq = source == null ? null : source.getQq();
+        String qqFriendLink = source == null ? null : source.getQqFriendLink();
+        String avatarUrl = source == null ? null : source.getAvatar();
+        String normalizedQq = QqContactLinks.normalizeQq(qq);
+        if (source != null) {
+            source.setEmail(null);
+            source.setQq(null);
+            if (!normalizedQq.isEmpty()) {
+                // 兜底短链与 qlogo 头像会在 URL 里带明文 QQ 号，不能上送匿名访客
+                if (qqFriendLink != null && qqFriendLink.contains(normalizedQq)) {
+                    source.setQqFriendLink(null);
+                    qqFriendLink = null;
+                }
+                if (avatarUrl != null && avatarUrl.contains(normalizedQq)) {
+                    source.setAvatar(null);
+                    avatarUrl = null;
+                }
+            }
+        }
+        Metadata metadata = new Metadata();
+        MetadataOperator fromMetadata = sanitizeMetadata(this.metadata);
+        if (fromMetadata != null) {
+            metadata.setName(fromMetadata.getName());
+            metadata.setVersion(fromMetadata.getVersion());
+            metadata.setCreationTimestamp(fromMetadata.getCreationTimestamp());
+            metadata.setDeletionTimestamp(fromMetadata.getDeletionTimestamp());
+            if (fromMetadata.getLabels() != null) {
+                metadata.setLabels(new java.util.HashMap<>(fromMetadata.getLabels()));
+            }
+        }
+        // 显式空注解：保证脱敏视图序列化后也没有任何 annotations 键
+        metadata.setAnnotations(new java.util.HashMap<>());
+        return MemberVo.builder()
+            .metadata(metadata)
+            .spec(source)
+            .joinedAtTs(joinedAtTs)
+            .email(null)
+            .avatar(avatarUrl)
+            .contactUrl(QqContactLinks.mobileUrl(qqFriendLink, null))
+            .contactMobileUrl(QqContactLinks.mobileUrl(qqFriendLink, null))
+            .contactPcUrl(QqContactLinks.pcUrl(qqFriendLink, null))
+            .contactFallback(false)
+            .build();
+    }
+
+    /**
+     * 面向「成员查看」只读角色的裁剪 DTO（HALO-049）：
+     * 保留后台只读列表需要的名称/学校/状态/分组/时间，去掉邮箱、QQ、好友链接、
+     * 头像与全部 annotations（含认领令牌摘要等敏感注解）。
+     */
+    public MemberVo redactedForView() {
+        var visible = publicView();
+        var redactedSpec = copySpec(visible.getSpec());
+        if (redactedSpec != null) {
+            redactedSpec.setQqFriendLink(null);
+            redactedSpec.setAvatar(null);
+        }
+        return MemberVo.builder()
+            .metadata(visible.getMetadata())
+            .spec(redactedSpec)
+            .joinedAtTs(visible.getJoinedAtTs())
+            .build();
+    }
+
+    /** 允许透出到 DTO 的非敏感注解白名单；其余（含 claim-token 摘要与任意自定义注解）一律剔除。 */
+    private static final java.util.Set<String> SAFE_ANNOTATIONS = java.util.Set.of(
+        "member.plugin.halo.run/review-action",
+        "member.plugin.halo.run/review-description",
+        "member.plugin.halo.run/offline-at",
+        "member.plugin.halo.run/offline-reason",
+        "member.plugin.halo.run/offline-source",
+        "member.plugin.halo.run/claim-profile-pending");
+
+    /**
+     * 模板/Finder 可见的元数据副本：只保留白名单注解（HALO-049/063），
+     * 认领令牌摘要与任意其它注解不会经 VO 外泄。
      */
     private static MetadataOperator sanitizeMetadata(MetadataOperator source) {
         if (source == null) {
@@ -126,30 +207,11 @@ public class MemberVo {
         if (source.getAnnotations() != null) {
             var annotations = new java.util.HashMap<String, String>();
             source.getAnnotations().forEach((key, value) -> {
-                if (key != null && key.startsWith("member.plugin.halo.run/claim-token")) {
-                    return;
+                if (key != null && SAFE_ANNOTATIONS.contains(key)) {
+                    annotations.put(key, value);
                 }
-                annotations.put(key, value);
             });
             copied.setAnnotations(annotations);
-        }
-        return copied;
-    }
-
-    private static MetadataOperator copyMetadata(MetadataOperator source) {
-        if (source == null) {
-            return null;
-        }
-        var copied = new run.halo.app.extension.Metadata();
-        copied.setName(source.getName());
-        copied.setVersion(source.getVersion());
-        copied.setCreationTimestamp(source.getCreationTimestamp());
-        copied.setDeletionTimestamp(source.getDeletionTimestamp());
-        if (source.getLabels() != null) {
-            copied.setLabels(new java.util.HashMap<>(source.getLabels()));
-        }
-        if (source.getAnnotations() != null) {
-            copied.setAnnotations(new java.util.HashMap<>(source.getAnnotations()));
         }
         return copied;
     }

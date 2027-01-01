@@ -2,6 +2,7 @@ package run.halo.members.service.impl;
 
 import java.util.Optional;
 
+import org.apache.commons.lang3.StringUtils;
 import org.springframework.stereotype.Component;
 
 import lombok.RequiredArgsConstructor;
@@ -75,6 +76,12 @@ public class SettingConfigMemberImpl implements SettingConfigMember {
         // supportEmail 的设置项在 notification 组，必须从这里读；老配置没有这个键时留空。
         config.setSupportEmail(notificationConfig != null
             ? notificationConfig.getSupportEmail() : "");
+        config.setMailBrandLogoUrl(notificationConfig == null
+            ? "" : StringUtils.defaultString(notificationConfig.getMailBrandLogoUrl()));
+        config.setMailBrandName(notificationConfig == null
+            ? "" : StringUtils.defaultString(notificationConfig.getMailBrandName()));
+        config.setMailBrandDomain(notificationConfig == null
+            ? "" : StringUtils.defaultString(notificationConfig.getMailBrandDomain()));
 
         var securityConfig = security.orElse(null);
         config.setEnableRateLimit(securityConfig != null
@@ -91,6 +98,10 @@ public class SettingConfigMemberImpl implements SettingConfigMember {
             ? securityConfig.getBlockedUserAgentKeywords() : basic.getBlockedUserAgentKeywords());
         config.setRejectMissingUserAgent(securityConfig != null
             ? securityConfig.isRejectMissingUserAgent() : basic.isRejectMissingUserAgent());
+        config.setTrustedProxyCidrs(StringUtils.defaultString(securityConfig != null
+            ? securityConfig.getTrustedProxyCidrs() : basic.getTrustedProxyCidrs()));
+        config.setIpRegionRemoteLookup(securityConfig != null
+            ? securityConfig.isIpRegionRemoteLookup() : basic.isIpRegionRemoteLookup());
         // 认领专用配置：优先读 claim 组，缺失时回退旧位置（basic），保证升级无损
         var claimConfig = claim.orElse(null);
         config.setAutoApproveClaim(claimConfig != null
@@ -99,8 +110,9 @@ public class SettingConfigMemberImpl implements SettingConfigMember {
         var verificationConfig = verification.orElse(null);
         config.setApplyEmailRequired(verificationConfig == null
             || verificationConfig.isApplyEmailRequired());
-        config.setApplySendCaptcha(verificationConfig == null
-            || verificationConfig.isApplySendCaptcha());
+        boolean submitCaptchaEnabled = config.isEnableSubmitCaptcha();
+        config.setApplySendCaptcha(submitCaptchaEnabled
+            && (verificationConfig == null || verificationConfig.isApplySendCaptcha()));
         config.setOfficialApplyCode(verificationConfig == null
             || verificationConfig.getOfficialApplyCode() == null
             ? "" : verificationConfig.getOfficialApplyCode());
@@ -108,12 +120,12 @@ public class SettingConfigMemberImpl implements SettingConfigMember {
             || verificationConfig.isClaimEmailRequired());
         config.setWithdrawEmailRequired(verificationConfig == null
             || verificationConfig.isWithdrawEmailRequired());
-        config.setWithdrawSendCaptcha(verificationConfig == null
-            || verificationConfig.isWithdrawSendCaptcha());
-        // 认领发码图码：verification -> claim -> basic，逐级回退
-        config.setClaimSendCaptcha(verificationConfig != null
+        config.setWithdrawSendCaptcha(submitCaptchaEnabled
+            && (verificationConfig == null || verificationConfig.isWithdrawSendCaptcha()));
+        // 认领发码图码：verification -> claim -> basic，逐级回退；同时受总开关约束
+        config.setClaimSendCaptcha(submitCaptchaEnabled && (verificationConfig != null
             ? verificationConfig.isClaimSendCaptcha()
-            : (claimConfig != null ? claimConfig.isClaimSendCaptcha() : basic.isClaimSendCaptcha()));
+            : (claimConfig != null ? claimConfig.isClaimSendCaptcha() : basic.isClaimSendCaptcha())));
 
         // 前台展示：学校显示方式 + 卡片列数 + 已认证徽标，独立设置组，缺省用 effective 方法回退默认值
         var displayConfig = display.orElse(null);

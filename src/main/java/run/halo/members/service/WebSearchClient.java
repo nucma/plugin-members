@@ -3,6 +3,7 @@ package run.halo.members.service;
 import java.net.Inet4Address;
 import java.net.Inet6Address;
 import java.net.InetAddress;
+import java.net.InetSocketAddress;
 import java.net.URI;
 import java.net.URLEncoder;
 import java.net.UnknownHostException;
@@ -22,6 +23,11 @@ import org.springframework.http.HttpMethod;
 import org.springframework.http.client.reactive.ReactorClientHttpConnector;
 import org.springframework.stereotype.Component;
 import org.springframework.web.reactive.function.client.WebClient;
+import io.netty.util.concurrent.EventExecutor;
+import io.netty.resolver.AbstractAddressResolver;
+import io.netty.resolver.AddressResolver;
+import io.netty.resolver.AddressResolverGroup;
+import io.netty.util.concurrent.Promise;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.netty.http.client.HttpClient;
@@ -46,16 +52,104 @@ public class WebSearchClient {
     private static final Pattern CHARSET_PATTERN =
         Pattern.compile("charset=[\"']?([a-zA-Z0-9_-]+)", Pattern.CASE_INSENSITIVE);
 
-    // 不自动跟随重定向：每一跳都先用 isSafe 重新校验目标地址，防止被 302 引到内网
+    /**
+     * 固定已校验公网地址的 DNS 解析器（HALO-056）：单次解析后即用于真实 TCP 连接，
+     * 连接阶段不再二次解析，从根上消除 DNS rebinding TOCTOU；任一解析地址非公网即拒绝。
+     */
+    private static final AddressResolverGroup<InetSocketAddress> PINNED_PUBLIC_DNS =
+        new AddressResolverGroup<>() {
+            @Override
+            protected AddressResolver<InetSocketAddress> newResolver(EventExecutor executor) {
+                return new AbstractAddressResolver<>(executor) {
+                    @Override
+                    protected boolean doIsResolved(InetSocketAddress address) {
+                        return !address.isUnresolved();
+                    }
+
+                    @Override
+                    protected void doResolve(InetSocketAddress unresolved,
+                        Promise<InetSocketAddress> promise) {
+                        resolvePinned(unresolved, promise, false);
+                    }
+
+                    @Override
+                    protected void doResolveAll(InetSocketAddress unresolved,
+                        Promise<List<InetSocketAddress>> promise) {
+                        resolvePinned(unresolved, promise, true);
+                    }
+                };
+            }
+        };
+
+    @SuppressWarnings("unchecked")
+    private static <T> void resolvePinned(InetSocketAddress unresolved, Promise<T> promise,
+        boolean all) {
+        try {
+            var addresses = validatedPublicAddresses(unresolved.getHostString());
+            if (addresses.isEmpty()) {
+                promise.tryFailure(new UnknownHostException("拒绝连接非公网地址: "
+                    + unresolved.getHostString()));
+                return;
+            }
+            if (all) {
+                var result = new ArrayList<InetSocketAddress>(addresses.size());
+                for (var addr : addresses) {
+                    result.add(new InetSocketAddress(addr, unresolved.getPort()));
+                }
+                promise.trySuccess((T) result);
+            } else {
+                promise.trySuccess((T) new InetSocketAddress(addresses.get(0), unresolved.getPort()));
+            }
+        } catch (Exception error) {
+            promise.tryFailure(error);
+        }
+    }
+
+    private static List<InetAddress> validatedPublicAddresses(String host) throws UnknownHostException {
+        if (host == null || host.isBlank()) {
+            return List.of();
+        }
+        var lower = host.toLowerCase(Locale.ROOT);
+        if (lower.startsWith("[") && lower.endsWith("]")) {
+            lower = lower.substring(1, lower.length() - 1);
+        }
+        if (lower.equals("localhost") || lower.endsWith(".localhost")
+            || lower.endsWith(".local") || lower.endsWith(".internal")
+            || lower.equals("metadata.google.internal")) {
+            return List.of();
+        }
+        var ipv4 = parseLooseIpv4(lower);
+        if (ipv4 != null) {
+            return isPublicIpv4(ipv4) ? List.of(InetAddress.getByName(lower)) : List.of();
+        }
+        if (lower.contains(":")) {
+            var addr = InetAddress.getByName("[" + lower + "]");
+            return isPublicAddress(addr) ? List.of(addr) : List.of();
+        }
+        if (looksNumericHost(lower)) {
+            return List.of();
+        }
+        var resolved = List.of(InetAddress.getAllByName(lower));
+        for (var addr : resolved) {
+            if (!isPublicAddress(addr)) {
+                return List.of();
+            }
+        }
+        return resolved;
+    }
+
+    // 不自动跟随重定向：每一跳都先用 isSafe 重新校验目标地址，并用固定公网 IP 解析器连接
     private final WebClient htmlClient = WebClient.builder()
         .clientConnector(new ReactorClientHttpConnector(
-            HttpClient.create().followRedirect(false).responseTimeout(Duration.ofSeconds(8))))
+            HttpClient.create().followRedirect(false).responseTimeout(Duration.ofSeconds(8))
+                .resolver(PINNED_PUBLIC_DNS)))
         .codecs(codecs -> codecs.defaultCodecs().maxInMemorySize(1536 * 1024))
         .build();
 
     private final WebClient redirectClient = WebClient.builder()
         .clientConnector(new ReactorClientHttpConnector(
-            HttpClient.create().followRedirect(false).responseTimeout(Duration.ofSeconds(5))))
+            HttpClient.create().followRedirect(false).responseTimeout(Duration.ofSeconds(5))
+                .resolver(PINNED_PUBLIC_DNS)))
         .codecs(codecs -> codecs.defaultCodecs().maxInMemorySize(256 * 1024))
         .build();
 
@@ -491,39 +585,8 @@ public class WebSearchClient {
             if (host == null || host.isBlank()) {
                 return false;
             }
-            var lower = host.toLowerCase(Locale.ROOT);
-            if (lower.startsWith("[") && lower.endsWith("]")) {
-                lower = lower.substring(1, lower.length() - 1);
-            }
-            if (lower.equals("localhost") || lower.endsWith(".localhost")
-                || lower.endsWith(".local") || lower.endsWith(".internal")
-                || lower.equals("metadata.google.internal")) {
-                return false;
-            }
-            var ipv4 = parseLooseIpv4(lower);
-            if (ipv4 != null) {
-                return isPublicIpv4(ipv4);
-            }
-            if (lower.contains(":")) {
-                // IPv6 字面量（含方括号写法），不触发 DNS
-                var addr = InetAddress.getByName("[" + lower + "]");
-                return isPublicAddress(addr);
-            }
-            if (looksNumericHost(lower)) {
-                // 像数字地址却解析不出来：一律拒绝，避免绕过
-                return false;
-            }
-            try {
-                for (var addr : InetAddress.getAllByName(lower)) {
-                    if (!isPublicAddress(addr)) {
-                        return false;
-                    }
-                }
-            } catch (UnknownHostException e) {
-                // 解析失败按不安全处理（fail-closed），避免 DNS 临时失败被当成公网放行（HALO-056）
-                return false;
-            }
-            return true;
+            // 与实际 TCP 连接共用同一套解析与校验口径；解析失败 fail-closed（HALO-056）
+            return !validatedPublicAddresses(host).isEmpty();
         } catch (Exception e) {
             return false;
         }

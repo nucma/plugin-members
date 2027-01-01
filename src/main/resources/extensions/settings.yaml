@@ -91,6 +91,13 @@ spec:
           help: 开启后申请表必须填写发到 QQ号@qq.com 的 6 位验证码；关闭后申请表不显示邮箱验证码与发码按钮，直接提交申请。默认开启。
           value: true
         - $formkit: switch
+          id: enableSubmitCaptcha
+          name: enableSubmitCaptcha
+          key: enableSubmitCaptcha
+          label: 启用申请图形验证码总开关
+          help: 关闭后自助申请、认领、下架的「发码前图形验证码」闸门一并关闭（邮箱验证码仍按各自开关生效）；与旧版 enableSubmitCaptcha 配置同源，避免后台无开关。
+          value: true
+        - $formkit: switch
           if: $get(applyEmailRequired).value !== false
           id: applySendCaptcha
           name: applySendCaptcha
@@ -104,10 +111,10 @@ spec:
           name: officialApplyCode
           key: officialApplyCode
           label: 官方直通密码（内部代录专用）
-          placeholder: 留空即关闭，必须 12-128 位随机字母数字组合（不向公开接口下发任何片段）
+          placeholder: 留空即关闭；推荐填 sha256: 开头的 64 位摘要，或 12-128 位随机口令（不向公开接口下发任何片段）
           autocomplete: new-password
           validation: length:12,128
-          help: 仅供官方人员代录成员使用：在申请表「图形验证码」输入框里填入此密码并提交，不发邮箱验证码、成员直接审核通过，并自动向 <QQ号>@qq.com 发送成功加入邮件。密码 12-128 位、区分大小写；填错只按普通图形码报错，正常图形验证码输入不会计入密码失败次数。需开启「发码前校验图形验证码」才会在申请表显示该输入框；密码只保存在服务端，不会通过任何公开接口下发。
+          help: 仅供官方人员代录成员使用：在申请表「图形验证码」输入框里填入此密码并提交，不发邮箱验证码、成员直接审核通过，并自动向 <QQ号>@qq.com 发送成功加入邮件。密码 12-128 位、至少含 3 类字符（大小写/数字/符号）、区分大小写；填错只按普通图形码报错，正常图形验证码输入不会计入密码失败次数。为避免明文保存在设置里，推荐先用 OfficialApplyBypass.hashPassword 生成 sha256: 前缀摘要后填入本项（填写摘要时仍须输入原始口令，本项不向任何公开接口下发）；连续失败触发 IP/全局锁定并写入 [AUDIT][OFFICIAL-BYPASS] 审计日志。
         - $formkit: switch
           id: claimEmailRequired
           name: claimEmailRequired
@@ -190,6 +197,20 @@ spec:
           label: 拒绝空 User-Agent
           help: 默认关闭，避免误伤代理或特殊客户端
           value: false
+        - $formkit: textarea
+          id: trustedProxyCidrs
+          name: trustedProxyCidrs
+          key: trustedProxyCidrs
+          label: 可信反向代理 CIDR
+          help: 留空时除本机回环外一律不信任 X-Forwarded-For；反代在其它地址时填真实 CIDR（逗号/换行分隔，如 10.0.0.0/8、fd00::/8），旧前缀写法 10.0. 会按 10.0.0.0/16 兼容解析并告警。仅从这些代理读取单个转发头并做 IPv6 规范化（HALO-059/222）
+          value: ""
+        - $formkit: switch
+          id: ipRegionRemoteLookup
+          name: ipRegionRemoteLookup
+          key: ipRegionRemoteLookup
+          label: 允许第三方 IP 归属地查询
+          help: 隐私告知：默认关闭，仅用插件内置离线库；开启后公网访客 IP 会发给第三方 pconline / ipwho.is 用于补全归属地，请按站点隐私政策决定是否启用（HALO-085）
+          value: false
 
     # ===== 5. 消息通知：站内通知与邮件 =====
     - group: notification
@@ -235,6 +256,27 @@ spec:
           value: ""
           label: 客服邮箱（下架申请抄送）
           help: 同时接收下架申请的处理邮件（与管理员邮箱各收一封，不是抄送）。留空则只发管理员邮箱。
+        - $formkit: text
+          id: mailBrandName
+          name: mailBrandName
+          key: mailBrandName
+          value: ""
+          label: 邮件品牌名称（可选）
+          help: 显示在通知邮件页脚；留空时自动使用站点域名，不再硬编码任何第三方品牌或域名（HALO-078）。
+        - $formkit: text
+          id: mailBrandDomain
+          name: mailBrandDomain
+          key: mailBrandDomain
+          value: ""
+          label: 邮件品牌域名（可选）
+          help: 显示在通知邮件页脚；留空时自动按站点外部访问地址推导。
+        - $formkit: text
+          id: mailBrandLogoUrl
+          name: mailBrandLogoUrl
+          key: mailBrandLogoUrl
+          value: ""
+          label: 邮件品牌 Logo 地址（可选）
+          help: 留空时按站点外部访问地址推导主题 Logo；需为 http(s) 或 data:image/ 地址。
 
     # ===== 6. 覆盖在校生：联网检索 + AI 提取 + 人工覆盖 =====
     - group: studentCount

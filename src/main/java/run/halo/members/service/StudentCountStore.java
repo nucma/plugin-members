@@ -152,8 +152,43 @@ public class StudentCountStore {
             }))
             .onErrorResume(error -> isConflict(error) && attempt < 3
                 ? Mono.delay(Duration.ofMillis(150L * (attempt + 1)))
-                    .then(saveAttempt(entries, previousTotal, computedAt, attempt + 1))
+                    .then(client.fetch(ConfigMap.class, NAME)
+                        .map(cm -> parse(cm.getData() == null ? "" : cm.getData().getOrDefault("snapshot", "")))
+                        .map(latest -> mergeBySchool(entries, latest.entries()))
+                        .flatMap(merged -> saveAttempt(merged, Math.max(previousTotal, 0L),
+                            computedAt, attempt + 1)))
                 : Mono.error(error));
+    }
+
+    /**
+     * 仅在写冲突（409）时按学校合并「本次结果」与「并发写入的最新快照」，
+     * 避免 replace 语义下重放过期快照把别人刚写入的学校冲掉（HALO-218/056）。
+     * 无冲突的正常保存仍维持完整 replace 语义，保证对账删除的学校不会复活。
+     */
+    public static List<Entry> mergeBySchool(List<Entry> local, List<Entry> remote) {
+        var merged = new LinkedHashMap<String, Entry>();
+        for (var entry : local) {
+            if (entry != null && entry.school() != null) {
+                merged.put(normalize(entry.school()), entry);
+            }
+        }
+        for (var entry : remote) {
+            if (entry == null || entry.school() == null) {
+                continue;
+            }
+            String key = normalize(entry.school());
+            var current = merged.get(key);
+            if (current == null || isNewer(entry, current)) {
+                merged.put(key, entry);
+            }
+        }
+        return List.copyOf(merged.values());
+    }
+
+    private static boolean isNewer(Entry candidate, Entry current) {
+        String a = candidate.updatedAt() == null ? "" : candidate.updatedAt();
+        String b = current.updatedAt() == null ? "" : current.updatedAt();
+        return a.compareTo(b) > 0;
     }
 
     private Map<String, String> payloadOf(Snapshot snapshot) {

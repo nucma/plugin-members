@@ -1,0 +1,12 @@
+<!DOCTYPE html>
+<html lang="zh-CN" xmlns:th="https://www.thymeleaf.org"
+      th:fragment="html(head, content)">
+<head th:replace="${head}">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>成员</title>
+</head>
+<body>
+  <th:block th:replace="${content}"></th:block>
+</body>
+</html>

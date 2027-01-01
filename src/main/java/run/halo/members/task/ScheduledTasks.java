@@ -1,5 +1,6 @@
 package run.halo.members.task;
 
+import java.time.Duration;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
@@ -15,6 +16,8 @@ import run.halo.members.cache.CacheService;
 import run.halo.members.cache.PendingApplicationStore;
 import run.halo.members.security.RateLimitService;
 import run.halo.members.cache.VerificationCodeService;
+import run.halo.members.service.SettingConfigMember;
+import run.halo.members.utils.RequestUtils;
 
 /**
  * 定时任务
@@ -32,6 +35,7 @@ public class ScheduledTasks {
     private final RateLimitService rateLimitService;
     private final VerificationCodeService verificationCodeService;
     private final PendingApplicationStore pendingApplicationStore;
+    private final SettingConfigMember settingConfigMember;
 
     /**
      * 插件容器不保证宿主开启 @EnableScheduling（与 StudentCountService 同因），
@@ -49,8 +53,11 @@ public class ScheduledTasks {
             thread.setDaemon(true);
             return thread;
         });
+        safeRun(this::refreshTrustedProxies);
         scheduler.scheduleWithFixedDelay(() -> safeRun(this::cleanupExpiredCache),
             1, 300, TimeUnit.SECONDS);
+        scheduler.scheduleWithFixedDelay(() -> safeRun(this::refreshTrustedProxies),
+            300, 300, TimeUnit.SECONDS);
         scheduler.scheduleWithFixedDelay(() -> safeRun(this::cleanupRateLimitRecords),
             1, 600, TimeUnit.SECONDS);
         scheduler.scheduleWithFixedDelay(() -> safeRun(this::logSystemStats),
@@ -74,6 +81,28 @@ public class ScheduledTasks {
         }
     }
     
+    /** 从后台配置同步可信代理 CIDR 与第三方 IP 归属地开关，配置变更无需重启即可生效（HALO-059/222/085）。 */
+    public void refreshTrustedProxies() {
+        try {
+            var config = settingConfigMember.getBasicConfig().block(Duration.ofSeconds(5));
+            if (config != null) {
+                RequestUtils.setConfiguredTrustedProxies(
+                    config.getTrustedProxyCidrs() == null ? "" : config.getTrustedProxyCidrs());
+                run.halo.members.service.IpRegionLocator.setRemoteLookupFromSettings(
+                    config.isIpRegionRemoteLookup());
+                String officialCode = config.getOfficialApplyCode();
+                if (officialCode != null && !officialCode.isBlank()
+                    && !officialCode.startsWith("sha256:")) {
+                    // 只提示风险，绝不打印口令内容（HALO-048）
+                    log.warn("[AUDIT][OFFICIAL-BYPASS] 官方直通口令当前以明文存于设置，"
+                        + "建议改用 sha256: 摘要配置以避免配置库泄露");
+                }
+            }
+        } catch (Exception e) {
+            log.warn("同步安全配置失败，保留上次生效值: {}", e.toString());
+        }
+    }
+
     /**
      * 每5分钟清理一次过期缓存
      */

@@ -1,6 +1,6 @@
 # 主题接入指南
 
-本文说明主题如何接入成员管理插件（`PluginMembers`），全部接口按 Halo `2.27.0+` + PluginMembers `0.0.109` 核对。
+本文说明主题如何接入成员管理插件（`PluginMembers`），全部接口按 Halo `2.27.0+` + PluginMembers `0.0.111` 核对。
 
 职责边界：**插件负责成员数据、申请与审核业务；主题只负责展示、布局与样式。** 主题不要在自己的模板里重写申请/审核表单逻辑，直接调用插件公开的 Finder、Widget 与匿名 API。
 
@@ -50,17 +50,20 @@
 要点：
 
 - 只包含 `status = APPROVED` 的成员；待审核与拒绝的成员不会出现在这里。
-- 分组按 `spec.displayName` 升序（同名按资源名），组内成员按创建时间倒序。
+- 分组按 `spec.displayName` 升序（同名按资源名）；组内成员按「手动排序序号 `sortOrder` → 加入时间 `joinedAt` 升序 → 名称 → 资源名」排序（未排过序号的排在排过的后面）。
 - 没有任何已通过成员的分组不会返回；`groupName` 无效的成员归入虚拟分组 `ungrouped`（显示名「未分组」）。
-- 模板里能拿到完整 `spec`（含 `email`、`qq`、`status`），但 `metadata.annotations` 中的认领令牌摘要等敏感注解已被剔除。**不要把邮箱、QQ、`status`、审核备注等隐私或内部字段渲染到公开页面**，也不要写进前端脚本。
-- 结果有 5 分钟缓存，后台审核通过后前台最多延迟一个周期。
+- Finder 与公开接口统一返回脱敏视图：`spec.email`、`spec.qq` 一律为空，`metadata.annotations` 只保留白名单内的非敏感注解（认领令牌摘要等已剔除）；头像与好友链接若含明文 QQ 号也会剔除，**短链基址动态取本站外部地址，未配置时不生成跨站兜底短链**。模板只需使用 `displayName` / `school` / `qqFriendLink` / `avatar` 渲染卡片，不要试图读取隐私字段或写进前端脚本。
+- 结果有 5 分钟缓存，后台审核通过后前台最多延迟一个周期；返回对象为独立脱敏副本，就地修改不会污染缓存。
 
 如果主题需要在服务端之外用 JS 取数，请改用公开只读 API（字段已脱敏）：
 
 ```http
-GET /apis/api.plugin.halo.run/v1alpha1/plugins/PluginMembers/members
+GET /apis/api.plugin.halo.run/v1alpha1/plugins/PluginMembers/members?page=1&size=50
 GET /apis/api.plugin.halo.run/v1alpha1/plugins/PluginMembers/membergroups
+GET /apis/api.plugin.halo.run/v1alpha1/plugins/PluginMembers/config
 ```
+
+成员列表默认 `size=50`、上限 `100`，匿名分组接口也走同一套成员脱敏白名单；`config` 返回前台金箔展示配置，不含成员隐私。
 
 ## 3. `/members` 页面与模板覆盖
 
@@ -69,7 +72,7 @@ GET /apis/api.plugin.halo.run/v1alpha1/plugins/PluginMembers/membergroups
 - 路由 `/members`（支持 `?group=<分组名>` 过滤）由插件控制器注册；
 - 渲染时优先使用**主题的** `templates/members.html`；
 - 主题没有该模板时，回落到插件内置的 `templates/members.html`；
-- 两者都遵循 Halo 2.26+ 的版式约定，即套主题的 `layout :: html (head, content)` 片段，所以插件默认页会自动带上主题的页头、页脚与配色。
+- 两者优先遵循 Halo 2.26+ 的版式约定，套主题的 `layout :: html (head, content)` 片段，自动带上主题的页头、页脚与配色；若主题未提供该片段，插件内置的 `templates/layout.html` 提供独立兜底，默认成员页仍可单独渲染。
 
 主题想自定义成员页，只要在自己的 `templates/` 下新增 `members.html`，无需注册路由。控制器注入的模型属性：
 
@@ -105,7 +108,7 @@ GET /apis/api.plugin.halo.run/v1alpha1/plugins/PluginMembers/membergroups
 </html>
 ```
 
-注意：主题的 `templates/layout.html` 必须提供 `html (head, content)` 片段，否则 Halo 会在主题检查时报错，插件默认页也无从套用版式。
+注意：主题的 `templates/layout.html` 若提供 `html (head, content)` 片段，插件默认页会套用主题版式；否则自动回落到插件自带的独立 layout 兜底，不会因缺少片段而渲染失败（主题自身的页面仍需按 Halo 主题规范提供 layout）。
 
 ## 4. 申请入口 Widget
 
@@ -137,7 +140,7 @@ GET /apis/api.plugin.halo.run/v1alpha1/plugins/PluginMembers/membergroups
   - `/plugins/PluginMembers/assets/static/member-apply-widget.iife.js`
   - `/plugins/PluginMembers/assets/static/member-apply-widget.css`
 
-表单本体（含图形验证码、限流与错误提示）由插件实现，主题不需要重复实现。验证码流程：`POST membersubmits/-/captcha` 取 `challengeId` 与图片，提交时连同用户输入一起 `POST membersubmits/-/submit`，全程不依赖 Cookie。
+表单本体（含图形验证码、限流与错误提示）由插件实现，主题不需要重复实现。验证码分两步：`POST membersubmits/-/captcha`（可传 `purpose=apply|claim|withdraw`，缺省按 `Referer` 推断，未知 purpose 返回 400）取 `challengeId` 与图片；图形码通过后 `POST membersubmits/-/send-apply-code` 向 QQ 邮箱发 6 位码；最后连同邮箱码 `POST membersubmits/-/submit`，全程不依赖 Cookie。若 theme 未传 purpose，认领/撤回流程需显式带 `purpose=claim`/`purpose=withdraw`。
 
 自助撤回入口同理，走 `plugins/PluginMembers/membersubmits/-/send-verification-code` 与 `/-/withdraw`，主题只需提供触发按钮。
 
@@ -145,9 +148,8 @@ GET /apis/api.plugin.halo.run/v1alpha1/plugins/PluginMembers/membergroups
 
 插件自带角色模板 `role-template-member-anonymous-public`，聚合到 Halo 的 `anonymous` 角色，只开放：
 
-- `api.member.plugin.halo.run/v1alpha1` 的 `membergroups`（读）
-- `membersubmits/submit`、`membersubmits/captcha`（创建）
-- `api.plugin.halo.run/v1alpha1` 的 `plugins/PluginMembers/members`、`plugins/PluginMembers/membersubmits`
+- `api.member.plugin.halo.run/v1alpha1`：`membergroups`（读）、`membersubmits`（创建）、`membersubmits/submit`、`membersubmits/captcha`、`membersubmits/send-apply-code`、`membersubmits/resolve-qq`（创建）
+- `api.plugin.halo.run/v1alpha1`：`plugins/PluginMembers`（读）、`plugins/PluginMembers/members`（公开成员列表读）、`plugins/PluginMembers/membergroups`、`plugins/PluginMembers/config`、`plugins/PluginMembers/student-stats`、`plugins/PluginMembers/verification-config`、`plugins/PluginMembers/avatar`（读）、`plugins/PluginMembers/membersubmits`、`plugins/PluginMembers/claim`、`plugins/PluginMembers/withdraw`、`plugins/PluginMembers/submit`（创建，其中免登录审核表单亦走此路径）
 
 主题不需要、也不应该为前台脚本申请任何管理权限。若主题内嵌自定义提交脚本，请按 [API.md](API.md) 的错误表处理 `400` / `403` / `409` / `429` / `503`，不要只判断 `200`。
 

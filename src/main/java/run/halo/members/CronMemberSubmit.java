@@ -39,5 +39,7 @@ public class CronMemberSubmit extends AbstractExtension {
         private Instant nextSchedulingTimestamp;
         private Integer lastCleanedCount;
         private String lastMessage;
+        /** 连续删除失败时的退避秒数（HALO-216），成功后归零。 */
+        private Integer failureBackoffSeconds;
     }
 }

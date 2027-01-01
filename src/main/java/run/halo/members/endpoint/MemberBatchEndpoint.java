@@ -7,6 +7,9 @@ import java.util.Map;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.ReactiveSecurityContextHolder;
+import org.springframework.security.core.context.SecurityContext;
 import org.springframework.stereotype.Component;
 import org.springframework.web.reactive.function.server.RouterFunction;
 import org.springframework.web.reactive.function.server.ServerRequest;
@@ -16,12 +19,14 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import reactor.core.publisher.Mono;
 import run.halo.app.core.extension.endpoint.CustomEndpoint;
+import run.halo.app.core.user.service.RoleService;
 import run.halo.app.extension.GroupVersion;
 import run.halo.members.exception.PayloadTooLargeException;
 import run.halo.members.service.MemberBatchService;
 import run.halo.members.service.MemberBatchService.BatchOperationResult;
 import run.halo.members.service.MemberQueryService;
 import run.halo.members.service.MemberQueryService.MemberQuery;
+import run.halo.members.vo.MemberVo;
 
 /**
  * 成员批量操作 API 端点
@@ -37,6 +42,9 @@ public class MemberBatchEndpoint implements CustomEndpoint {
 
     private final MemberBatchService batchService;
     private final MemberQueryService memberQueryService;
+    private final RoleService roleService;
+
+    private static final String MANAGE_ROLE = "role-template-member-manage";
 
     /** 请求体字节上限：在解析 JSON 之前先看 Content-Length，超限直接 413，不把大包读进内存。 */
     static final long MAX_REQUEST_BYTES = 9_000_000L;
@@ -103,8 +111,36 @@ public class MemberBatchEndpoint implements CustomEndpoint {
         );
 
         return memberQueryService.listMembers(query)
+            .flatMap(result -> hasManageRole()
+                .map(manage -> manage ? result : redactForView(result)))
             .flatMap(result -> ServerResponse.ok().bodyValue(result))
             .doOnError(error -> log.error("查询成员列表失败", error));
+    }
+
+    /**
+     * 「成员查看」只读角色只能拿到裁剪 DTO：不含邮箱、QQ、好友链接、头像与任意注解（HALO-049）。
+     * 权限读取失败时按 fail-closed 走脱敏分支。
+     */
+    private static run.halo.app.extension.ListResult<MemberVo> redactForView(
+        run.halo.app.extension.ListResult<MemberVo> result) {
+        List<MemberVo> items = result.getItems().stream()
+            .map(MemberVo::redactedForView)
+            .toList();
+        return new run.halo.app.extension.ListResult<>(
+            result.getPage(), result.getSize(), result.getTotal(), items);
+    }
+
+    private Mono<Boolean> hasManageRole() {
+        return ReactiveSecurityContextHolder.getContext()
+            .map(SecurityContext::getAuthentication)
+            .filter(Authentication::isAuthenticated)
+            .map(Authentication::getName)
+            .filter(name -> !name.isBlank())
+            .flatMap(username -> roleService.getRolesByUsername(username).collectList())
+            .flatMap(roles -> roleService.contains(
+                new java.util.HashSet<>(roles), java.util.Set.of(MANAGE_ROLE)))
+            .defaultIfEmpty(false)
+            .onErrorReturn(false);
     }
 
     /**

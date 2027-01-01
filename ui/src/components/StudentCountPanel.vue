@@ -6,6 +6,7 @@ import { studentCountApiClient } from "@/api";
 import type { StudentCountItem, StudentTasksResult } from "@/api";
 import { errorMessage } from "@/utils/error";
 import { useUiPermissions } from "@/composables/use-ui-permissions";
+import UiPermissionsError from "@/components/UiPermissionsError.vue";
 
 /*
  * 覆盖在校生（首页「服务人数 / 用户」）：按学校存数，同一学校只记一次，首屏按校求和。
@@ -155,6 +156,7 @@ const handleAddAndRun = () => {
 </script>
 
 <template>
+  <UiPermissionsError />
   <VCard>
     <div class="p-5">
       <div class="mb-4 flex items-center justify-between">

@@ -24,6 +24,7 @@ import reactor.core.scheduler.Schedulers;
 import run.halo.app.core.extension.notification.NotificationTemplate;
 import run.halo.app.extension.ReactiveExtensionClient;
 import run.halo.app.extension.Secret;
+import run.halo.app.infra.ExternalLinkProcessor;
 
 /**
  * 成员插件直发邮件：复用 Halo「系统 → 邮件」里配置的 SMTP，
@@ -41,10 +42,21 @@ public class MemberDirectMailService {
     static final String CONFIG_KEY = "default-email-notifier.json";
     static final String TEMPLATE_PREFIX = "template-";
 
-    private static final Duration SEND_TIMEOUT = Duration.ofSeconds(25);
+    private static final Duration SEND_TIMEOUT = Duration.ofSeconds(20);
+    private static final Duration SMTP_IO_TIMEOUT = Duration.ofSeconds(8);
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
+    /** 独立守护线程池执行阻塞 SMTP 投递，超时可真正中断 I/O，不长期占用 Reactor 工作线程（HALO-086）。 */
+    private static final java.util.concurrent.ExecutorService SMTP_EXECUTOR =
+        java.util.concurrent.Executors.newCachedThreadPool(r -> {
+            Thread t = new Thread(r, "member-smtp-send");
+            t.setDaemon(true);
+            return t;
+        });
+
     private final ReactiveExtensionClient client;
+    private final SettingConfigMember settingConfigMember;
+    private final ExternalLinkProcessor externalLinkProcessor;
 
     /**
      * 直发一封邮件。
@@ -55,18 +67,20 @@ public class MemberDirectMailService {
      * @return 投递成功的 Mono；失败时以异常信号返回，由调用方决定如何上报
      */
     public Mono<Void> send(String reasonType, Map<String, Object> attributes, String to) {
+        // 只开站内通知、未配置收件邮箱时静默跳过，不刷错误日志（HALO-195）
         if (to == null || to.isBlank()) {
-            return Mono.error(new IllegalArgumentException("收件邮箱不能为空"));
+            return Mono.empty();
         }
         return Mono.zip(loadTemplate(reasonType), loadSmtp())
             .timeout(Duration.ofSeconds(10))
             .flatMap(tuple -> {
                 var template = tuple.getT1().getSpec().getTemplate();
                 var smtp = tuple.getT2();
-                String subject = sanitizeHeader(render(template.getTitle(), attributes));
-                String html = render(template.getHtmlBody(), attributes);
+                Map<String, Object> vars = withBrandDefaults(attributes);
+                String subject = sanitizeHeader(render(template.getTitle(), vars));
+                String html = render(template.getHtmlBody(), vars);
                 if (html == null || html.isBlank()) {
-                    html = render(template.getRawBody(), attributes);
+                    html = render(template.getRawBody(), vars);
                     if (html != null && !html.isBlank()) {
                         html = "<div style=\"white-space:pre-wrap;font-family:sans-serif\">"
                             + escapeHtml(html) + "</div>";
@@ -77,17 +91,87 @@ public class MemberDirectMailService {
                 }
                 final String body = html;
                 return Mono.fromCallable(() -> {
-                        withPluginLoader(() -> doSend(smtp, to, subject, body));
+                        // 在独立守护线程里执行并限时等待；超时直接 cancel(true) 中断阻塞 socket I/O（HALO-086）
+                        var future = SMTP_EXECUTOR.submit(() -> {
+                            withPluginLoader(() -> doSend(smtp, to, subject, body));
+                            return true;
+                        });
+                        try {
+                            future.get(SMTP_IO_TIMEOUT.toMillis(), java.util.concurrent.TimeUnit.MILLISECONDS);
+                        } catch (java.util.concurrent.TimeoutException timeout) {
+                            future.cancel(true);
+                            throw new java.util.concurrent.TimeoutException("SMTP 投递超时，已中断发送线程");
+                        } catch (java.util.concurrent.ExecutionException execution) {
+                            Throwable cause = execution.getCause();
+                            if (cause instanceof Exception exception) {
+                                throw exception;
+                            }
+                            throw new IllegalStateException("SMTP 投递失败", cause);
+                        }
                         return true;
                     })
                     .subscribeOn(Schedulers.boundedElastic())
                     .timeout(SEND_TIMEOUT)
-                    // 瞬时网络错误重试一次（HALO-053）；配置/参数错误不重试，避免无意义重发
+                    // 仅对明确的「投递前」连接失败重试一次；超时/已提交投递绝不重试，避免 SMTP 已收信重复发（HALO-053/220）
                     .retryWhen(reactor.util.retry.Retry.backoff(1, Duration.ofSeconds(2))
-                        .filter(error -> !(error instanceof IllegalArgumentException)
-                            && !(error instanceof IllegalStateException)))
+                        .filter(MemberDirectMailService::isPreDeliveryFailure))
                     .then();
             });
+    }
+
+    /**
+     * 注入邮件品牌变量；优先使用后台设置，留空时按站点外部基址动态推导，
+     * 不再把 nucma.cn 品牌图/域名写死在通知模板里（HALO-078）。
+     */
+    Map<String, Object> withBrandDefaults(Map<String, Object> attributes) {
+        Map<String, Object> vars = new HashMap<>(attributes == null ? Map.of() : attributes);
+        var cfg = settingConfigMember.getBasicConfig().blockOptional(Duration.ofSeconds(2)).orElse(null);
+        String siteBase = safeExternalBase(externalLinkProcessor.processLink("/"));
+        String siteHost = hostOf(siteBase);
+        String brandDomain = firstNonBlank(
+            cfg == null ? "" : cfg.getMailBrandDomain(), siteHost, "localhost");
+        String brandName = firstNonBlank(
+            cfg == null ? "" : cfg.getMailBrandName(), brandDomain);
+        String brandLogo = firstNonBlank(
+            cfg == null ? "" : cfg.getMailBrandLogoUrl(),
+            siteBase.isEmpty() ? "" : siteBase + "/themes/theme-nucma/assets/img/nucma-logo.png");
+        vars.putIfAbsent("brandDomain", brandDomain);
+        vars.putIfAbsent("brandName", brandName);
+        vars.putIfAbsent("brandLogoUrl", brandLogo);
+        return vars;
+    }
+
+    private static String firstNonBlank(String... values) {
+        for (String value : values) {
+            if (StringUtils.isNotBlank(value)) {
+                return value.trim();
+            }
+        }
+        return "";
+    }
+
+    private static String safeExternalBase(String url) {
+        if (StringUtils.isBlank(url)) {
+            return "";
+        }
+        String trimmed = url.trim();
+        String lower = trimmed.toLowerCase(Locale.ROOT);
+        if (!lower.startsWith("https://") && !lower.startsWith("http://")) {
+            return "";
+        }
+        int end = trimmed.length();
+        while (end > 0 && trimmed.charAt(end - 1) == '/') {
+            end--;
+        }
+        return trimmed.substring(0, end);
+    }
+
+    private static String hostOf(String url) {
+        try {
+            return java.net.URI.create(url).getHost();
+        } catch (Exception ignored) {
+            return "";
+        }
     }
 
     private Mono<NotificationTemplate> loadTemplate(String reasonType) {
@@ -182,7 +266,53 @@ public class MemberDirectMailService {
         out = out.replaceAll("\\s+th:text=\"[^\"]*\"", "");
         out = out.replaceAll("\\s+th:utext=\"[^\"]*\"", "");
         out = out.replaceAll("\\s+th:if=\"[^\"]*\"", "");
+        // 普通 href 内联变量同样必须过 scheme 白名单（HALO-054）
+        out = sanitizeHrefs(out);
         return out;
+    }
+
+    /** 对渲染后所有 href 属性强制 scheme 白名单，防 javascript:/data: 链接注入。 */
+    static String sanitizeHrefs(String html) {
+        if (html == null) {
+            return null;
+        }
+        var matcher = java.util.regex.Pattern.compile("(\\s+(?:href|src)=\")([^\"]*)(\")")
+            .matcher(html);
+        var out = new StringBuilder();
+        while (matcher.find()) {
+            String raw = unescapeHtml(matcher.group(2));
+            String safe = matcher.group(1).strip().equals("src=") && raw.toLowerCase(Locale.ROOT)
+                .startsWith("data:image/") ? raw : safeUrl(raw);
+            matcher.appendReplacement(out, java.util.regex.Matcher.quoteReplacement(
+                matcher.group(1) + escapeHtml(safe) + matcher.group(3)));
+        }
+        matcher.appendTail(out);
+        return out.toString();
+    }
+
+    private static String unescapeHtml(String value) {
+        return value.replace("&amp;", "&").replace("&quot;", "\"")
+            .replace("&#39;", "'").replace("&lt;", "<").replace("&gt;", ">");
+    }
+
+    /** 只有明确的投递前网络连接失败才允许重试；超时、SMTP 已接收或业务错误一律不重试。 */
+    static boolean isPreDeliveryFailure(Throwable error) {
+        if (error instanceof IllegalArgumentException
+            || error instanceof IllegalStateException
+            || error instanceof java.util.concurrent.TimeoutException
+            || error instanceof jakarta.mail.SendFailedException) {
+            return false;
+        }
+        Throwable cursor = error;
+        while (cursor != null) {
+            if (cursor instanceof java.net.ConnectException
+                || cursor instanceof java.net.UnknownHostException
+                || cursor instanceof java.net.NoRouteToHostException) {
+                return true;
+            }
+            cursor = cursor.getCause();
+        }
+        return false;
     }
 
     private static boolean bool(Map<String, Object> vars, String key) {

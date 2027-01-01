@@ -60,7 +60,7 @@ public class NotificationReasonPublisher {
      * 通知发布超时上限。通知中心卡住时不能让异步线程无限 pending，
      * 与 {@code MemberWithdrawEndpoint#NOTIFY_TIMEOUT} 保持同一口径。
      */
-    private static final Duration NOTIFY_TIMEOUT = Duration.ofSeconds(35); // 必须 > 内层 SMTP 的 25s，否则发信没完成就被外层掐断
+    private static final Duration NOTIFY_TIMEOUT = Duration.ofSeconds(22); // 必须 > 内层 SMTP 的 20s（含投递前一次重试），否则发信没完成就被外层掐断
 
     /** 插件生命周期开关：停用后不再发起任何异步邮件（含已排队等待发送的）。 */
     static final AtomicBoolean ACTIVE = new AtomicBoolean(true);
@@ -109,10 +109,15 @@ public class NotificationReasonPublisher {
             // token 明文由 MemberReconciler 随事件传入，只写进邮件；库里只有摘要。
             // 自动通过的申请没有 token，管理员通知照常发出。
             String reviewToken = event.getReviewToken();
-            publishQuietly("管理员提交通知", member.getMetadata().getName(), () ->
-                adminMemberSubmitNoticeReasonPublisher.publishReasonBy(member,
-                    StringUtils.defaultString(config.getAdminUsername()),
-                    StringUtils.defaultString(config.getAdminEmail()), reviewToken));
+            if (notifyAdmin) {
+                emitAdminInSiteNotice(member, config);
+            }
+            if (emailAdmin) {
+                publishQuietly("管理员提交通知", member.getMetadata().getName(), () ->
+                    adminMemberSubmitNoticeReasonPublisher.publishReasonBy(member,
+                        StringUtils.defaultString(config.getAdminUsername()),
+                        StringUtils.defaultString(config.getAdminEmail()), reviewToken));
+            }
         }
 
         var status = member.getSpec().getStatus();
@@ -142,6 +147,57 @@ public class NotificationReasonPublisher {
         } catch (Exception error) {
             log.debug("分组显示名解析失败，回退原值 {}: {}", groupId, error.toString());
             return groupId;
+        }
+    }
+
+    /**
+     * 真正向 Halo 通知中心投递一条管理员站内通知（HALO-053）。
+     *
+     * <p>完全异步非阻塞，通知中心失败只记日志，不影响邮件分支或用户通知；
+     * 属性与 {@code notification.yaml} 中 admin-member-submit 的声明一致。</p>
+     */
+    private void emitAdminInSiteNotice(Member member,
+        SettingConfigMember.BasicConfig config) {
+        try {
+            var spec = member.getSpec();
+            var annotations = MetadataUtil.nullSafeAnnotations(member);
+            var attrs = new run.halo.app.notification.ReasonAttributes();
+            attrs.put("adminUsername", StringUtils.defaultString(config.getAdminUsername()));
+            attrs.put("adminEmail", StringUtils.defaultString(config.getAdminEmail()));
+            attrs.put("displayName", StringUtils.defaultString(spec.getDisplayName()));
+            attrs.put("email", StringUtils.defaultString(
+                EmailUtils.resolveEmail(spec.getEmail(), spec.getQq())));
+            attrs.put("school", StringUtils.defaultString(spec.getSchool()));
+            attrs.put("qq", StringUtils.defaultString(spec.getQq()));
+            attrs.put("groupName", displayGroupName(client, spec.getGroupName()));
+            attrs.put("autoApproved", "APPROVED".equals(spec.getStatus()));
+            attrs.put("reviewUrl", "/console/members");
+            attrs.put("reviewDescription", StringUtils.defaultString(
+                annotations.get(REVIEW_DESCRIPTION)));
+            var subject = Reason.Subject.builder()
+                .apiVersion(member.getApiVersion())
+                .kind(member.getKind())
+                .name(member.getMetadata().getName())
+                .title("新成员申请：" + StringUtils.defaultString(spec.getDisplayName()))
+                .url("/console/members")
+                .build();
+            var reason = new Reason();
+            var reasonSpec = new Reason.Spec();
+            reasonSpec.setReasonType(ADMIN_MEMBER_SUBMIT);
+            reasonSpec.setSubject(subject);
+            reasonSpec.setAttributes(attrs);
+            reason.setSpec(reasonSpec);
+            Mono<Void> emission = notificationCenter.notify(reason);
+            if (emission != null) {
+                AsyncTaskRegistry.track(emission.timeout(Duration.ofSeconds(10))
+                    .subscribe(ignored -> log.debug("管理员站内通知已投递: {}",
+                            member.getMetadata().getName()),
+                        error -> log.warn("管理员站内通知投递失败（member={}）: {}",
+                            member.getMetadata().getName(), error.toString())));
+            }
+        } catch (Exception error) {
+            log.warn("构造管理员站内通知失败（member={}）: {}",
+                member.getMetadata().getName(), error.toString());
         }
     }
 
@@ -329,7 +385,7 @@ public class NotificationReasonPublisher {
                 .build();
             memberDirectMailService.send(ADMIN_MEMBER_SUBMIT, ReasonDataConverter.toAttributeMap(attributes), adminEmail)
                 .timeout(NOTIFY_TIMEOUT)
-                .block(NOTIFY_TIMEOUT.plusSeconds(5));
+                .block(NOTIFY_TIMEOUT.plusSeconds(3));
         }
 
         @Builder
@@ -373,7 +429,7 @@ public class NotificationReasonPublisher {
                 .build();
             memberDirectMailService.send(USER_MEMBER_SUBMIT, ReasonDataConverter.toAttributeMap(attributes), email)
                 .timeout(NOTIFY_TIMEOUT)
-                .block(NOTIFY_TIMEOUT.plusSeconds(5));
+                .block(NOTIFY_TIMEOUT.plusSeconds(3));
         }
 
         @Builder
@@ -413,7 +469,7 @@ public class NotificationReasonPublisher {
                     sendMail(member, email, null);
                     return Mono.empty();
                 })
-                .block(NOTIFY_TIMEOUT.plusSeconds(5));
+                .block(NOTIFY_TIMEOUT.plusSeconds(3));
         }
 
         private void sendMail(Member member, String email, String claimToken) {
@@ -463,7 +519,7 @@ public class NotificationReasonPublisher {
                 .build();
             memberDirectMailService.send(REVIEW_MEMBER_SUBMIT, ReasonDataConverter.toAttributeMap(attributes), email)
                 .timeout(NOTIFY_TIMEOUT)
-                .block(NOTIFY_TIMEOUT.plusSeconds(5));
+                .block(NOTIFY_TIMEOUT.plusSeconds(3));
         }
 
         /** 加入时间：优先成员自己的 joinedAt，没有就退回创建时间，统一按北京时日收起 */
@@ -524,7 +580,7 @@ public class NotificationReasonPublisher {
                 .build();
             memberDirectMailService.send(REVIEW_MEMBER_REJECT, ReasonDataConverter.toAttributeMap(attributes), email)
                 .timeout(NOTIFY_TIMEOUT)
-                .block(NOTIFY_TIMEOUT.plusSeconds(5));
+                .block(NOTIFY_TIMEOUT.plusSeconds(3));
         }
 
         @Builder
@@ -571,7 +627,7 @@ public class NotificationReasonPublisher {
                 .build();
             memberDirectMailService.send(REVIEW_MEMBER_OFFLINE, ReasonDataConverter.toAttributeMap(attributes), email)
                 .timeout(NOTIFY_TIMEOUT)
-                .block(NOTIFY_TIMEOUT.plusSeconds(5));
+                .block(NOTIFY_TIMEOUT.plusSeconds(3));
         }
 
         @Builder

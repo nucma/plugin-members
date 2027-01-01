@@ -3,6 +3,7 @@ import MemberCron from "@/views/MemberCron.vue";
 import MemberSubmitList from "@/views/MemberSubmitList.vue";
 import MemberWithdrawReview from "@/views/MemberWithdrawReview.vue";
 import { useUiPermissions } from "@/composables/use-ui-permissions";
+import UiPermissionsError from "@/components/UiPermissionsError.vue";
 import {
   IconArrowLeft,
   IconExternalLinkLine,
@@ -68,6 +69,7 @@ function openFrontend() {
   </VPageHeader>
 
   <div class=":uno: m-0 space-y-4 md:m-4">
+    <UiPermissionsError />
     <div class=":uno: border-b border-gray-100 bg-white px-4 py-2">
       <VTabbar v-model:active-id="activeTab" :items="tabs" class=":uno: w-full" type="outline" />
     </div>
