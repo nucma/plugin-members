@@ -471,6 +471,11 @@ public class WebSearchClient {
         return URLEncoder.encode(value, StandardCharsets.UTF_8);
     }
 
+    /** 供调用方（及单测替身）判断链接是否允许抓取：默认委托 {@link #isSafe(String)}。 */
+    public boolean isAllowedUrl(String url) {
+        return isSafe(url);
+    }
+
     /**
      * 只放公网地址：拦截本地域名、IPv4 私网/回环/链路本地/CGNAT/保留段（含整数、十六进制、
      * 八进制、缩写等非常规写法）、IPv6 私网/回环/ULA/映射地址，并对域名做 DNS 解析后逐个地址校验。
@@ -514,8 +519,9 @@ public class WebSearchClient {
                         return false;
                     }
                 }
-            } catch (UnknownHostException ignored) {
-                // 解析不了的主机实际也连不上，交由后续 HTTP 请求失败处理
+            } catch (UnknownHostException e) {
+                // 解析失败按不安全处理（fail-closed），避免 DNS 临时失败被当成公网放行（HALO-056）
+                return false;
             }
             return true;
         } catch (Exception e) {

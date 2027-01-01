@@ -155,7 +155,7 @@ public class AiStudentCountExtractor {
         }
         var normalizedEvidence = normalizeDigits(evidence);
         if (!estimated) {
-            return normalizedEvidence.contains(String.valueOf(count))
+            return containsWholeNumber(normalizedEvidence, count)
                 ? null : "数字未在检索证据中出现";
         }
         if (basis == null || basis.isBlank()) {
@@ -176,7 +176,7 @@ public class AiStudentCountExtractor {
         }
         long sum = 0;
         for (var number : numbers) {
-            if (!normalizedEvidence.contains(String.valueOf(number))) {
+            if (!containsWholeNumber(normalizedEvidence, number)) {
                 return "估算依据中的数字未在证据中出现: " + number;
             }
             sum += number;
@@ -185,6 +185,17 @@ public class AiStudentCountExtractor {
             return "估算汇总值与依据数字之和不一致";
         }
         return null;
+    }
+
+    /** 整数匹配：前后不能再是数字，避免 "123" 命中 "1234" 的子串（HALO-056）。 */
+    private static boolean containsWholeNumber(String text, long number) {
+        if (text == null || text.isEmpty()) {
+            return false;
+        }
+        return java.util.regex.Pattern
+            .compile("(?<![0-9])" + java.util.regex.Pattern.quote(String.valueOf(number)) + "(?![0-9])")
+            .matcher(text)
+            .find();
     }
 
     /** 去掉数字之间的千分位逗号/空格，便于做「数字是否出现」的精确匹配。 */

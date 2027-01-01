@@ -116,8 +116,10 @@ public class StudentCountStore {
     }
 
     /**
-     * 写入快照：按学校合并（本次传入的学校覆盖旧条目，未传入的学校保留），
-     * 写冲突（409）时重新读取最新快照再合并重试，避免并发修改互相覆盖。
+     * 写入快照：以本次传入的完整学校集合为准（replace 语义，HALO-077/154）。
+     * 旧实现把本次条目合并进旧快照，导致对账删除的学校被复活、公开总数虚高；
+     * 所有调用方都先 load 全量再改后 save，因此整份替换即正确结果。
+     * 写冲突（409）时重新读取最新快照后按本次结果重试。
      */
     public Mono<Snapshot> save(List<Entry> entries, long total, long previousTotal) {
         return save(entries, total, previousTotal, Instant.now().toString());
@@ -134,13 +136,10 @@ public class StudentCountStore {
         final String stamp = computedAt == null ? "" : computedAt;
         return client.fetch(ConfigMap.class, NAME)
             .flatMap(existing -> {
-                var existingJson = existing.getData() == null ? ""
-                    : existing.getData().getOrDefault("snapshot", "");
-                var mergedEntries = mergeEntries(existingJson, entries);
-                var merged = new Snapshot(List.copyOf(mergedEntries), sumOf(mergedEntries),
+                var replaced = new Snapshot(List.copyOf(entries), sumOf(entries),
                     previousTotal, stamp);
-                existing.setData(payloadOf(merged));
-                return client.update(existing).thenReturn(merged);
+                existing.setData(payloadOf(replaced));
+                return client.update(existing).thenReturn(replaced);
             })
             .switchIfEmpty(Mono.defer(() -> {
                 var merged = new Snapshot(List.copyOf(entries), sumOf(entries), previousTotal, stamp);
@@ -155,23 +154,6 @@ public class StudentCountStore {
                 ? Mono.delay(Duration.ofMillis(150L * (attempt + 1)))
                     .then(saveAttempt(entries, previousTotal, computedAt, attempt + 1))
                 : Mono.error(error));
-    }
-
-    /** 合并：先放最新快照里的全部学校，再用本次传入的学校逐条覆盖（同校以本次为准）。 */
-    private List<Entry> mergeEntries(String existingJson, List<Entry> incoming) {
-        var merged = new LinkedHashMap<String, Entry>();
-        if (existingJson != null && !existingJson.isBlank()) {
-            var latest = parse(existingJson);
-            for (var entry : latest.entries()) {
-                merged.put(normalize(entry.school()), entry);
-            }
-        }
-        if (incoming != null) {
-            for (var entry : incoming) {
-                merged.put(normalize(entry.school()), entry);
-            }
-        }
-        return new ArrayList<>(merged.values());
     }
 
     private Map<String, String> payloadOf(Snapshot snapshot) {

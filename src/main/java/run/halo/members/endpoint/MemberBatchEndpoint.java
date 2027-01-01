@@ -38,6 +38,17 @@ public class MemberBatchEndpoint implements CustomEndpoint {
     private final MemberBatchService batchService;
     private final MemberQueryService memberQueryService;
 
+    /** 请求体字节上限：在解析 JSON 之前先看 Content-Length，超限直接 413，不把大包读进内存。 */
+    static final long MAX_REQUEST_BYTES = 9_000_000L;
+
+    private boolean bodyTooLarge(ServerRequest request) {
+        return request.headers().contentLength().orElse(0L) > MAX_REQUEST_BYTES;
+    }
+
+    private Mono<ServerResponse> bodyTooLargeResponse() {
+        return payloadTooLarge(new PayloadTooLargeException("请求体过大"));
+    }
+
     @Override
     public RouterFunction<ServerResponse> endpoint() {
         final var tag = "api.member.plugin.halo.run/v1alpha1/MemberBatch";
@@ -101,7 +112,13 @@ public class MemberBatchEndpoint implements CustomEndpoint {
      */
     private Mono<ServerResponse> batchApprove(ServerRequest request) {
         return request.bodyToMono(BatchApproveRequest.class)
-            .flatMap(req -> batchService.batchApprove(req.memberNames(), req.approved()))
+            .switchIfEmpty(Mono.error(new IllegalArgumentException("请求内容不能为空")))
+            .flatMap(req -> {
+                if (req.approved() == null) {
+                    return Mono.error(new IllegalArgumentException("缺少 approved 参数"));
+                }
+                return batchService.batchApprove(req.memberNames(), req.approved());
+            })
             .flatMap(result -> ServerResponse.ok().bodyValue(result))
             .doOnError(error -> log.error("批量审核失败", error))
             .onErrorResume(PayloadTooLargeException.class, this::payloadTooLarge);
@@ -112,6 +129,7 @@ public class MemberBatchEndpoint implements CustomEndpoint {
      */
     private Mono<ServerResponse> batchDelete(ServerRequest request) {
         return request.bodyToMono(BatchRequest.class)
+            .switchIfEmpty(Mono.error(new IllegalArgumentException("请求内容不能为空")))
             .flatMap(req -> batchService.batchDelete(req.memberNames()))
             .flatMap(result -> ServerResponse.ok().bodyValue(result))
             .doOnError(error -> log.error("批量删除失败", error))
@@ -123,6 +141,7 @@ public class MemberBatchEndpoint implements CustomEndpoint {
      */
     private Mono<ServerResponse> batchChangeGroup(ServerRequest request) {
         return request.bodyToMono(BatchChangeGroupRequest.class)
+            .switchIfEmpty(Mono.error(new IllegalArgumentException("请求内容不能为空")))
             .flatMap(req -> batchService.batchChangeGroup(req.memberNames(), req.groupName()))
             .flatMap(result -> ServerResponse.ok().bodyValue(result))
             .doOnError(error -> log.error("批量修改分组失败", error))
@@ -133,13 +152,15 @@ public class MemberBatchEndpoint implements CustomEndpoint {
      * 导出CSV
      */
     private Mono<ServerResponse> exportCSV(ServerRequest request) {
+        if (bodyTooLarge(request)) {
+            return bodyTooLargeResponse();
+        }
         return request.bodyToMono(ExportRequest.class)
             .defaultIfEmpty(new ExportRequest(List.of()))
-            .flatMap(req -> batchService.exportToCSV(req.memberNames()))
-            .flatMap(csv -> ServerResponse.ok()
+            .flatMap(req -> ServerResponse.ok()
                 .contentType(MediaType.parseMediaType("text/csv;charset=UTF-8"))
                 .header("Content-Disposition", "attachment; filename=members.csv")
-                .bodyValue(csv))
+                .body(batchService.exportToCSVChunks(req.memberNames()), String.class))
             .doOnError(error -> log.error("导出CSV失败", error))
             .onErrorResume(PayloadTooLargeException.class, this::payloadTooLarge);
     }
@@ -148,13 +169,15 @@ public class MemberBatchEndpoint implements CustomEndpoint {
      * 导出JSON
      */
     private Mono<ServerResponse> exportJSON(ServerRequest request) {
+        if (bodyTooLarge(request)) {
+            return bodyTooLargeResponse();
+        }
         return request.bodyToMono(ExportRequest.class)
             .defaultIfEmpty(new ExportRequest(List.of()))
-            .flatMap(req -> batchService.exportToJSON(req.memberNames()))
-            .flatMap(json -> ServerResponse.ok()
+            .flatMap(req -> ServerResponse.ok()
                 .contentType(MediaType.APPLICATION_JSON)
                 .header("Content-Disposition", "attachment; filename=members.json")
-                .bodyValue(json))
+                .body(batchService.exportToJSONChunks(req.memberNames()), String.class))
             .doOnError(error -> log.error("导出JSON失败", error))
             .onErrorResume(PayloadTooLargeException.class, this::payloadTooLarge);
     }
@@ -163,6 +186,9 @@ public class MemberBatchEndpoint implements CustomEndpoint {
      * 从 CSV 导入成员
      */
     private Mono<ServerResponse> importCSV(ServerRequest request) {
+        if (bodyTooLarge(request)) {
+            return bodyTooLargeResponse();
+        }
         return request.bodyToMono(ImportCsvRequest.class)
             .flatMap(req -> {
                 if (req.csvData() == null || req.csvData().isBlank()) {
@@ -178,7 +204,7 @@ public class MemberBatchEndpoint implements CustomEndpoint {
 
     // 请求对象
     public record BatchRequest(List<String> memberNames) {}
-    public record BatchApproveRequest(List<String> memberNames, boolean approved) {}
+    public record BatchApproveRequest(List<String> memberNames, Boolean approved) {}
     public record BatchChangeGroupRequest(List<String> memberNames, String groupName) {}
     public record ExportRequest(List<String> memberNames) {}
     public record ImportCsvRequest(String csvData, String defaultGroup) {}

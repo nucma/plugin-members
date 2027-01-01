@@ -81,6 +81,10 @@ public class MemberClaimEndpoint implements CustomEndpoint {
     private final ExternalLinkProcessor externalLinkProcessor;
     private final MailDeliveryGuard mailDeliveryGuard;
     private final MemberCaptchaService captchaService;
+
+    /** QQ 号格式：5-12 位数字（与申请发码口径一致）。 */
+    private static final java.util.regex.Pattern QQ_PATTERN =
+        java.util.regex.Pattern.compile("\\d{5,12}");
     private final SettingConfigMember settingConfigMember;
     private final SecurityService securityService;
     /**
@@ -132,6 +136,10 @@ public class MemberClaimEndpoint implements CustomEndpoint {
                     return errorResponse(400, "QQ 号不能为空");
                 }
                 String qq = body.qq().trim();
+                // QQ 格式不合法直接拒绝且不扣任何限流额度（HALO-062）
+                if (!QQ_PATTERN.matcher(qq).matches()) {
+                    return errorResponse(400, "QQ 号格式不正确");
+                }
                 String clientIP = RequestUtils.getClientIP(request);
 
                 // 限流键不带 QQ 号：带上的效果是「换一个号换一个计数桶」，可以拿它逐号探测
@@ -211,7 +219,7 @@ public class MemberClaimEndpoint implements CustomEndpoint {
                     .onErrorResume(error -> {
                         // 回滚验证码，否则用户会在整个有效期内被「已有验证码」挡住，却收不到邮件
                         codeService.invalidate(prepared.verificationKey());
-                        log.error("提交认领验证码通知失败, QQ: {}", qq, error);
+                        log.error("提交认领验证码通知失败, QQ: {}", EmailUtils.maskQq(qq), error);
                         return errorResponse(502, "验证码发送失败，请稍后重试或联系管理员");
                     });
             });
@@ -227,7 +235,7 @@ public class MemberClaimEndpoint implements CustomEndpoint {
         if (member == null) {
             // 不能回 404：404 就是在告诉调用方「这个 QQ 号没登记」，可以逐号试出
             // 本站有哪些成员。命中与未命中统一返回同一句话，实际是否发信只留在日志里。
-            log.info("认领验证码请求未匹配到成员, QQ: {}", qq);
+            log.info("认领验证码请求未匹配到成员, QQ: {}", EmailUtils.maskQq(qq));
             return PreparedClaimCode.rejected(claimCodeAccepted());
         }
 
@@ -235,7 +243,7 @@ public class MemberClaimEndpoint implements CustomEndpoint {
         String resolvedEmail = claimVerificationEmail(member, qq);
         if (resolvedEmail == null || resolvedEmail.isEmpty()) {
             // 同上：邮箱不合规 / 未登记也不单独报错，否则又是一条存在性旁路
-            log.info("认领验证码收件地址不可用, QQ: {}", qq);
+            log.info("认领验证码收件地址不可用, QQ: {}", EmailUtils.maskQq(qq));
             return PreparedClaimCode.rejected(claimCodeAccepted());
         }
         String verificationKey = verificationKey(resolvedEmail, qq);
@@ -314,78 +322,97 @@ public class MemberClaimEndpoint implements CustomEndpoint {
                     return errorResponse(429, "请求过于频繁，请稍后再试");
                 }
 
+                if (!QQ_PATTERN.matcher(qq).matches()) {
+                    return errorResponse(400, "QQ 号格式不正确");
+                }
                 return settingConfigMember.getBasicConfig()
                     .flatMap(config ->
-                        findMemberByQq(qq)
-                            .flatMap(member -> {
-                                // 邮箱验证码开启时它仍是唯一凭据；图形验证码只挡发码限流。
-                                // 管理员显式关闭后，直接按 QQ 号完成资料补全。
-                                if (config.isClaimEmailRequired()) {
-                                    String verificationEmail = claimVerificationEmail(member, qq);
-                                    if (verificationEmail.isEmpty()) {
-                                        return errorResponse(400,
-                                            "该成员未登记验证邮箱，无法完成邮箱校验，请联系管理员");
-                                    }
-                                    String code = body.code() == null ? "" : body.code().trim();
-                                    if (code.isEmpty()) {
-                                        return errorResponse(400, "请输入邮箱验证码");
-                                    }
-                                    if (!codeService.verifyCode(verificationKey(verificationEmail, qq), code)) {
-                                        return errorResponse(400, "验证码错误或已过期");
-                                    }
+                        client.list(Member.class,
+                                member -> qq.equals(member.getSpec().getQq()), null)
+                            .collectList()
+                            .flatMap(matches -> {
+                                if (matches.size() > 1) {
+                                    return errorResponse(409,
+                                        "该 QQ 号存在多条成员记录，请联系管理员处理后重试");
                                 }
-
-                                var spec = member.getSpec();
-                                if (spec.getQqFriendLink() != null && !spec.getQqFriendLink().isBlank()) {
-                                    return errorResponse(409, "该成员的 QQ 链接已设置，无法重复认领");
+                                if (matches.isEmpty()) {
+                                    // 未命中与「命中但验证码错误」同响应，避免逐号探测成员
+                                    return errorResponse(400, "验证码错误或已过期");
                                 }
-                                if ("REJECTED".equals(spec.getStatus())) {
-                                    return errorResponse(409, "该成员申请已被驳回，无法自助认领");
-                                }
-
-                                String profileError = applyProfile(member, body.displayName(),
-                                    body.school());
-                                if (profileError != null) {
-                                    return errorResponse(400, profileError);
-                                }
-                                spec.setQqFriendLink(friendLink);
-
-                                if (!config.isAutoApproveClaim()) {
-                                    // 已公示（APPROVED）的成员补全链接时不能被重新打回待审；
-                                    // 其余状态（PENDING 等）按待审处理，走管理员复核。
-                                    if (!"APPROVED".equals(spec.getStatus())) {
-                                        spec.setStatus("PENDING");
-                                    }
-                                    return client.update(member)
-                                        .doOnNext(updated -> memberFinder.evictCache())
-                                        // 资料已落库：通知发不出去不能再报 500，否则用户以为失败并重复提交
-                                        .flatMap(updated -> notificationReasonPublisher
-                                            .publishClaimLinkNotice(member, buildClaimUrl(""))
-                                            .onErrorResume(error -> {
-                                                log.warn("认领待审通知发送失败, member: {}",
-                                                    member.getMetadata().getName(), error);
-                                                return Mono.empty();
-                                            }))
-                                            .then(Mono.defer(() -> ServerResponse.ok().bodyValue(Map.of(
-                                                "success", true,
-                                                "message", "资料已提交，待管理员审核后显示"
-                                            ))));
-                                }
-
-                                return client.update(member)
-                                    .doOnNext(updated -> memberFinder.evictCache())
-                                    .flatMap(updated -> ServerResponse.ok().bodyValue(Map.of(
-                                        "success", true,
-                                        "message", "QQ 链接已更新"
-                                    )));
-                            })
-                            // 未命中必须与「命中但验证码错误」返回完全相同的状态码与措辞：
-                            // 404 等于直接告诉调用方「该 QQ 号没登记」，可以逐号试出本站成员。
-                            .switchIfEmpty(errorResponse(400, "验证码错误或已过期")));
+                                return handleClaimByQq(matches.get(0), body, qq, friendLink, config);
+                            }));
             })
             .onErrorResume(error -> {
                 log.error("自助认领失败", error);
                 return errorResponse(500, "认领失败，请稍后重试");
+            });
+    }
+
+    /**
+     * QQ + 邮箱验证码认领的落库流程。
+     *
+     * <p>顺序（HALO-062/196）：先校验成员状态与占用关系，再消费邮箱验证码——
+     * 状态/占用冲突返回 409 时验证码仍然有效，用户处理后无需重收验证码。
+     */
+    private Mono<ServerResponse> handleClaimByQq(Member member, ClaimByQqRequest body,
+        String qq, String friendLink, SettingConfigMember.BasicConfig config) {
+        var spec = member.getSpec();
+        if (spec == null) {
+            return errorResponse(409, "成员数据异常，请联系管理员");
+        }
+        if (!"APPROVED".equals(spec.getStatus())) {
+            return errorResponse(409, "该成员尚未公示，暂不能自助认领，请联系管理员");
+        }
+        if (spec.getQqFriendLink() != null && !spec.getQqFriendLink().isBlank()) {
+            return errorResponse(409, "该成员的 QQ 链接已设置，无法重复认领");
+        }
+        boolean changesProfile = body.displayName() != null || body.school() != null;
+        // 关闭邮箱验证码时，只允许补全 QQ 链接；改昵称/学校仍必须过邮箱验证码（HALO-084）
+        boolean needEmailCode = config.isClaimEmailRequired() || changesProfile;
+        if (needEmailCode) {
+            String verificationEmail = claimVerificationEmail(member, qq);
+            if (verificationEmail.isEmpty() && config.isClaimEmailRequired()) {
+                return errorResponse(400, "该成员未登记验证邮箱，无法完成邮箱校验，请联系管理员");
+            }
+            String code = body.code() == null ? "" : body.code().trim();
+            if (code.isEmpty()) {
+                return errorResponse(400, "请输入邮箱验证码");
+            }
+            if (!verificationEmail.isEmpty()
+                && !codeService.verifyCode(verificationKey(verificationEmail, qq), code)) {
+                return errorResponse(400, "验证码错误或已过期");
+            }
+        }
+        // 已公示成员在 autoApprove=false 时改昵称/学校不经复核不能直接公示（HALO-196）：
+        // 仅落 QQ 链接与头像，资料改动忽略并通知管理员处理。
+        boolean deferProfile = !config.isAutoApproveClaim() && changesProfile;
+        if (deferProfile) {
+            spec.setQqFriendLink(friendLink);
+            spec.setAvatar(AvatarUtils.defaultQqAvatar(spec.getQq()));
+        } else {
+            String profileError = applyProfile(member, body.displayName(), body.school());
+            if (profileError != null) {
+                return errorResponse(400, profileError);
+            }
+            spec.setQqFriendLink(friendLink);
+        }
+        return client.update(member)
+            .doOnNext(updated -> memberFinder.evictCache())
+            .flatMap(updated -> {
+                var notice = deferProfile
+                    ? notificationReasonPublisher.publishClaimLinkNotice(updated, buildClaimUrl(""))
+                        .onErrorResume(error -> {
+                            log.warn("认领资料待审通知发送失败, member: {}",
+                                member.getMetadata().getName(), error);
+                            return Mono.empty();
+                        })
+                    : Mono.<Void>empty();
+                return notice.then(Mono.defer(() -> ServerResponse.ok().bodyValue(Map.of(
+                    "success", true,
+                    "message", deferProfile
+                        ? "QQ 链接已更新，昵称/学校修改需管理员复核后生效"
+                        : "QQ 链接已更新"
+                ))));
             });
     }
 
@@ -448,25 +475,45 @@ public class MemberClaimEndpoint implements CustomEndpoint {
     private Mono<ServerResponse> handleTokenClaim(Member member, ClaimByTokenRequest body,
         String friendLink, SettingConfigMember.BasicConfig config) {
         var spec = member.getSpec();
+        if (spec == null) {
+            return errorResponse(409, "成员数据异常，请联系管理员");
+        }
         if (spec.getQqFriendLink() != null && !spec.getQqFriendLink().isBlank()) {
             return errorResponse(409, "该成员的 QQ 链接已设置，无法重复认领");
         }
-        if ("REJECTED".equals(spec.getStatus())) {
-            return errorResponse(409, "该成员申请已被驳回，无法自助认领");
+        if (!"APPROVED".equals(spec.getStatus())) {
+            // 与邮箱路径一致：仅已公示成员可认领，且不把成员打回待审（HALO-062）
+            return errorResponse(409, "该成员尚未公示，暂不能自助认领，请联系管理员");
         }
-        String profileError = applyProfile(member, body.displayName(), body.school());
-        if (profileError != null) {
-            return errorResponse(400, profileError);
+        boolean changesProfile = body.displayName() != null || body.school() != null;
+        // token 路径同样遵守审核开关（HALO-062）：未开自动通过时资料改动不直接公示（HALO-196）
+        boolean deferProfile = !config.isAutoApproveClaim() && changesProfile;
+        if (deferProfile) {
+            spec.setQqFriendLink(friendLink);
+            spec.setAvatar(AvatarUtils.defaultQqAvatar(spec.getQq()));
+        } else {
+            String profileError = applyProfile(member, body.displayName(), body.school());
+            if (profileError != null) {
+                return errorResponse(400, profileError);
+            }
+            spec.setQqFriendLink(friendLink);
         }
-        spec.setQqFriendLink(friendLink);
         return client.update(member)
             // 同上：链接一落库就让列表缓存失效，否则前台最长 5 分钟还显示「补全链接」
             .doOnNext(updated -> memberFinder.evictCache())
-            .flatMap(updated -> claimTokenService.invalidateToken(member.getMetadata().getName())
-                .then(ServerResponse.ok().bodyValue(Map.of(
-                    "success", true,
-                    "message", "QQ 链接已更新，认领链接已失效"
-                ))));
+            .flatMap(updated -> {
+                Mono<Void> notice = deferProfile
+                    ? notificationReasonPublisher.publishClaimLinkNotice(updated, buildClaimUrl(""))
+                        .onErrorResume(error -> Mono.empty())
+                    : Mono.empty();
+                String message = deferProfile
+                    ? "QQ 链接已更新，昵称/学校修改需管理员复核后生效"
+                    : "QQ 链接已更新，认领链接已失效";
+                return notice
+                    .then(Mono.defer(() -> claimTokenService.invalidateToken(member.getMetadata().getName())))
+                    .then(Mono.defer(() -> ServerResponse.ok().bodyValue(Map.of(
+                        "success", true, "message", message))));
+            });
     }
 
     /**
@@ -488,7 +535,7 @@ public class MemberClaimEndpoint implements CustomEndpoint {
             // 与成员自助提交一致：昵称只接受中英文/数字/空格与 -_，挡住控制符与
             // 表情符号注入公示卡片。认领改名的长度上限 100（与上方检查一致）。
             if (!securityService.isValidDisplayName(name, 100)) {
-                return "账号名称不合法（2-100 个字符，仅中英文/数字/空格/-_）";
+                return "账号名称不合法（2-100 个字符，仅中英文/日韩文/数字/空格及常见标点）";
             }
             spec.setDisplayName(name);
         }
@@ -512,10 +559,19 @@ public class MemberClaimEndpoint implements CustomEndpoint {
     }
 
     private Member findMemberByQqSync(String qq) {
-        return client.list(Member.class,
+        var matches = client.list(Member.class,
                 member -> qq.equals(member.getSpec().getQq()),
                 null)
-            .blockFirst();
+            .collectList()
+            .block();
+        // 同一 QQ 存在多条成员记录时不能任取一条（HALO-062）：视为无效，需管理员清理
+        if (matches == null || matches.size() != 1) {
+            if (matches != null && matches.size() > 1) {
+                log.warn("同一 QQ 存在多条成员记录，认领发码已拒绝: QQ={} count={}", EmailUtils.maskQq(qq), matches.size());
+            }
+            return null;
+        }
+        return matches.get(0);
     }
 
     /**

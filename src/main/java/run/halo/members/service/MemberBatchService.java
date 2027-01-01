@@ -54,6 +54,12 @@ public interface MemberBatchService {
      * @return JSON内容
      */
     Mono<String> exportToJSON(List<String> memberNames);
+
+    /** 流式导出 CSV 分块（端点直接写响应流，避免全量驻留内存）。 */
+    reactor.core.publisher.Flux<String> exportToCSVChunks(List<String> memberNames);
+
+    /** 流式导出 JSON 分块。 */
+    reactor.core.publisher.Flux<String> exportToJSONChunks(List<String> memberNames);
     
     /**
      * 批量导入成员（从JSON数据）

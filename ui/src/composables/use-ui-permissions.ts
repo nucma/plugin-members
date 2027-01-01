@@ -24,7 +24,7 @@ interface CurrentUserResponse {
  * 请求未完成或读取失败时 `permissions` 为 null，`can()` 按无权限处理（后端已强制校验）；读取成功后按实际权限收敛。
  */
 export function useUiPermissions() {
-  const { data } = useQuery({
+  const { data, isError, isLoading, refetch } = useQuery({
     queryKey: [QK_CURRENT_USER],
     queryFn: async () => {
       const { data } = await axiosInstance.get<CurrentUserResponse>(
@@ -67,5 +67,6 @@ export function useUiPermissions() {
     return permissions.value.has("*") || permissions.value.has(permission);
   }
 
-  return { permissions, can };
+  /** 权限读取失败时，管理入口按 fail-closed 隐藏；调用方应展示错误提示与重试，避免管理员误以为插件坏了（HALO-200）。 */
+  return { permissions, can, isError, isLoading, refetch };
 }

@@ -253,8 +253,13 @@ const handleBatchInvalidate = () => {
 };
 
 const copyLink = (claim: ClaimToken) => {
-  // 链接由服务端按站点外部地址生成，控制台域名可能与前台站点不同
-  const link = claim.claimUrl || `${window.location.origin}/claim?token=${claim.token}`;
+  // 链接由服务端按站点外部地址生成，控制台域名可能与前台站点不同。
+  // 令牌只存 SHA-256 摘要，列表不再返回明文（HALO-152）：没有可复制链接时引导重新生成。
+  const link = claim.claimUrl || (claim.token ? `${window.location.origin}/claim?token=${claim.token}` : "");
+  if (!link) {
+    Toast.warning("令牌已哈希存储，旧链接无法再次查看；请点「重新生成」签发新链接");
+    return;
+  }
   const done = () => Toast.success("链接已复制到剪贴板");
   // 非安全上下文（http 站点或非 localhost）下 navigator.clipboard 是 undefined，
   // 直接调用会抛 TypeError，先判存在再降级 execCommand。
@@ -541,9 +546,19 @@ const groupLabel = (item: { groupName?: string; groupDisplayName?: string }) =>
                   <VButton
                     size="xs"
                     type="secondary"
+                    :disabled="!claim.claimUrl && !claim.token"
                     @click="copyLink(claim)"
                   >
                     复制链接
+                  </VButton>
+                  <VButton
+                    v-if="!claim.claimUrl && !claim.token"
+                    size="xs"
+                    type="secondary"
+                    :loading="generateMutation.isPending.value"
+                    @click="generateMutation.mutate([claim.memberName])"
+                  >
+                    重新生成
                   </VButton>
                   <VButton
                     size="xs"

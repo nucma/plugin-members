@@ -28,6 +28,12 @@ public final class QqContactLinks {
      */
     public static volatile String MOBILE_FALLBACK_PREFIX = "https://nucma.cn/q/";
 
+    /** 动态站点基址提供者（由 MemberLinkBaseInitializer 注册，配置变更后自动生效）。 */
+    private static volatile java.util.function.Supplier<String> siteBaseSupplier;
+    private static volatile long siteBaseCachedAt;
+    private static volatile String siteBaseCached = "";
+    private static final long SITE_BASE_TTL_MS = 60_000L;
+
     /** 供启动时按站点真实域名覆盖短链前缀，自动补齐结尾斜杠。 */
     public static void useSiteBase(String siteBase) {
         String value = StringUtils.trimToNull(siteBase);
@@ -35,6 +41,40 @@ public final class QqContactLinks {
             return;
         }
         MOBILE_FALLBACK_PREFIX = value.endsWith("/") ? value : value + "/";
+    }
+
+    /**
+     * 注册动态基址提供者：生成短链时按需刷新（60 秒缓存），改站点外部地址后无需重启即可生效；
+     * 提供者返回空或异常时回退到静态前缀（HALO-197）。
+     */
+    public static void setSiteBaseSupplier(java.util.function.Supplier<String> supplier) {
+        siteBaseSupplier = supplier;
+        siteBaseCachedAt = 0L;
+    }
+
+    private static String currentPrefix() {
+        var supplier = siteBaseSupplier;
+        if (supplier == null) {
+            return MOBILE_FALLBACK_PREFIX;
+        }
+        long now = System.currentTimeMillis();
+        if (siteBaseCachedAt == 0L || now - siteBaseCachedAt > SITE_BASE_TTL_MS) {
+            synchronized (QqContactLinks.class) {
+                now = System.currentTimeMillis();
+                if (siteBaseCachedAt == 0L || now - siteBaseCachedAt > SITE_BASE_TTL_MS) {
+                    try {
+                        String value = StringUtils.trimToNull(supplier.get());
+                        if (value != null) {
+                            siteBaseCached = value.endsWith("/") ? value : value + "/";
+                            siteBaseCachedAt = now;
+                        }
+                    } catch (RuntimeException ignored) {
+                        // 解析失败继续用旧值
+                    }
+                }
+            }
+        }
+        return siteBaseCached.isEmpty() ? MOBILE_FALLBACK_PREFIX : siteBaseCached;
     }
 
     /**
@@ -62,7 +102,7 @@ public final class QqContactLinks {
     /** 只有 QQ 号时的手机端兜底链接；QQ 无效时返回空串 */
     public static String mobileFallbackForQq(String qq) {
         String normalized = normalizeQq(qq);
-        return normalized.isEmpty() ? "" : MOBILE_FALLBACK_PREFIX + normalized;
+        return normalized.isEmpty() ? "" : currentPrefix() + normalized;
     }
 
     /** 短链 /q/{qq} 302 跳转的完整落地 URL；QQ 无效时返回空串 */
