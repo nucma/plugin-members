@@ -117,19 +117,17 @@ public class ClaimTokenService {
             expectedHash.getBytes(StandardCharsets.UTF_8))) {
             return false;
         }
-        // 检查过期时间
+        // 检查过期时间：缺失或畸形一律 fail-closed，绝不当成永不过期（HALO-081）
         String expiresStr = annotations.get(CLAIM_TOKEN_EXPIRES_ANNOTATION);
-        if (expiresStr != null) {
-            try {
-                Instant expires = Instant.parse(expiresStr);
-                if (Instant.now().isAfter(expires)) {
-                    return false;
-                }
-            } catch (DateTimeParseException e) {
-                return false;
-            }
+        if (StringUtils.isBlank(expiresStr)) {
+            return false;
         }
-        return true;
+        try {
+            Instant expires = Instant.parse(expiresStr.trim());
+            return !Instant.now().isAfter(expires);
+        } catch (DateTimeParseException e) {
+            return false;
+        }
     }
 
     /**

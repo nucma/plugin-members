@@ -39,6 +39,15 @@ public final class EmailUtils {
         return value + "@qq.com";
     }
 
+    /** QQ 号日志脱敏：保留首尾各 2 位，中间固定星号（HALO-085）。 */
+    public static String maskQq(String qq) {
+        String value = StringUtils.trimToEmpty(qq);
+        if (value.length() <= 4) {
+            return value.isEmpty() ? "" : "***";
+        }
+        return value.substring(0, 2) + "***" + value.substring(value.length() - 2);
+    }
+
     public static String mask(String email) {
         String normalized = normalize(email);
         int at = normalized.indexOf('@');

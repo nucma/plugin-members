@@ -19,7 +19,7 @@ import run.halo.members.utils.QqLinkUtils;
 public class MemberSubmitRequestValidator {
 
     private static final Pattern DISPLAY_NAME_PATTERN =
-        Pattern.compile("^[\\u4e00-\\u9fa5a-zA-Z0-9\\s\\-_]+$");
+        Pattern.compile("^[\\p{L}\\p{N}\\s·•・'’‘\\-_().&]+$");
 
     private final SecurityService securityService;
 

@@ -156,7 +156,7 @@ public class MemberReconciler implements Reconciler<Reconciler.Request> {
                         }
                     }
                     client.update(member);
-                    if (schoolChanged && !school.isEmpty()) {
+                    if (schoolChanged) {
                         eventPublisher.publishEvent(new MemberSchoolChangedEvent(this, member));
                     }
                     if (publishSubmission) {
@@ -173,7 +173,7 @@ public class MemberReconciler implements Reconciler<Reconciler.Request> {
                 if ((schoolChanged || schoolAnnotationAdded)
                     && !REVIEW_NOTIFICATION_PENDING.equals(annotations.get(REVIEW_NOTIFICATION))) {
                     client.update(member);
-                    if (schoolChanged && !school.isEmpty()) {
+                    if (schoolChanged) {
                         eventPublisher.publishEvent(new MemberSchoolChangedEvent(this, member));
                     }
                     return;
@@ -185,6 +185,14 @@ public class MemberReconciler implements Reconciler<Reconciler.Request> {
                         : member.getMetadata().getAnnotations().get(REVIEW_ACTION);
                     if (REVIEW_ACTION_WITHDRAW.equals(reviewAction)
                         || REVIEW_ACTION_WITHDRAW_REJECT.equals(reviewAction)) {
+                        // 撤回流程自己发通知，但本轮补记的学校注解仍要落库（HALO-074）
+                        if ((schoolChanged || schoolAnnotationAdded)
+                            && !REVIEW_NOTIFICATION_PENDING.equals(annotations.get(REVIEW_NOTIFICATION))) {
+                            client.update(member);
+                            if (schoolChanged) {
+                                eventPublisher.publishEvent(new MemberSchoolChangedEvent(this, member));
+                            }
+                        }
                         log.debug("Member {} withdraw flow already sends its own notification", request.name());
                         return;
                     }

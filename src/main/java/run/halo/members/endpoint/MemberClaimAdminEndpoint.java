@@ -195,8 +195,11 @@ public class MemberClaimAdminEndpoint implements CustomEndpoint {
                     item.put("memberName", member.getMetadata().getName());
                     item.put("displayName", member.getSpec().getDisplayName());
                     item.put("qq", member.getSpec().getQq());
-                    item.put("token", token);
-                    item.put("claimUrl", buildClaimUrl(token));
+                    // 令牌只存 SHA-256 摘要，无法还原明文（HALO-152）：绝不再把摘要当明文拼链接，
+                    // 需要链接请调用重新生成端点签发新令牌（旧令牌同时作废）。
+                    item.put("token", "");
+                    item.put("claimUrl", "");
+                    item.put("tokenPresent", token != null && !token.isBlank());
                     item.put("expiresAt", expires != null ? expires.toString() : null);
                     item.put("expired", expires != null && Instant.now().isAfter(expires));
                     putGroup(item, member.getSpec(), groupLabels);

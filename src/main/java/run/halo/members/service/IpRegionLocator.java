@@ -261,11 +261,32 @@ public class IpRegionLocator {
             return false;
         }
         if (value.indexOf(':') >= 0) {
-            String lower = value.toLowerCase(Locale.ROOT);
-            return !(lower.equals("::1") || lower.equals("::") || lower.startsWith("fe80:")
-                || lower.startsWith("fec0") || lower.startsWith("ff")
-                || lower.startsWith("fc") || lower.startsWith("fd")
-                || lower.startsWith("2001:db8:") || lower.equals("2001:db8::"));
+            try {
+                // 字符集已限制为十六进制/冒号/点，这里只会做字面量解析，不会触发 DNS
+                java.net.InetAddress parsed = java.net.InetAddress.getByName("[" + value + "]");
+                if (parsed instanceof java.net.Inet6Address) {
+                    if (parsed.isAnyLocalAddress() || parsed.isLoopbackAddress()
+                        || parsed.isLinkLocalAddress() || parsed.isSiteLocalAddress()
+                        || parsed.isMulticastAddress()) {
+                        return false;
+                    }
+                    byte[] b = parsed.getAddress();
+                    // fc00::/7 唯一本地地址（ULA）
+                    if ((b[0] & 0xfe) == 0xfc) {
+                        return false;
+                    }
+                    // 2001:db8::/32 文档示例段
+                    if ((b[0] & 0xff) == 0x20 && (b[1] & 0xff) == 0x01
+                        && (b[2] & 0xff) == 0x0d && (b[3] & 0xff) == 0xb8) {
+                        return false;
+                    }
+                    return true;
+                }
+                // ::ffff:a.b.c.d 等会被规范化成 Inet4Address，继续走 IPv4 判断
+                value = parsed.getHostAddress();
+            } catch (Exception e) {
+                return false;
+            }
         }
         String[] parts = value.split("\\.");
         if (parts.length != 4) {

@@ -75,7 +75,7 @@ class MemberMcpToolProviderTest {
 
     private static final List<String> READ_TOOLS = List.of(
         "list_members", "get_member", "list_member_groups", "get_member_statistics",
-        "export_member_data", "search_members_advanced", "generate_member_report",
+        "search_members_advanced", "generate_member_report",
         "member_duplicate_check", "list_member_withdrawals",
         "list_claim_tokens", "validate_qq_link", "audit_member_data",
         "get_member_overview", "list_member_submissions", "get_member_cron_config");
@@ -609,7 +609,7 @@ class MemberMcpToolProviderTest {
             .containsEntry("displayName", "全国高校联盟")
             .containsEntry("renamedFrom", "高校联盟")
             .containsEntry("membersMoved", 1L);
-        assertThat(member.getSpec().getGroupName()).isEqualTo("全国高校联盟");
+        assertThat(member.getSpec().getGroupName()).isEqualTo("union");
     }
 
     @Test

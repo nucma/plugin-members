@@ -39,6 +39,9 @@ public class VerificationCodeService {
 
     private final ConcurrentHashMap<String, VerificationCodeEntry> codeStore = new ConcurrentHashMap<>();
 
+    /** 写路径与淘汰互斥：保证「判空/写入/满额淘汰」对整表原子（HALO-153/199）。 */
+    private final Object codeLock = new Object();
+
     /**
      * 生成验证码并存储
      * 
@@ -46,11 +49,12 @@ public class VerificationCodeService {
      * @return 6位数字验证码
      */
     public String generateCode(String email) {
-        pruneIfNeeded();
         String code = generateRandomCode();
         VerificationCodeEntry entry = new VerificationCodeEntry(code, Instant.now());
-        codeStore.put(email, entry);
-        
+        synchronized (codeLock) {
+            codeStore.put(email, entry);
+            pruneIfNeededLocked(email);
+        }
         log.info("验证码已生成并存储");
         return code;
     }
@@ -115,17 +119,19 @@ public class VerificationCodeService {
      * @return 新生成的 6 位验证码；若已存在有效验证码则返回 {@code null}
      */
     public String generateCodeIfAbsent(String email) {
-        pruneIfNeeded();
         String generated = generateRandomCode();
         VerificationCodeEntry entry = new VerificationCodeEntry(generated, Instant.now());
-        VerificationCodeEntry previous = codeStore.compute(email, (key, existing) -> {
-            if (existing != null && !existing.isExpired()) {
-                return existing;
+        synchronized (codeLock) {
+            VerificationCodeEntry previous = codeStore.compute(email, (key, existing) -> {
+                if (existing != null && !existing.isExpired()) {
+                    return existing;
+                }
+                return entry;
+            });
+            if (previous != entry) {
+                return null;
             }
-            return entry;
-        });
-        if (previous != entry) {
-            return null;
+            pruneIfNeededLocked(email);
         }
         log.info("验证码已生成并存储");
         return generated;
@@ -167,20 +173,27 @@ public class VerificationCodeService {
         codeStore.entrySet().removeIf(entry -> entry.getValue().isExpired());
     }
 
-    /** 清理过期条目；仍超上限时只淘汰最旧条目（不再整表 clear，避免把全部未过期验证码一起作废）。 */
-    private void pruneIfNeeded() {
+    /**
+     * 清理过期条目；仍超上限时只淘汰最旧条目，且不淘汰当前正在写入的 key（HALO-153/199）。
+     * 必须在 {@link #codeLock} 内调用；删除使用双参 {@code remove(key, value)}，
+     * 只移除快照里看到的那一条，绝不误删并发写入的新验证码。
+     */
+    private void pruneIfNeededLocked(String keepKey) {
         if (codeStore.size() < MAX_TRACKED_EMAILS) {
             return;
         }
-        cleanup();
+        codeStore.entrySet().removeIf(e -> e.getValue().isExpired());
         int excess = codeStore.size() - (MAX_TRACKED_EMAILS - 1);
-        if (excess > 0) {
-            codeStore.entrySet().stream()
-                .sorted(java.util.Comparator.comparing(e -> e.getValue().getCreatedAt()))
-                .limit(excess)
-                .map(java.util.Map.Entry::getKey)
-                .toList()
-                .forEach(codeStore::remove);
+        if (excess <= 0) {
+            return;
+        }
+        var victims = codeStore.entrySet().stream()
+            .filter(e -> !e.getKey().equals(keepKey))
+            .sorted(java.util.Comparator.comparing(e -> e.getValue().getCreatedAt()))
+            .limit(excess)
+            .toList();
+        for (var victim : victims) {
+            codeStore.remove(victim.getKey(), victim.getValue());
         }
     }
 

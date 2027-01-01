@@ -172,7 +172,7 @@ public class SecurityService {
         }
         
         // 检查是否包含合法字符（中文、英文、数字、常见符号）
-        Pattern validSchoolPattern = Pattern.compile("^[\\u4e00-\\u9fa5a-zA-Z0-9\\s\\-_()（）]+$");
+        Pattern validSchoolPattern = Pattern.compile("^[\\p{L}\\p{N}\\s·•・'’‘\\-_()（）.&]+$");
         return validSchoolPattern.matcher(schoolName).matches();
     }
 
@@ -204,7 +204,7 @@ public class SecurityService {
         if (displayName.length() < 2 || displayName.length() > maxLength) {
             return false;
         }
-        Pattern pattern = Pattern.compile("^[\\u4e00-\\u9fa5a-zA-Z0-9\\s\\-_]+$");
+        Pattern pattern = Pattern.compile("^[\\p{L}\\p{N}\\s·•・'’‘\\-_().&]+$");
         return pattern.matcher(displayName).matches();
     }
 

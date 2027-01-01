@@ -78,13 +78,9 @@ public class RequestUtils {
         if (remoteAddress != null && remoteAddress.getAddress() != null) {
             // 只有来自本机/内网反向代理的请求才读取转发头，避免公网调用方伪造 IP。
             if (isTrustedProxy(remoteAddress)) {
-                String forwarded = firstForwardedIp(firstHeader.apply("X-Forwarded-For"));
+                String forwarded = firstForwardedIp(firstHeader.apply(forwardHeaderName()));
                 if (forwarded != null) {
                     return forwarded;
-                }
-                String realIp = firstForwardedIp(firstHeader.apply("X-Real-IP"));
-                if (realIp != null) {
-                    return realIp;
                 }
             }
             return remoteAddress.getAddress().getHostAddress();
@@ -92,9 +88,24 @@ public class RequestUtils {
         return "unknown";
     }
 
+    /** 只信任一个转发头，默认 X-Forwarded-For，可通过 -Dmember.trustedProxyHeader 指定。 */
+    private static String forwardHeaderName() {
+        String name = System.getProperty("member.trustedProxyHeader");
+        if (name == null || name.isBlank()) {
+            name = System.getenv("MEMBER_TRUSTED_PROXY_HEADER");
+        }
+        if (name == null || name.isBlank()) {
+            return "X-Forwarded-For";
+        }
+        String trimmed = name.trim();
+        // 防注入非法头名：只接受常见 token 字符
+        return trimmed.matches("[A-Za-z0-9-]+") ? trimmed : "X-Forwarded-For";
+    }
+
     /**
      * 仅默认信任本机回环/链路本地反代；私网对端不再一律信任 XFF。
-     * 反代在其它固定地址时通过 -Dmember.trustedProxies 或 MEMBER_TRUSTED_PROXIES 显式配置前缀。
+     * 反代在其它固定地址时通过 -Dmember.trustedProxies 或 MEMBER_TRUSTED_PROXIES 显式配置
+     * 真实 CIDR（如 10.0.0.0/8、172.16.0.0/12、fd00::/8）或单个 IP。
      */
     private static boolean isTrustedProxy(InetSocketAddress remoteAddress) {
         InetAddress address = remoteAddress.getAddress();
@@ -109,17 +120,95 @@ public class RequestUtils {
         if (configured == null || configured.isBlank()) {
             return false;
         }
-        String host = address.getHostAddress();
+        byte[] remoteBytes = address.getAddress();
         for (var raw : configured.split(",")) {
-            var prefix = raw.trim();
-            if (prefix.isEmpty()) continue;
-            if (prefix.endsWith("*")) {
-                if (host.startsWith(prefix.substring(0, prefix.length() - 1))) return true;
-            } else if (host.equals(prefix) || host.startsWith(prefix + ".")) {
+            if (matchesCidr(remoteBytes, raw.trim())) {
                 return true;
             }
         }
         return false;
+    }
+
+    /**
+     * 真实 CIDR/单 IP 匹配：逐位比较网络前缀，不再用字符串 startsWith 做「伪 CIDR」
+     * （例如前缀 10.0.0 会误信 10.0.0.1 之外的 10.0.0.0/16 甚至 100.0.0.x）。
+     */
+    static boolean matchesCidr(byte[] remoteBytes, String cidr) {
+        if (cidr == null || cidr.isBlank()) {
+            return false;
+        }
+        String spec = cidr;
+        int prefix = -1;
+        int slash = spec.indexOf('/');
+        if (slash >= 0) {
+            try {
+                prefix = Integer.parseInt(spec.substring(slash + 1).trim());
+            } catch (NumberFormatException e) {
+                return false;
+            }
+            spec = spec.substring(0, slash).trim();
+        }
+        if (spec.startsWith("[") && spec.endsWith("]")) {
+            spec = spec.substring(1, spec.length() - 1);
+        }
+        InetAddress network;
+        try {
+            // 配置项来自管理员信任的静态配置，允许解析为字面量
+            network = parseTrustedLiteral(spec);
+        } catch (Exception e) {
+            return false;
+        }
+        if (network == null) {
+            return false;
+        }
+        byte[] netBytes = network.getAddress();
+        if (netBytes.length != remoteBytes.length) {
+            return false;
+        }
+        int maxBits = netBytes.length * 8;
+        if (prefix < 0) {
+            prefix = maxBits;
+        }
+        if (prefix > maxBits) {
+            return false;
+        }
+        int fullBytes = prefix / 8;
+        int remainingBits = prefix % 8;
+        for (int i = 0; i < fullBytes; i++) {
+            if (netBytes[i] != remoteBytes[i]) {
+                return false;
+            }
+        }
+        if (remainingBits > 0) {
+            int mask = 0xFF << (8 - remainingBits) & 0xFF;
+            if ((netBytes[fullBytes] & mask) != (remoteBytes[fullBytes] & mask)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static InetAddress parseTrustedLiteral(String literal) throws java.net.UnknownHostException {
+        // 只接受 IP 字面量，避免触发 DNS
+        if (literal.isEmpty() || literal.length() > 64) {
+            return null;
+        }
+        if (literal.indexOf(':') >= 0) {
+            for (int i = 0; i < literal.length(); i++) {
+                char c = literal.charAt(i);
+                boolean ok = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')
+                    || (c >= 'A' && c <= 'F') || c == ':' || c == '.';
+                if (!ok) {
+                    return null;
+                }
+            }
+            return InetAddress.getByName("[" + literal + "]");
+        }
+        String normalized = normalizeIpv4(literal);
+        if (normalized == null) {
+            return null;
+        }
+        return InetAddress.getByName(normalized);
     }
 
     private static boolean isUniqueLocalIpv6(InetAddress address) {

@@ -21,7 +21,7 @@ public class MemberCaptchaGenerationLimiter {
 
     private static final int MAX_IMAGES_PER_WINDOW = 10;
     /** 全站每分钟发码总量上限：单 IP 虽被 10 张/分卡住，海量 IP 仍可把发码与渲染打满。 */
-    static final int MAX_GLOBAL_IMAGES_PER_WINDOW = 240;
+    static final int MAX_GLOBAL_IMAGES_PER_WINDOW = 600;
     static final int MAX_TRACKED_IPS = 10_000;
     private static final Duration WINDOW = Duration.ofMinutes(1);
 

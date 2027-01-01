@@ -26,11 +26,13 @@ public class MemberPlugin extends BasePlugin {
     private final RateLimitService rateLimitService;
     private final MemberCaptchaStore captchaStore;
     private final run.halo.members.task.ScheduledTasks scheduledTasks;
+    private final run.halo.members.cache.PendingApplicationStore pendingApplicationStore;
 
     public MemberPlugin(PluginContext pluginContext, SchemeManager schemeManager,
         CacheService cacheService, VerificationCodeService verificationCodeService,
         RateLimitService rateLimitService, MemberCaptchaStore captchaStore,
-        run.halo.members.task.ScheduledTasks scheduledTasks) {
+        run.halo.members.task.ScheduledTasks scheduledTasks,
+        run.halo.members.cache.PendingApplicationStore pendingApplicationStore) {
         super(pluginContext);
         this.schemeManager = schemeManager;
         this.cacheService = cacheService;
@@ -38,6 +40,7 @@ public class MemberPlugin extends BasePlugin {
         this.rateLimitService = rateLimitService;
         this.captchaStore = captchaStore;
         this.scheduledTasks = scheduledTasks;
+        this.pendingApplicationStore = pendingApplicationStore;
     }
 
     @Override
@@ -117,6 +120,11 @@ public class MemberPlugin extends BasePlugin {
             }
             try {
                 captchaStore.clear();
+            } catch (RuntimeException error) {
+                // 同上
+            }
+            try {
+                pendingApplicationStore.clear();
             } catch (RuntimeException error) {
                 // 同上
             }

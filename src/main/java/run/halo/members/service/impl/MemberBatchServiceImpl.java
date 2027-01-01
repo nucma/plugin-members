@@ -70,6 +70,19 @@ public class MemberBatchServiceImpl implements MemberBatchService {
 
     private final ReactiveExtensionClient client;
     private final MemberFinderImpl memberFinder;
+    /** 导入串行闸门：判重与创建之间没有唯一索引，并发导入会各自通过判重造成重复成员（HALO-067）。 */
+    private final java.util.concurrent.atomic.AtomicBoolean importInProgress =
+        new java.util.concurrent.atomic.AtomicBoolean(false);
+
+    private Mono<BatchOperationResult> withImportGate(
+        java.util.function.Supplier<Mono<BatchOperationResult>> action) {
+        return Mono.defer(() -> {
+            if (!importInProgress.compareAndSet(false, true)) {
+                return Mono.just(BatchOperationResult.failed(0, "已有导入任务正在进行，请稍后重试"));
+            }
+            return action.get().doFinally(signal -> importInProgress.set(false));
+        });
+    }
 
     @Override
     public Mono<BatchOperationResult> batchApprove(List<String> memberNames, boolean approved) {
@@ -217,28 +230,64 @@ public class MemberBatchServiceImpl implements MemberBatchService {
 
     @Override
     public Mono<String> exportToCSV(List<String> memberNames) {
+        return exportToCSVChunks(memberNames)
+            .collect(Collectors.joining());
+    }
+
+    /**
+     * 流式导出 CSV：逐条查询、逐条输出，内存占用只与单条记录相关，不随导出总量线性增长。
+     */
+    @Override
+    public Flux<String> exportToCSVChunks(List<String> memberNames) {
         List<String> names = normalizeMemberNames(memberNames);
         log.info("导出成员数据为CSV: count={}", names.size());
         if (names.isEmpty()) {
             // 空选不再导出整表：只回表头，避免误操作把全部成员资料导出
-            return Mono.just("\ufeff" + CSV_HEADER + "\n");
+            return Flux.just("\ufeff" + CSV_HEADER + "\n");
         }
         if (names.size() > MAX_EXPORT_ITEMS) {
-            return Mono.error(new PayloadTooLargeException(
+            return Flux.error(new PayloadTooLargeException(
                 "单次最多导出 " + MAX_EXPORT_ITEMS + " 名成员，当前 " + names.size() + " 名"));
         }
         DateTimeFormatter formatter = DateTimeFormatter.ISO_LOCAL_DATE_TIME;
-        return Flux.fromIterable(names)
-            .concatMap(this::fetchForExport)
-            .reduce(new StringBuilder("\ufeff" + CSV_HEADER + "\n"),
-                (csv, member) -> appendCsvRow(csv, member, formatter))
-            .map(StringBuilder::toString);
+        var written = new java.util.concurrent.atomic.AtomicLong(0);
+        return requireAllExist(names)
+            .thenMany(Flux.concat(
+                Flux.just("\ufeff" + CSV_HEADER + "\n"),
+                Flux.fromIterable(names)
+                    .concatMap(this::fetchForExport)
+                    .filter(member -> member.getSpec() != null)
+                    .map(member -> {
+                        var row = new StringBuilder();
+                        appendCsvRow(row, member, formatter);
+                        if (written.addAndGet(row.length()) > MAX_EXPORT_CHARS) {
+                            throw new PayloadTooLargeException(
+                                "导出内容超过 " + MAX_EXPORT_CHARS + " 字符上限，请缩小导出范围");
+                        }
+                        return row.toString();
+                    })));
     }
 
     private static final String CSV_HEADER = "账号名称,邮箱,所属学校,QQ号,分组,状态,QQ加好友链接,创建时间";
 
     private Mono<Member> fetchForExport(String name) {
         return client.fetch(Member.class, name);
+    }
+
+    /**
+     * 导出前先核对名单：缺失的成员不再静默跳过，而是整批报错并列出缺失 ID（HALO-068），
+     * 避免用户拿到少了几行却毫无提示的导出文件。
+     */
+    private Mono<Void> requireAllExist(List<String> names) {
+        return Flux.fromIterable(names)
+            .concatMap(name -> client.fetch(Member.class, name)
+                .hasElement()
+                .flatMap(exists -> exists ? Mono.<String>empty() : Mono.just(name)))
+            .collectList()
+            .flatMap(missing -> missing.isEmpty()
+                ? Mono.empty()
+                : Mono.error(new IllegalArgumentException(
+                    "以下成员不存在: " + String.join(", ", missing))));
     }
 
     private static StringBuilder appendCsvRow(StringBuilder csv, Member member,
@@ -269,42 +318,49 @@ public class MemberBatchServiceImpl implements MemberBatchService {
 
     @Override
     public Mono<String> exportToJSON(List<String> memberNames) {
+        return exportToJSONChunks(memberNames)
+            .collect(Collectors.joining());
+    }
+
+    /** 流式导出 JSON 数组：逐条序列化输出，不把全文拼进一个字符串。 */
+    @Override
+    public Flux<String> exportToJSONChunks(List<String> memberNames) {
         List<String> names = normalizeMemberNames(memberNames);
         log.info("导出成员数据为JSON: count={}", names.size());
         if (names.isEmpty()) {
-            return Mono.just("[]");
+            return Flux.just("[]");
         }
         if (names.size() > MAX_EXPORT_ITEMS) {
-            return Mono.error(new PayloadTooLargeException(
+            return Flux.error(new PayloadTooLargeException(
                 "单次最多导出 " + MAX_EXPORT_ITEMS + " 名成员，当前 " + names.size() + " 名"));
         }
         var writer = MAPPER.writerWithDefaultPrettyPrinter();
-        return Flux.fromIterable(names)
+        var written = new java.util.concurrent.atomic.AtomicLong(0);
+        var first = new java.util.concurrent.atomic.AtomicBoolean(true);
+        Flux<String> body = Flux.fromIterable(names)
             .concatMap(this::fetchForExport)
-            .reduce(new StringBuilder("["),
-                (json, member) -> {
-                    try {
-                        if (json.length() > 1) {
-                            json.append(',');
-                        }
-                        json.append(writer.writeValueAsString(member));
-                    } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
-                        throw new RuntimeException("导出JSON失败: " + e.getMessage(), e);
-                    }
-                    if (json.length() > MAX_EXPORT_CHARS) {
+            .map(member -> {
+                try {
+                    String json = writer.writeValueAsString(member);
+                    String chunk = (first.getAndSet(false) ? "" : ",") + json;
+                    if (written.addAndGet(chunk.length()) > MAX_EXPORT_CHARS) {
                         throw new PayloadTooLargeException(
                             "导出内容超过 " + MAX_EXPORT_CHARS + " 字符上限，请缩小导出范围");
                     }
-                    return json;
-                })
-            .map(json -> json.append(']').toString());
+                    return chunk;
+                } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+                    throw new RuntimeException("导出JSON失败: " + e.getMessage(), e);
+                }
+            });
+        return requireAllExist(names)
+            .thenMany(Flux.concat(Flux.just("["), body, Flux.just("]")));
     }
 
     @Override
     public Mono<BatchOperationResult> batchImportFromJSON(String jsonData, String defaultGroup) {
         log.info("从JSON批量导入成员: defaultGroup={}", defaultGroup);
 
-        return Mono.fromCallable(() -> {
+        return withImportGate(() -> Mono.fromCallable(() -> {
             requireImportSize(jsonData);
             var rootNode = MAPPER.readTree(jsonData);
             if (!rootNode.isArray()) {
@@ -344,14 +400,14 @@ public class MemberBatchServiceImpl implements MemberBatchService {
         })
             .subscribeOn(Schedulers.boundedElastic())
             .flatMap(rows -> resolveGroupNames(rows)
-                .flatMap(resolved -> importRows(resolved, "JSON数据为空")));
+                .flatMap(resolved -> importRows(resolved, "JSON数据为空"))));
     }
 
     @Override
     public Mono<BatchOperationResult> batchImportFromCSV(String csvData, String defaultGroup) {
         log.info("从CSV批量导入成员: defaultGroup={}", defaultGroup);
 
-        return Mono.fromCallable(() -> {
+        return withImportGate(() -> Mono.fromCallable(() -> {
             requireImportSize(csvData);
             // 按 RFC 4180 记录解析：引号内的换行属于同一字段，不能先按行切分（否则多行字段被拆坏）
             List<List<String>> records = parseCsvRecords(sanitizeCsvText(csvData));
@@ -408,7 +464,7 @@ public class MemberBatchServiceImpl implements MemberBatchService {
         })
             .subscribeOn(Schedulers.boundedElastic())
             .flatMap(rows -> resolveGroupNames(rows)
-                .flatMap(resolved -> importRows(resolved, "CSV数据为空")));
+                .flatMap(resolved -> importRows(resolved, "CSV数据为空"))));
     }
 
     /**
@@ -802,7 +858,9 @@ public class MemberBatchServiceImpl implements MemberBatchService {
                     current.append(c);
                 }
                 any = true;
-            } else if (c == '"') {
+            } else if (c == '"' && current.length() == 0) {
+                // 只有字段开头的引号才开启引用字段；字段中间的裸引号按字面量处理，
+                // 否则一个落单的 " 会把后续逗号/换行全部吞进同一字段（HALO-066/198）
                 inQuotes = true;
                 any = true;
             } else if (c == ',') {
@@ -821,6 +879,11 @@ public class MemberBatchServiceImpl implements MemberBatchService {
                 current.append(c);
                 any = true;
             }
+        }
+        if (inQuotes) {
+            // 未闭合引号会让余下整份文件被吞成一条记录，必须显式报错而不是静默丢行（HALO-198）
+            throw new IllegalArgumentException(
+                "CSV 第 " + (records.size() + 1) + " 行存在未闭合的引号，请检查该行后重新导入");
         }
         if (any || current.length() > 0 || !row.isEmpty()) {
             row.add(current.toString());

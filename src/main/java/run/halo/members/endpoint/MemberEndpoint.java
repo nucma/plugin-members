@@ -145,12 +145,20 @@ public class MemberEndpoint implements CustomEndpoint {
         // 否则认领/撤回拿到的码签发在 apply 用途下，校验永远不匹配（开启图码后永远失败）。
         String requestedPurpose = request.queryParam("purpose")
             .map(String::trim).orElse("");
-        String purpose = switch (requestedPurpose) {
-            case MemberCaptchaService.PURPOSE_CLAIM,
-                 MemberCaptchaService.PURPOSE_WITHDRAW,
-                 MemberCaptchaService.PURPOSE_QQ_RESOLVE -> requestedPurpose;
-            default -> MemberCaptchaService.PURPOSE_APPLY;
-        };
+        String purpose;
+        if (requestedPurpose.isEmpty()) {
+            purpose = MemberCaptchaService.PURPOSE_APPLY;
+        } else if (MemberCaptchaService.PURPOSE_APPLY.equals(requestedPurpose)
+            || MemberCaptchaService.PURPOSE_CLAIM.equals(requestedPurpose)
+            || MemberCaptchaService.PURPOSE_WITHDRAW.equals(requestedPurpose)
+            || MemberCaptchaService.PURPOSE_QQ_RESOLVE.equals(requestedPurpose)) {
+            purpose = requestedPurpose;
+        } else {
+            // 未知 purpose 明确报错，不再静默按申请用途签发（HALO-192）
+            return problem(HttpStatus.BAD_REQUEST,
+                "https://halo.run/probs/invalid-argument",
+                "参数错误", "不支持的验证码用途");
+        }
         return settingConfigMember.getBasicConfig()
             .flatMap(config -> performSecurityCheck(request, config)
                 .then(captchaService.issue(request, null, purpose))
@@ -162,7 +170,7 @@ public class MemberEndpoint implements CustomEndpoint {
                             "data:image/png;base64,"
                                 + Base64.getEncoder().encodeToString(result.png()),
                             result.expiresInSeconds(),
-                            OfficialApplyBypass.prefixOf(config.getOfficialApplyCode())));
+                            ""));
                     case RATE_LIMITED -> problem(HttpStatus.TOO_MANY_REQUESTS,
                         "https://halo.run/probs/request-not-permitted",
                         "请求过于频繁",
@@ -294,7 +302,7 @@ public class MemberEndpoint implements CustomEndpoint {
                     "message", "验证码已发送至 " + EmailUtils.mask(email) + "，5 分钟内有效",
                     "mail", EmailUtils.mask(email))))
             .onErrorResume(error -> {
-                log.error("成员申请验证码邮件提交失败, QQ: {}", qq, error);
+                log.error("成员申请验证码邮件提交失败, QQ: {}", run.halo.members.utils.EmailUtils.maskQq(qq), error);
                 return problem(HttpStatus.BAD_GATEWAY,
                     "https://halo.run/probs/member-apply-code-send-failed",
                     "验证码发送失败", "验证码邮件提交失败，请稍后重试");
@@ -408,7 +416,7 @@ public class MemberEndpoint implements CustomEndpoint {
                     // 链接过期、token 无效、上游超时……对用户来说都是同一件事：
                     // 没认出号码，请手填。不能抛 500 让人以为整个申请坏了。
                     .onErrorResume(error -> {
-                        log.warn("解析 QQ 好友链接失败：{} - {}", link, error.getMessage());
+                        log.warn("解析 QQ 好友链接失败（链接已脱敏） - {}", error.getMessage());
                         return Mono.just(Optional.empty());
                     })
                     .flatMap(resolved -> ServerResponse.ok()

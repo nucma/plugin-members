@@ -228,8 +228,15 @@ public abstract class AbstractMemberMcpToolProvider implements McpToolProvider {
             .filter(name -> name != null && !name.isEmpty())
             .distinct()
             .toList();
+        if (result.size() > MAX_NAME_ARGUMENTS) {
+            throw invalidArgument("Argument '" + key + "' exceeds the maximum of "
+                + MAX_NAME_ARGUMENTS + " names.");
+        }
         return result.isEmpty() ? null : result;
     }
+
+    /** 单次调用可传成员名上限：防止超长 names 数组拖垮请求（HALO-072）。 */
+    static final int MAX_NAME_ARGUMENTS = 5000;
 
     /**
      * 严格布尔参数解析：只接受布尔值或字符串 true/false（不区分大小写），

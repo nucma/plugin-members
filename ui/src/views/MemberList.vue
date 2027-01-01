@@ -27,7 +27,7 @@ const MemberImportModal = defineAsyncComponent(
   () => import("@/components/MemberImportModal.vue"),
 );
 
-const { can } = useUiPermissions();
+const { can, isError: permissionsError, isLoading: permissionsLoading, refetch: refetchPermissions } = useUiPermissions();
 
 const handleRouteToFront = () => {
   window.open("/members", "_blank", "noopener,noreferrer");
@@ -124,6 +124,16 @@ const manualOrder = computed(() => selectedSortFilter.value === "sortOrder-asc")
     </template>
   </VPageHeader>
   <div class=":uno: p-4">
+    <div
+      v-if="permissionsError"
+      class=":uno: mb-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700"
+      role="alert"
+    >
+      <span>读取当前账号权限失败，管理按钮已暂时隐藏（后端仍会校验权限）。</span>
+      <VButton size="xs" type="secondary" :loading="permissionsLoading" @click="refetchPermissions()">
+        重试
+      </VButton>
+    </div>
     <div
       class=":uno: mb-4 flex flex-col gap-3 border border-gray-200 rounded-lg bg-white/90 p-3 shadow-sm md:flex-row md:items-center md:justify-between"
     >

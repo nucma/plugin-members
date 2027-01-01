@@ -510,7 +510,7 @@ public class StudentCountService {
         }
         var fetchable = hits.stream()
             .map(Hit::url)
-            .filter(WebSearchClient::isSafe)
+            .filter(web::isAllowedUrl)
             .filter(u -> {
                 String lower = u.toLowerCase();
                 return !lower.contains("zhidao.baidu.com") && !lower.contains("video")

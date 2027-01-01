@@ -143,6 +143,10 @@ public class MemberSubmitReviewEndpoint implements CustomEndpoint {
         if (rejectReason.isEmpty()) {
             return Mono.just(reviewPage(member, token, "reject", "驳回理由不能为空，请填写后再提交。"));
         }
+        if (rejectReason.length() > MAX_REASON_LENGTH) {
+            return Mono.just(reviewPage(member, token, "reject",
+                "驳回理由过长（最多 " + MAX_REASON_LENGTH + " 字），请精简后再提交。"));
+        }
         return Mono.fromCallable(() -> {
             var annotations = MetadataUtil.nullSafeAnnotations(member);
             member.getSpec().setStatus("REJECTED");
@@ -199,8 +203,9 @@ public class MemberSubmitReviewEndpoint implements CustomEndpoint {
     }
 
     private boolean isExpired(String issuedAt) {
+        // 缺少签发时间无法判断有效期，按已过期处理（fail-closed，HALO-081）
         if (StringUtils.isBlank(issuedAt)) {
-            return false;
+            return true;
         }
         try {
             return Instant.parse(issuedAt).plus(REVIEW_TOKEN_TTL).isBefore(Instant.now());

@@ -77,7 +77,7 @@ public class MemberVo {
         String qqFriendLink = spec == null ? null : spec.getQqFriendLink();
         String qq = spec == null ? null : spec.getQq();
         return MemberVo.builder()
-            .metadata(member.getMetadata())
+            .metadata(sanitizeMetadata(member.getMetadata()))
             .spec(spec)
             .joinedAtTs(resolveJoinedAt(member))
             .email(spec == null ? "" : EmailUtils.resolveEmail(spec.getEmail(), spec.getQq()))
@@ -105,6 +105,35 @@ public class MemberVo {
             .contactPcUrl(contactPcUrl)
             .contactFallback(contactFallback)
             .build();
+    }
+
+    /**
+     * 模板/Finder 可见的元数据副本：剔除认领令牌摘要等敏感注解（HALO-049/063），
+     * 其余注解（审核动作、学校、排序等）保留供主题与后台使用。
+     */
+    private static MetadataOperator sanitizeMetadata(MetadataOperator source) {
+        if (source == null) {
+            return null;
+        }
+        var copied = new run.halo.app.extension.Metadata();
+        copied.setName(source.getName());
+        copied.setVersion(source.getVersion());
+        copied.setCreationTimestamp(source.getCreationTimestamp());
+        copied.setDeletionTimestamp(source.getDeletionTimestamp());
+        if (source.getLabels() != null) {
+            copied.setLabels(new java.util.HashMap<>(source.getLabels()));
+        }
+        if (source.getAnnotations() != null) {
+            var annotations = new java.util.HashMap<String, String>();
+            source.getAnnotations().forEach((key, value) -> {
+                if (key != null && key.startsWith("member.plugin.halo.run/claim-token")) {
+                    return;
+                }
+                annotations.put(key, value);
+            });
+            copied.setAnnotations(annotations);
+        }
+        return copied;
     }
 
     private static MetadataOperator copyMetadata(MetadataOperator source) {

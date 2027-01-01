@@ -1,6 +1,5 @@
 package run.halo.members;
 
-import static run.halo.app.extension.ExtensionUtil.defaultSort;
 import static run.halo.app.extension.ExtensionUtil.notDeleting;
 
 import java.time.Clock;
@@ -33,6 +32,9 @@ public class CronMemberSubmitReconciler implements Reconciler<Reconciler.Request
     static final int CLEAN_PAGE_SIZE = 200;
     static final int CLEAN_MAX_BATCHES = 10;
     static final int CLEAN_MAX_SCANNED_PAGES = 40;
+    static final org.springframework.data.domain.Sort CLEAN_SORT = org.springframework.data.domain.Sort.by(
+        org.springframework.data.domain.Sort.Order.asc("metadata.creationTimestamp"),
+        org.springframework.data.domain.Sort.Order.asc("metadata.name"));
 
     private final ExtensionClient client;
     private Clock clock = Clock.systemUTC();
@@ -123,18 +125,21 @@ public class CronMemberSubmitReconciler implements Reconciler<Reconciler.Request
         CleanResult cleanResult = cleanupExpiredSubmissions(spec, now);
         int cleanedCount = cleanResult.cleaned();
         Instant next = nextExecution(expression, now);
-        status.setLastScheduledTimestamp(now);
-        status.setNextSchedulingTimestamp(next);
         status.setLastCleanedCount(cleanedCount);
-        status.setLastMessage(cleanResult.truncated()
-            ? "本次清理 " + cleanedCount + " 条过期申请，剩余将在稍后继续"
-            : "本次清理 " + cleanedCount + " 条过期申请");
-        client.update(task);
-        log.info("Cleaned {} expired member submissions, next execution at {}", cleanedCount, next);
         if (cleanResult.truncated()) {
+            // 还有剩余记录：不推进 lastScheduledTimestamp，保证退避重入时仍判定为「已到期」而继续清理
+            status.setLastMessage("本次清理 " + cleanedCount + " 条过期申请，剩余将在稍后继续");
+            status.setNextSchedulingTimestamp(Instant.now(clock).plusSeconds(30));
+            client.update(task);
+            log.info("Cleaned {} expired member submissions, more pending", cleanedCount);
             // 单轮只处理有限批次，剩余记录退避后再继续，避免长时间占住 Reconciler worker
             return new Result(true, Duration.ofSeconds(30));
         }
+        status.setLastScheduledTimestamp(now);
+        status.setNextSchedulingTimestamp(next);
+        status.setLastMessage("本次清理 " + cleanedCount + " 条过期申请");
+        client.update(task);
+        log.info("Cleaned {} expired member submissions, next execution at {}", cleanedCount, next);
         return next == null ? Result.doNotRetry() : requeueAt(now, next);
     }
 
@@ -163,10 +168,12 @@ public class CronMemberSubmitReconciler implements Reconciler<Reconciler.Request
                     break;
                 }
                 var options = ListOptions.builder()
+                    .andQuery(notDeleting())
                     .andQuery(Queries.equal("spec.status", status))
                     .build();
+                // 按创建时间升序：过期记录（最老）总在前面，避免深页记录迟迟扫不到
                 var page = client.listBy(Member.class, options,
-                    PageRequestImpl.of(pageNum, CLEAN_PAGE_SIZE, defaultSort())).getItems();
+                    PageRequestImpl.of(pageNum, CLEAN_PAGE_SIZE, CLEAN_SORT)).getItems();
                 int batchCleaned = 0;
                 for (Member member : page) {
                     if (member.getMetadata() == null

@@ -75,6 +75,7 @@ class StudentCountServiceTest {
     private StudentCountService service() {
         lenient().when(memberQueryService.streamMembers(anyString(), any()))
             .thenReturn(reactor.core.publisher.Flux.empty());
+        lenient().when(web.isAllowedUrl(anyString())).thenReturn(true);
         return new StudentCountService(store, web, extractorProvider, schoolResolver,
             settingConfigMember, memberQueryService);
     }
