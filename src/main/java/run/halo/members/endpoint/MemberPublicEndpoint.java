@@ -81,6 +81,8 @@ public class MemberPublicEndpoint implements CustomEndpoint {
                     ? "video" : cfg.getBadgeFoilDesktop());
                 display.put("badgeFoilMobile", cfg.getBadgeFoilMobile() == null
                     ? "canvas" : cfg.getBadgeFoilMobile());
+                display.put("siteBaseRelative",
+                    run.halo.members.MemberLinkBaseInitializer.isSiteBaseRelative());
                 return java.util.Map.of("display", display);
             })
             .flatMap(body -> ServerResponse.ok().bodyValue(body));
@@ -166,7 +168,9 @@ public class MemberPublicEndpoint implements CustomEndpoint {
     }
 
     /**
-     * 匿名可读的成员视图：只保留公开展示字段，去掉邮箱、QQ 号、审核状态与内部标注。
+     * 匿名可读的成员视图：与 Finder 共用 {@link MemberVo#publicView()} 白名单，
+     * 去掉邮箱、认领令牌、审核状态与内部标注；QQ 号、qlogo 头像及兜底加好友链接
+     * 按公开设计原样下发（HALO-331）。
      */
     static ListResult<MemberVo> toPublicView(ListResult<MemberVo> source) {
         List<MemberVo> items = source.getItems().stream()
@@ -176,54 +180,20 @@ public class MemberPublicEndpoint implements CustomEndpoint {
     }
 
     static MemberVo toPublicView(MemberVo source) {
-        var from = source.getSpec();
-        Member.MemberSpec spec = new Member.MemberSpec();
-        spec.setStatus(null);
-        String qqFriendLink = null;
-        String qq = null;
-        if (from != null) {
-            String normalizedQq = run.halo.members.utils.QqContactLinks.normalizeQq(from.getQq());
-            spec.setDisplayName(from.getDisplayName());
-            spec.setSchool(from.getSchool());
-            spec.setGroupName(from.getGroupName());
-            // 加好友链接若拼了明文 QQ 号，公开视图同样不能带上（HALO-063）
-            qqFriendLink = containsQq(from.getQqFriendLink(), normalizedQq)
-                ? null : from.getQqFriendLink();
-            spec.setQqFriendLink(qqFriendLink);
-            qq = from.getQq();
-            spec.setAvatar(publicAvatar(from.getAvatar(), normalizedQq));
-        }
+        var view = source.publicView();
         Metadata metadata = new Metadata();
         MetadataOperator fromMetadata = source.getMetadata();
         if (fromMetadata != null) {
             metadata.setName(fromMetadata.getName());
             metadata.setCreationTimestamp(fromMetadata.getCreationTimestamp());
         }
-        // 公开视图不返回明文 QQ：兜底短链里会拼 QQ 号，因此只输出成员自填的加好友主链接；
-        // 头像若为带 QQ 号的 qlogo 地址也一并隐藏，避免绕过 spec.qq=null 泄漏号码。
-        return MemberVo.builder().metadata(metadata).spec(spec)
-            .contactUrl(QqContactLinks.mobileUrl(qqFriendLink, null))
-            .contactMobileUrl(QqContactLinks.mobileUrl(qqFriendLink, null))
-            .contactPcUrl(QqContactLinks.pcUrl(qqFriendLink, null))
-            .contactFallback(false)
-            .build();
-    }
-
-    private static boolean containsQq(String value, String normalizedQq) {
-        return value != null && !normalizedQq.isEmpty() && value.contains(normalizedQq);
-    }
-
-    /** 公开视图头像：含成员 QQ 号的 qlogo 地址不上送匿名访客。 */
-    private static String publicAvatar(String avatar, String normalizedQq) {
-        if (avatar == null || avatar.isBlank()) {
-            return null;
-        }
-        return containsQq(avatar, normalizedQq) ? null : avatar;
+        view.setMetadata(metadata);
+        return view;
     }
 
     /**
      * 公开分组视图：成员一律走 {@link #toPublicView(MemberVo)} 白名单，
-     * 不让邮箱、QQ 号、审核状态通过分组接口漏给匿名访客。
+     * 不让邮箱、认领令牌、审核状态通过分组接口漏给匿名访客。
      */
     static MemberGroupVo toPublicGroup(MemberGroupVo source) {
         List<MemberVo> members = source.getMembers() == null

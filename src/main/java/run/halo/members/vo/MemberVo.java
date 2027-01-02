@@ -109,37 +109,40 @@ public class MemberVo {
     }
 
     /**
-     * 面向主题模板与匿名接口的展示视图（HALO-049/063）：
-     * 只保留渲染成员卡所需字段的白名单，邮箱、QQ 号、认领令牌、任意注解以及
-     * remark/description/website/origin 等自由文本一律不透出；
-     * 保留字段若携带明文 QQ 号或邮箱地址也同样剔除，杜绝通过
-     * contactUrl/avatar/background/remark 绕过脱敏。
+     * 面向主题模板与匿名接口的展示视图（HALO-049/063/331）：
+     *
+     * <p>QQ 号按设计属于公开信息（2027-01-02 用户更正）：{@code spec.qq}、qlogo 头像、
+     * 好友链接与 QQ 加好友兜底链接原样下发，主题无需改动即可恢复成员头像。
+     * 其余仍按白名单裁剪：邮箱、认领令牌/审核令牌、内部注解、审核状态以及
+     * remark/description/website/origin 等字段一律不透出；保留字段中若夹带邮箱或
+     * 令牌等其它 PII/凭据，也会整项剔除，杜绝绕过白名单。</p>
      */
     public MemberVo publicView() {
         var source = copySpec(spec);
-        String normalizedQq = source == null ? "" : QqContactLinks.normalizeQq(source.getQq());
+        String qq = null;
         String qqFriendLink = null;
         String avatarUrl = null;
         if (source != null) {
             var publicSpec = new Member.MemberSpec();
             // MemberSpec.status 默认 PENDING，公开视图显式置空避免带出审核状态
             publicSpec.setStatus(null);
-            // 白名单：仅公开展示字段，remark/description/website/origin/status/email/qq 全部丢弃
-            publicSpec.setDisplayName(safeFreeText(source.getDisplayName(), normalizedQq));
-            publicSpec.setSchool(safeFreeText(source.getSchool(), normalizedQq));
-            publicSpec.setSchoolAlias(safeFreeText(source.getSchoolAlias(), normalizedQq));
-            publicSpec.setGroupName(safeFreeText(source.getGroupName(), normalizedQq));
+            // 白名单：仅公开展示字段，remark/description/website/origin/status/email 全部丢弃
+            publicSpec.setDisplayName(safeFreeText(source.getDisplayName()));
+            publicSpec.setSchool(safeFreeText(source.getSchool()));
+            publicSpec.setSchoolAlias(safeFreeText(source.getSchoolAlias()));
+            publicSpec.setGroupName(safeFreeText(source.getGroupName()));
             publicSpec.setJoinedAt(source.getJoinedAt());
             publicSpec.setSortOrder(source.getSortOrder());
-            publicSpec.setPriority(source.getPriority());
-            publicSpec.setBadgeStyle(source.getBadgeStyle());
+            publicSpec.setBadgeStyle(safeFreeText(source.getBadgeStyle()));
             publicSpec.setVerified(source.getVerified());
-            publicSpec.setVerifiedStyle(source.getVerifiedStyle());
-            qqFriendLink = safeFreeText(source.getQqFriendLink(), normalizedQq);
-            avatarUrl = safeFreeText(source.getAvatar(), normalizedQq);
+            publicSpec.setVerifiedStyle(safeFreeText(source.getVerifiedStyle()));
+            qq = safeFreeText(source.getQq());
+            qqFriendLink = safeFreeText(source.getQqFriendLink());
+            avatarUrl = safeFreeText(source.getAvatar());
+            publicSpec.setQq(qq);
             publicSpec.setQqFriendLink(qqFriendLink);
             publicSpec.setAvatar(avatarUrl);
-            publicSpec.setBackground(safeFreeText(source.getBackground(), normalizedQq));
+            publicSpec.setBackground(safeFreeText(source.getBackground()));
             source = publicSpec;
         }
         Metadata metadata = new Metadata();
@@ -150,36 +153,50 @@ public class MemberVo {
             metadata.setCreationTimestamp(fromMetadata.getCreationTimestamp());
             metadata.setDeletionTimestamp(fromMetadata.getDeletionTimestamp());
             if (fromMetadata.getLabels() != null) {
-                metadata.setLabels(new java.util.HashMap<>(fromMetadata.getLabels()));
+                var safeLabels = new java.util.HashMap<String, String>();
+                fromMetadata.getLabels().forEach((key, value) -> {
+                    if (safeFreeText(key) != null && safeFreeText(value) != null) {
+                        safeLabels.put(key, value);
+                    }
+                });
+                metadata.setLabels(safeLabels);
             }
         }
         // 显式空注解：保证脱敏视图序列化后也没有任何 annotations 键
         metadata.setAnnotations(new java.util.HashMap<>());
+        String topAvatar = avatarUrl != null && !avatarUrl.isBlank()
+            ? avatarUrl
+            : safeFreeText(AvatarUtils.defaultQqAvatar(qq));
         return MemberVo.builder()
             .metadata(metadata)
             .spec(source)
             .joinedAtTs(joinedAtTs)
             .email(null)
-            .avatar(avatarUrl)
-            .contactUrl(QqContactLinks.mobileUrl(qqFriendLink, null))
-            .contactMobileUrl(QqContactLinks.mobileUrl(qqFriendLink, null))
-            .contactPcUrl(QqContactLinks.pcUrl(qqFriendLink, null))
-            .contactFallback(false)
+            .avatar(topAvatar == null ? "" : topAvatar)
+            .contactUrl(QqContactLinks.mobileUrl(qqFriendLink, qq))
+            .contactMobileUrl(QqContactLinks.mobileUrl(qqFriendLink, qq))
+            .contactPcUrl(QqContactLinks.pcUrl(qqFriendLink, qq))
+            .contactFallback(QqContactLinks.isFallback(qqFriendLink, qq))
             .build();
     }
 
     private static final java.util.regex.Pattern EMAIL_IN_TEXT =
         java.util.regex.Pattern.compile("[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}");
 
-    /** 自由文本字段：含明文 QQ 号或邮箱地址时一律剔除，避免匿名视图泄露联系方式。 */
-    private static String safeFreeText(String value, String normalizedQq) {
+    private static final java.util.regex.Pattern TOKEN_IN_TEXT =
+        java.util.regex.Pattern.compile(
+            "(?i)(token=|claim-token|submit-review-token|withdraw-token|"
+                + "[A-Za-z0-9_-]{32,}|\\b[0-9a-f]{64}\\b)");
+
+    /**
+     * 自由文本字段：含邮箱地址或认领/审核令牌等其它 PII 与凭据时一律剔除。
+     * QQ 号与 qlogo 头像按公开设计允许保留（HALO-331）。
+     */
+    static String safeFreeText(String value) {
         if (value == null || value.isBlank()) {
             return null;
         }
-        if (!normalizedQq.isEmpty() && value.contains(normalizedQq)) {
-            return null;
-        }
-        if (EMAIL_IN_TEXT.matcher(value).find()) {
+        if (EMAIL_IN_TEXT.matcher(value).find() || TOKEN_IN_TEXT.matcher(value).find()) {
             return null;
         }
         return value;
@@ -194,6 +211,7 @@ public class MemberVo {
         var visible = publicView();
         var redactedSpec = copySpec(visible.getSpec());
         if (redactedSpec != null) {
+            redactedSpec.setQq(null);
             redactedSpec.setQqFriendLink(null);
             redactedSpec.setAvatar(null);
         }

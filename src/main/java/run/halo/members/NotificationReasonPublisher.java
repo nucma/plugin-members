@@ -125,8 +125,8 @@ public class NotificationReasonPublisher {
                             outboxStore.enqueueMail(ADMIN_MEMBER_SUBMIT,
                                 Map.of("adminUsername", StringUtils.defaultString(config.getAdminUsername()),
                                     "adminEmail", StringUtils.defaultString(config.getAdminEmail()),
-                                    "displayName", StringUtils.defaultString(member.getSpec().getDisplayName()),
-                                    "reviewToken", StringUtils.defaultString(event.getReviewToken())),
+                                    "memberName", StringUtils.defaultString(member.getMetadata().getName()),
+                                    "displayName", StringUtils.defaultString(member.getSpec().getDisplayName())),
                                 StringUtils.defaultString(config.getAdminEmail()));
                             return Mono.empty();
                         }));
@@ -141,7 +141,11 @@ public class NotificationReasonPublisher {
                             log.warn("用户提交通知投递失败，已入 outbox（member={}）: {}",
                                 member.getMetadata().getName(), error.toString());
                             outboxStore.enqueueMail(USER_MEMBER_SUBMIT,
-                                Map.of("displayName", StringUtils.defaultString(member.getSpec().getDisplayName()),
+                                Map.of("memberName", StringUtils.defaultString(member.getMetadata().getName()),
+                                    "displayName", StringUtils.defaultString(member.getSpec().getDisplayName()),
+                                    "school", StringUtils.defaultString(member.getSpec().getSchool()),
+                                    "qq", StringUtils.defaultString(member.getSpec().getQq()),
+                                    "groupName", displayGroupName(client, member.getSpec().getGroupName()),
                                     "email", StringUtils.defaultString(email)),
                                 email);
                             return Mono.empty();
@@ -297,31 +301,27 @@ public class NotificationReasonPublisher {
                     reasonType = REVIEW_MEMBER_SUBMIT;
                     sending = reviewMemberSubmitNoticeReasonPublisher.publishReasonBy(markedMember.get(), email);
                 }
-                // 标记是发信前置防重闸门；投递失败必须回滚并入持久化 outbox，否则通知永远不会重试（HALO-053）
+                // 标记是发信前置防重闸门；投递失败只入持久化 outbox 重试，不再回滚标记，
+                // 避免「回滚 + outbox」双通道造成同一封审核结果邮件双发（HALO-053/333）
                 return sending.doOnError(error -> {
-                    rollbackReviewNotified(memberName);
+                    var failedMember = markedMember.get();
+                    var failedSpec = failedMember.getSpec();
+                    var failedAnnotations = MetadataUtil.nullSafeAnnotations(failedMember);
                     outboxStore.enqueueMail(reasonType, Map.of(
-                        "displayName", StringUtils.defaultString(markedMember.get().getSpec().getDisplayName()),
-                        "email", StringUtils.defaultString(email),
-                        "reviewResult", StringUtils.defaultString(status)),
+                        "memberName", StringUtils.defaultString(memberName),
+                        "displayName", StringUtils.defaultString(failedSpec.getDisplayName()),
+                        "school", StringUtils.defaultString(failedSpec.getSchool()),
+                        "qq", StringUtils.defaultString(failedSpec.getQq()),
+                        "groupName", displayGroupName(client, failedSpec.getGroupName()),
+                        "reviewDescription", StringUtils.defaultString(
+                            failedAnnotations.get(REVIEW_DESCRIPTION)),
+                        "offlineReason", StringUtils.defaultIfBlank(
+                            failedAnnotations.get(REVIEW_DESCRIPTION), "管理员未填写下架原因"),
+                        "reviewResult", StringUtils.defaultString(status),
+                        "email", StringUtils.defaultString(email)),
                         email);
                 });
             });
-    }
-
-    /** 发信失败时撤销已通知标记，让下一次审核事件能够重试投递。 */
-    private void rollbackReviewNotified(String name) {
-        var current = client.fetch(Member.class, name);
-        if (current.isEmpty()) {
-            return;
-        }
-        var member = current.get();
-        var annotations = MetadataUtil.nullSafeAnnotations(member);
-        if (reviewNotificationMarker(member).equals(annotations.get(MARK_AS_NOTIFIED))) {
-            annotations.remove(MARK_AS_NOTIFIED);
-            client.update(member);
-            log.info("审核通知投递失败，已回滚已通知标记: {}", name);
-        }
     }
 
     private Optional<Member> tryMarkReviewAsNotified(String name) {

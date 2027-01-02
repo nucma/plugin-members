@@ -1,5 +1,15 @@
 # 更新日志
 
+## 0.0.116 · 2027-01-02（第六轮总表成员侧处置）
+
+*影响面：公开视图 QQ 与头像恢复、直通口令与通知 outbox、验证码与头像代理、批量导入导出、巡检与 MCP；成员数据与已有配置不变。*
+- 【高】HALO-331/063：撤销 QQ 脱敏，公开视图与匿名接口共用白名单，恢复 `spec.qq`、qlogo 头像、顶层 avatar 与 QQ 兜底链接（继续剔除 email/令牌/注解/状态/remark）。
+- 【高】HALO-332/333/053：通知 outbox 入队 3 次重试 + 409 重读合并 + 满额告警，`createdAt` 改 epoch 毫秒；不存明文 reviewToken，补发重查完整属性；HALO-048：启动与读取时 scrub 历史明文/弱摘要 `officialApplyCode`。
+- 【中】HALO-334/244：清理集合全量对齐 `MemberConstant`，匿名含 `props.adminUsername` 也删、逐条容错；HALO-056：`WebSearchClient` 启用 TLS 客户端校验与 SNI；HALO-065：precheck 流式 413；HALO-067：导入分布式锁双键 + 所有权 token；HALO-068/219/250：导出缓存单次使用；HALO-069：次级排序与深页不截断；HALO-073：停用 shutdown/启用 restart SMTP 池；HALO-077/154/218：墓碑 30 天 TTL；HALO-079/335：逐字符 ISO 控制字符校验与 groupName 上限 100；HALO-150/336：设置帮助明示最低主题 `0.2.66+`；HALO-246/224/337：头像代理 defer 创建、flight TTL 与溢出 /24 分桶；HALO-338：品牌配置失败降级、MCP 上限口径告知；HALO-339：巡检分页限量与日志单行；HALO-340/196/247：认领落库后再通知、无变更不建待审；HALO-197：链接基址初始化恢复闩锁。
+- 【低】HALO-086：`TrackingSslSocketFactory` 补无参 `createSocket`；HALO-089：集成文档版本对齐；HALO-222：可信代理 CIDR 校验；HALO-249：队列满 inline 背压；HALO-201：口径说明。
+- 【残留】HALO-080：requires 上界与 UI 迁 `resources/ui`；HALO-202：待办未做；HALO-056：TLS 仅单测未实机；HALO-197：后台 UI 警告未重建 console。
+- 【验证】`./gradlew test` 302 项全绿。
+
 ## 0.0.115 · 2027-01-02（HALO-244 历史匿名通知订阅清理）
 
 *影响面：启动时一次性清理历史匿名成员通知订阅；管理员精确订阅与已有配置保留。*
