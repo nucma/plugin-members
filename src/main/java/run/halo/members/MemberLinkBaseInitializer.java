@@ -37,16 +37,30 @@ public class MemberLinkBaseInitializer {
         });
     }
 
-    private static java.util.concurrent.atomic.AtomicBoolean warned = new java.util.concurrent.atomic.AtomicBoolean(false);
+    private static final java.util.concurrent.atomic.AtomicBoolean warned =
+        new java.util.concurrent.atomic.AtomicBoolean(false);
+    private static volatile boolean siteBaseRelative = true;
 
-    /** 未配置站点外部访问地址时短链只能是相对 /q/，二维码不可扫，后台日志显式告警（HALO-197）。 */
+    /** 当前站点外部访问地址是否缺失（相对 /q/ 无法生成可扫码短链）。 */
+    public static boolean isSiteBaseRelative() {
+        return siteBaseRelative;
+    }
+
+    /**
+     * 未配置站点外部访问地址时短链只能是相对 /q/，二维码不可扫，后台日志显式告警（HALO-197）。
+     * 恢复绝对地址后重置闩锁，使「失效 → 恢复 → 再失效」每次都能告警。
+     */
     static void warnIfRelative(String base) {
-        if (base == null || base.startsWith("/")) {
+        siteBaseRelative = base == null || base.startsWith("/");
+        if (siteBaseRelative) {
             if (warned.compareAndSet(false, true)) {
                 log.warn("[AUDIT][EXTERNAL-URL] 未配置站点外部访问地址（或不是 http(s) 绝对地址），"
                     + "QQ 兜底短链不会生成，二维码将无法扫码；请在 Halo 后台「系统 → 常规 → 站点外部访问地址」"
                     + "配置绝对地址后重试");
             }
+        } else {
+            warned.set(false);
+            log.debug("[AUDIT][EXTERNAL-URL] 站点外部访问地址已恢复，短链前缀告警闩锁已重置");
         }
     }
 }

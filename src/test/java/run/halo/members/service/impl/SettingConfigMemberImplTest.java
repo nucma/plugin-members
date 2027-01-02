@@ -4,9 +4,14 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.Map;
 import java.util.Optional;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import reactor.core.publisher.Mono;
+import run.halo.app.extension.ConfigMap;
+import run.halo.app.extension.ReactiveExtensionClient;
+import run.halo.app.plugin.ReactiveSettingFetcher;
 import run.halo.members.service.SettingConfigMember.BasicGroupConfig;
 import run.halo.members.service.SettingConfigMember.ClaimGroupConfig;
 import run.halo.members.service.SettingConfigMember.NotificationGroupConfig;
@@ -115,5 +120,25 @@ class SettingConfigMemberImplTest {
             Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty());
         assertTrue(defaults.effectiveIpRegionGroupFirst());
         assertTrue(defaults.effectivePinnedGroupList().isEmpty());
+    }
+
+    @Test
+    @DisplayName("启动/读取时 scrub 普通 Setting 中的明文与弱摘要直通口令（HALO-048）")
+    void scrubsLegacyPlaintextBypassCode() {
+        var cm = new ConfigMap();
+        var meta = new run.halo.app.extension.Metadata();
+        meta.setName("plugin-members-settings");
+        cm.setMetadata(meta);
+        cm.setData(Map.of("verification", "{\"officialApplyCode\":\"PlaintextSecret123\"}"));
+        var client = org.mockito.Mockito.mock(ReactiveExtensionClient.class);
+        org.mockito.Mockito.when(client.fetch(ConfigMap.class, "plugin-members-settings"))
+            .thenReturn(Mono.just(cm));
+        org.mockito.Mockito.when(client.update(org.mockito.ArgumentMatchers.any(ConfigMap.class)))
+            .thenAnswer(invocation -> Mono.just(invocation.getArgument(0)));
+        var impl = new SettingConfigMemberImpl(
+            org.mockito.Mockito.mock(ReactiveSettingFetcher.class), client);
+
+        assertTrue(impl.scrubLegacyBypassCode().block());
+        assertEquals("{\"officialApplyCode\":\"\"}", cm.getData().get("verification"));
     }
 }

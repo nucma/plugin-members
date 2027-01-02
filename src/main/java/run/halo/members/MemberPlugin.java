@@ -83,6 +83,7 @@ public class MemberPlugin extends BasePlugin {
         schemeManager.register(CronMemberSubmit.class);
         // 插件重新启用时重开异步登记闸并恢复定时清理（PostConstruct 只在首次加载执行）
         AsyncTaskRegistry.reopen();
+        run.halo.members.service.MemberDirectMailService.restartExecutor();
         if (scheduledTasks != null) {
             scheduledTasks.start();
         }
@@ -127,6 +128,11 @@ public class MemberPlugin extends BasePlugin {
             }
             try {
                 pendingApplicationStore.clear();
+            } catch (RuntimeException error) {
+                // 同上
+            }
+            try {
+                run.halo.members.service.MemberDirectMailService.shutdownExecutor();
             } catch (RuntimeException error) {
                 // 同上
             }

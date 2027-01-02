@@ -62,8 +62,10 @@ public class MemberDirectMailService {
      */
     private static final int SMTP_MAX_THREADS = 8;
     private static final int SMTP_QUEUE_CAPACITY = 64;
-    private static final java.util.concurrent.ThreadPoolExecutor SMTP_EXECUTOR =
-        new java.util.concurrent.ThreadPoolExecutor(
+    private static volatile java.util.concurrent.ThreadPoolExecutor SMTP_EXECUTOR = newSmtpExecutor();
+
+    private static java.util.concurrent.ThreadPoolExecutor newSmtpExecutor() {
+        var executor = new java.util.concurrent.ThreadPoolExecutor(
             2, SMTP_MAX_THREADS, 60, java.util.concurrent.TimeUnit.SECONDS,
             new java.util.concurrent.ArrayBlockingQueue<>(SMTP_QUEUE_CAPACITY),
             r -> {
@@ -72,8 +74,27 @@ public class MemberDirectMailService {
                 return t;
             },
             new java.util.concurrent.ThreadPoolExecutor.AbortPolicy());
-    static {
-        SMTP_EXECUTOR.allowCoreThreadTimeOut(true);
+        executor.allowCoreThreadTimeOut(true);
+        return executor;
+    }
+    /** 队列满时的 inline 发送并发上限，防止慢 SMTP 把所有 boundedElastic 线程占满（HALO-249）。 */
+    private static final java.util.concurrent.Semaphore SMTP_INLINE_SEMAPHORE =
+        new java.util.concurrent.Semaphore(4);
+
+    /** 插件停用时关闭静态 SMTP 线程池，避免残留线程继续发信（HALO-073）。 */
+    public static void shutdownExecutor() {
+        SMTP_EXECUTOR.shutdownNow();
+    }
+
+    /** 插件重新启用时重建 SMTP 线程池（静态池一旦 shutdown 不可复用）。 */
+    public static void restartExecutor() {
+        if (SMTP_EXECUTOR.isShutdown()) {
+            synchronized (SMTP_INLINE_SEMAPHORE) {
+                if (SMTP_EXECUTOR.isShutdown()) {
+                    SMTP_EXECUTOR = newSmtpExecutor();
+                }
+            }
+        }
     }
 
     private final ReactiveExtensionClient client;
@@ -97,6 +118,12 @@ public class MemberDirectMailService {
                 settingConfigMember.getBasicConfig()
                     .timeout(Duration.ofSeconds(2))
                     .map(Optional::of)
+                    // 品牌配置读取抖动时降级为默认品牌值继续发信，不让整封邮件失败（HALO-338）
+                    .onErrorResume(error -> {
+                        log.warn("[AUDIT][MAIL-BRAND] 品牌配置读取失败，降级默认品牌继续发信: {}",
+                            error.toString());
+                        return Mono.just(Optional.empty());
+                    })
                     .defaultIfEmpty(Optional.empty()))
             .timeout(CONFIG_TIMEOUT)
             .flatMap(tuple -> {
@@ -120,10 +147,33 @@ public class MemberDirectMailService {
                 return Mono.fromCallable(() -> {
                         // 有界池执行并限时等待；超时 cancel(true) + 关闭本次已打开的 SMTP socket 真正中断 I/O（HALO-086/220/249）
                         var sockets = new java.util.concurrent.ConcurrentLinkedQueue<java.net.Socket>();
-                        var future = SMTP_EXECUTOR.submit(() -> {
-                            withPluginLoader(() -> doSend(smtp, to, subject, body, sockets));
-                            return true;
-                        });
+                        java.util.concurrent.Future<Boolean> future;
+                        try {
+                            future = SMTP_EXECUTOR.submit(() -> {
+                                withPluginLoader(() -> doSend(smtp, to, subject, body, sockets));
+                                return true;
+                            });
+                        } catch (java.util.concurrent.RejectedExecutionException queueFull) {
+                            // 队列满时不丢信也不堆线程：在 boundedElastic 调用线程上受信号量背压执行（HALO-249）
+                            if (!SMTP_INLINE_SEMAPHORE.tryAcquire(200,
+                                java.util.concurrent.TimeUnit.MILLISECONDS)) {
+                                throw new java.util.concurrent.RejectedExecutionException(
+                                    "SMTP 发送队列已满，请稍后重试", queueFull);
+                            }
+                            try {
+                                withPluginLoader(() -> doSend(smtp, to, subject, body, sockets));
+                                return true;
+                            } finally {
+                                SMTP_INLINE_SEMAPHORE.release();
+                                sockets.forEach(socket -> {
+                                    try {
+                                        socket.close();
+                                    } catch (Exception ignored) {
+                                        // 关闭已完成的 socket（含超时中断场景）
+                                    }
+                                });
+                            }
+                        }
                         try {
                             future.get(SMTP_IO_TIMEOUT.toMillis(), java.util.concurrent.TimeUnit.MILLISECONDS);
                         } catch (java.util.concurrent.TimeoutException timeout) {
@@ -570,6 +620,12 @@ public class MemberDirectMailService {
         private java.net.Socket track(java.net.Socket socket) {
             sockets.add(socket);
             return socket;
+        }
+
+        /** 隐式 SSL 路径下 Angus 可能调用无参 createSocket() 再 connect()：必须同样追踪（HALO-086）。 */
+        @Override
+        public java.net.Socket createSocket() throws java.io.IOException {
+            return track(delegate.createSocket());
         }
 
         @Override

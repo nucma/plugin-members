@@ -33,6 +33,7 @@ import run.halo.members.MemberGroup;
 import run.halo.members.exception.PayloadTooLargeException;
 import run.halo.members.finders.impl.MemberFinderImpl;
 import run.halo.members.service.MemberBatchService;
+import static run.halo.app.extension.index.query.Queries.equal;
 import static run.halo.members.MemberConstant.REVIEW_NOTIFICATION;
 import static run.halo.members.MemberConstant.REVIEW_NOTIFICATION_PENDING;
 
@@ -296,24 +297,36 @@ public class MemberBatchServiceImpl implements MemberBatchService {
                     })));
     }
 
-    /** 预检结果单遍缓存：预检与发射共用同一份分片，消除双取数竞态（HALO-068/219/250）。 */
+    /**
+     * 预检结果一次性租约：预检与发射共用同一份分片，消除双取数竞态；
+     * 发射后立即移除且 30 秒过期，避免 PII 常驻与同名单二次导出返旧数据（HALO-068/219/250）。
+     */
     private static final int MAX_EXPORT_CACHE_ENTRIES = 4;
-    private final Map<String, List<String>> exportCache = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final java.time.Duration EXPORT_LEASE_TTL = java.time.Duration.ofSeconds(30);
+    private record ExportLease(List<String> chunks, Instant createdAt) {
+        boolean expired() {
+            return Instant.now().isAfter(createdAt.plus(EXPORT_LEASE_TTL));
+        }
+    }
+    private final Map<String, ExportLease> exportCache = new java.util.concurrent.ConcurrentHashMap<>();
 
     private static String exportCacheKey(List<String> normalized, boolean json) {
-        return (json ? "J:" : "C:") + String.join("\n", normalized);
+        String digest = sha256Hex((json ? "J:" : "C:") + String.join("\n", normalized));
+        return digest.substring(0, 32);
     }
 
-    /** 发射已预检的分片；预检缺失时回退流式读取。 */
+    /** 发射已预检的分片（用后即删）；租约缺失或过期时回退流式读取。 */
     public Flux<String> cachedExportChunks(List<String> names, boolean json) {
         List<String> normalized = normalizeMemberNames(names);
-        List<String> cached = exportCache.get(exportCacheKey(normalized, json));
-        return cached != null ? Flux.fromIterable(cached)
-            : (json ? exportToJSONChunks(names) : exportToCSVChunks(names));
+        ExportLease lease = exportCache.remove(exportCacheKey(normalized, json));
+        if (lease != null && !lease.expired()) {
+            return Flux.fromIterable(lease.chunks());
+        }
+        return json ? exportToJSONChunks(names) : exportToCSVChunks(names);
     }
 
     /**
-     * 响应提交前完成预检：单遍生成分片并累计字符数，确认无缺失、无空 spec、总字符未超限，
+     * 响应提交前完成预检：流式累计字符数（不物化全文），确认无缺失、无空 spec、总字符未超限，
      * 超限直接抛 413，让错误在响应头发出前映射（HALO-065/068/219/250）。
      */
     public Mono<Void> precheckExport(List<String> names, boolean json) {
@@ -323,21 +336,24 @@ public class MemberBatchServiceImpl implements MemberBatchService {
                 "单次最多导出 " + MAX_EXPORT_ITEMS + " 名成员，当前 " + normalized.size() + " 名"));
         }
         Flux<String> chunks = json ? jsonChunks(normalized) : csvChunks(normalized);
+        var totalChars = new java.util.concurrent.atomic.AtomicLong();
         return chunks
+            .map(part -> {
+                long next = totalChars.addAndGet(part.length());
+                if (next > MAX_EXPORT_CHARS) {
+                    throw new PayloadTooLargeException(
+                        "导出内容超过 " + MAX_EXPORT_CHARS + " 字符上限，请缩小导出范围");
+                }
+                return part;
+            })
             .collectList()
             .map(parts -> {
-                long total = 0;
-                for (String part : parts) {
-                    total += part.length();
-                    if (total > MAX_EXPORT_CHARS) {
-                        throw new PayloadTooLargeException(
-                            "导出内容超过 " + MAX_EXPORT_CHARS + " 字符上限，请缩小导出范围");
-                    }
+                exportCache.entrySet().removeIf(entry -> entry.getValue().expired());
+                while (exportCache.size() >= MAX_EXPORT_CACHE_ENTRIES) {
+                    exportCache.remove(exportCache.keySet().iterator().next());
                 }
-                if (exportCache.size() >= MAX_EXPORT_CACHE_ENTRIES) {
-                    exportCache.clear();
-                }
-                exportCache.put(exportCacheKey(normalized, json), parts);
+                exportCache.put(exportCacheKey(normalized, json),
+                    new ExportLease(parts, Instant.now()));
                 return parts;
             })
             .then();
@@ -489,7 +505,8 @@ public class MemberBatchServiceImpl implements MemberBatchService {
         })
             .subscribeOn(Schedulers.boundedElastic())
             .flatMap(rows -> resolveGroupNames(rows)
-                .flatMap(resolved -> importRows(resolved, "JSON数据为空"))));
+                .flatMap(resolved -> importRows(resolved.rows(), resolved.invalidRows(),
+                    "JSON数据为空"))));
     }
 
     @Override
@@ -562,7 +579,8 @@ public class MemberBatchServiceImpl implements MemberBatchService {
         })
             .subscribeOn(Schedulers.boundedElastic())
             .flatMap(rows -> resolveGroupNames(rows)
-                .flatMap(resolved -> importRows(resolved, "CSV数据为空"))));
+                .flatMap(resolved -> importRows(resolved.rows(), resolved.invalidRows(),
+                    "CSV数据为空"))));
     }
 
     /**
@@ -577,17 +595,21 @@ public class MemberBatchServiceImpl implements MemberBatchService {
      * <p>这里两种写法都认：命中资源名原样保留，命中显示名换成资源名；
      * 两种都不是时保留原值（旧数据里可能真有手写的分组名，静默改掉更糟），只记一条日志。
      */
-    private Mono<List<ImportRow>> resolveGroupNames(List<ImportRow> rows) {
+    private record ResolvedGroups(List<ImportRow> rows, Map<String, String> invalidRows) {
+    }
+
+    private Mono<ResolvedGroups> resolveGroupNames(List<ImportRow> rows) {
         boolean hasGroup = rows.stream()
             .anyMatch(row -> trimToNull(row.spec().getGroupName()) != null);
         if (!hasGroup) {
-            return Mono.just(rows);
+            return Mono.just(new ResolvedGroups(rows, Map.of()));
         }
 
         return client.listAll(MemberGroup.class, new ListOptions(), ExtensionUtil.defaultSort())
             .collectList()
             .map(groups -> {
                 Map<String, String> aliasToName = new HashMap<>();
+                Map<String, String> invalidRows = new HashMap<>();
                 Set<String> ambiguousAliases = new java.util.HashSet<>();
                 for (MemberGroup group : groups) {
                     String name = group.getMetadata() == null ? null : group.getMetadata().getName();
@@ -612,20 +634,22 @@ public class MemberBatchServiceImpl implements MemberBatchService {
                         continue;
                     }
                     if (ambiguousAliases.contains(raw)) {
-                        throw new IllegalArgumentException("分组显示名「" + raw
+                        invalidRows.put(row.label(), "分组显示名「" + raw
                             + "」对应多个分组，请改用分组资源名后重新导入");
+                        continue;
                     }
                     String resolved = aliasToName.get(original);
                     if (resolved == null) {
                         resolved = aliasToName.get(raw);
                     }
                     if (resolved == null) {
-                        log.warn("导入的分组不存在，保留原值: group={}, row={}", raw, row.label());
+                        // 伪分组逐行拒绝，不落脏数据（HALO-079）
+                        invalidRows.put(row.label(), "分组「" + raw + "」不存在，请先创建分组");
                         continue;
                     }
                     row.spec().setGroupName(resolved);
                 }
-                return rows;
+                return new ResolvedGroups(rows, invalidRows);
             });
     }
 
@@ -636,7 +660,8 @@ public class MemberBatchServiceImpl implements MemberBatchService {
      * 会在 {@code flatMap} 的 mapper 中同步抛出，异常越过了内层的 {@code onErrorResume}
      * 直接冒到最外层，于是整批归零，只回一句「解析CSV失败: null」。
      */
-    private Mono<BatchOperationResult> importRows(List<ImportRow> rows, String emptyMessage) {
+    private Mono<BatchOperationResult> importRows(List<ImportRow> rows,
+        Map<String, String> invalidRows, String emptyMessage) {
         if (rows.isEmpty()) {
             return Mono.just(BatchOperationResult.failed(0, emptyMessage));
         }
@@ -644,7 +669,10 @@ public class MemberBatchServiceImpl implements MemberBatchService {
         List<ImportOutcome> rejected = new ArrayList<>();
         List<ImportRow> candidates = new ArrayList<>();
         for (ImportRow row : rows) {
-            String problem = validateRow(row.spec());
+            String problem = invalidRows.get(row.label());
+            if (problem == null) {
+                problem = validateRow(row.spec());
+            }
             if (problem != null) {
                 rejected.add(ImportOutcome.failed(row.label(), problem));
             } else {
@@ -698,15 +726,26 @@ public class MemberBatchServiceImpl implements MemberBatchService {
 
     /** 多实例并发导入的分布式判重锁 TTL（HALO-067）。 */
     private static final java.time.Duration IMPORT_LOCK_TTL = java.time.Duration.ofSeconds(30);
+    private static final String LOCK_PREFIX = "plugin-members-import-lock-";
+    private static final String LOCK_OWNER = "owner";
+    private static final String LOCK_EXPIRES_AT = "expiresAt";
 
+    /**
+     * 锁 ConfigMap 名只保留 SHA-256 摘要；不写明文 QQ/邮箱（HALO-067/C6）。
+     */
     private static String importLockName(String key) {
+        String digest = sha256Hex(key);
+        return LOCK_PREFIX + digest.substring(0, 24);
+    }
+
+    private static String sha256Hex(String value) {
         try {
             byte[] digest = java.security.MessageDigest.getInstance("SHA-256")
-                .digest(key.getBytes(java.nio.charset.StandardCharsets.UTF_8));
-            var sb = new StringBuilder("plugin-members-import-lock-");
-            for (int i = 0; i < 12; i++) {
-                sb.append(Character.forDigit((digest[i] >> 4) & 0xF, 16))
-                    .append(Character.forDigit(digest[i] & 0xF, 16));
+                .digest(value.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            var sb = new StringBuilder(digest.length * 2);
+            for (byte b : digest) {
+                sb.append(Character.forDigit((b >> 4) & 0xF, 16))
+                    .append(Character.forDigit(b & 0xF, 16));
             }
             return sb.toString();
         } catch (Exception error) {
@@ -714,22 +753,52 @@ public class MemberBatchServiceImpl implements MemberBatchService {
         }
     }
 
-    private Mono<Boolean> acquireImportLock(String key) {
+    /** 双键（QQ + 邮箱）取同一把锁，避免同邮箱异 QQ 并发落两条（HALO-067）。 */
+    private static java.util.List<String> importLockKeys(Member.MemberSpec spec) {
+        var keys = new java.util.ArrayList<String>(2);
+        String qq = qqKey(spec);
+        String email = emailKey(spec);
+        if (qq != null) {
+            keys.add(qq);
+        }
+        if (email != null) {
+            keys.add(email);
+        }
+        java.util.Collections.sort(keys);
+        return keys;
+    }
+
+    /** 持有全部锁键的授权令牌；释放时只删自己持有的锁。 */
+    private record ImportLockLease(java.util.List<String> keys, String owner) {
+    }
+
+    private Mono<ImportLockLease> acquireImportLocks(ImportLockLease lease) {
+        if (lease.keys().isEmpty()) {
+            return Mono.just(lease);
+        }
+        return acquireImportLock(lease.keys().get(0), lease.owner())
+            .flatMap(ok -> ok
+                ? acquireImportLocks(new ImportLockLease(lease.keys().subList(1, lease.keys().size()),
+                    lease.owner()))
+                : Mono.just((ImportLockLease) null));
+    }
+
+    private Mono<Boolean> acquireImportLock(String key, String owner) {
         String name = importLockName(key);
         var cm = new run.halo.app.extension.ConfigMap();
         var meta = new Metadata();
         meta.setName(name);
         cm.setMetadata(meta);
-        cm.setData(Map.of("key", key,
-            "expiresAt", Instant.now().plus(IMPORT_LOCK_TTL).toString()));
+        cm.setData(Map.of(LOCK_OWNER, sha256Hex(owner),
+            LOCK_EXPIRES_AT, Instant.now().plus(IMPORT_LOCK_TTL).toString()));
         Mono<Boolean> attempt = Mono.defer(() -> {
             Mono<ConfigMap> created = client.create(cm);
-            // 测试替身可能不返回 Mono；生产环境 create 永不返回 null
             if (created == null) {
                 return Mono.just(true);
             }
             return created.map(ignored -> true)
-                .onErrorResume(error -> isConflictError(error) ? Mono.just(false) : Mono.just(true));
+                // 非冲突错误 fail-closed，绝不因权限/存储异常放行重复创建（HALO-067）
+                .onErrorResume(error -> Mono.just(false));
         });
         Mono<ConfigMap> existingLock = client.fetch(ConfigMap.class, name);
         if (existingLock == null) {
@@ -738,7 +807,7 @@ public class MemberBatchServiceImpl implements MemberBatchService {
         return existingLock
             .flatMap(existing -> {
                 String expiresAt = existing.getData() == null
-                    ? "" : existing.getData().getOrDefault("expiresAt", "");
+                    ? "" : existing.getData().getOrDefault(LOCK_EXPIRES_AT, "");
                 boolean expired;
                 try {
                     expired = expiresAt.isEmpty()
@@ -749,25 +818,57 @@ public class MemberBatchServiceImpl implements MemberBatchService {
                 if (!expired) {
                     return Mono.just(false);
                 }
+                // 过期锁用资源版本做 CAS 删除，避免 TTL 过期误删他人刚抢到的锁（HALO-067）
                 Mono<ConfigMap> deleted = client.delete(existing);
                 return (deleted == null ? Mono.<ConfigMap>empty() : deleted).then(attempt);
             })
             .switchIfEmpty(attempt);
     }
 
-    private void releaseImportLock(String key) {
-        try {
-            Mono<ConfigMap> found = client.fetch(ConfigMap.class, importLockName(key));
-            if (found == null) {
-                return;
-            }
-            found.flatMap(existing -> {
-                Mono<ConfigMap> deleted = client.delete(existing);
-                return deleted == null ? Mono.empty() : deleted;
-            }).onErrorResume(error -> Mono.empty()).subscribe();
-        } catch (Exception ignored) {
-            // 锁释放失败由 TTL 兜底
+    private void releaseImportLocks(ImportLockLease lease) {
+        if (lease == null) {
+            return;
         }
+        for (String key : lease.keys()) {
+            try {
+                Mono<ConfigMap> found = client.fetch(ConfigMap.class, importLockName(key));
+                if (found == null) {
+                    continue;
+                }
+                String ownerHash = sha256Hex(lease.owner());
+                found.flatMap(existing -> {
+                    if (existing.getData() == null
+                        || !ownerHash.equals(existing.getData().get(LOCK_OWNER))) {
+                        return Mono.empty();
+                    }
+                    Mono<ConfigMap> deleted = client.delete(existing);
+                    return deleted == null ? Mono.empty() : deleted;
+                }).onErrorResume(error -> Mono.empty()).subscribe();
+            } catch (Exception ignored) {
+                // 锁释放失败由 TTL 兜底
+            }
+        }
+    }
+
+    /** 清理已过期的导入锁 ConfigMap，避免遗留锁常驻（HALO-067）。 */
+    public Mono<Integer> cleanupExpiredImportLocks() {
+        return client.list(ConfigMap.class,
+                cm -> cm.getMetadata() != null
+                    && cm.getMetadata().getName() != null
+                    && cm.getMetadata().getName().startsWith(LOCK_PREFIX),
+                (a, b) -> 0)
+            .filter(cm -> {
+                String expiresAt = cm.getData() == null
+                    ? "" : cm.getData().getOrDefault(LOCK_EXPIRES_AT, "");
+                try {
+                    return expiresAt.isEmpty() || Instant.now().isAfter(Instant.parse(expiresAt));
+                } catch (Exception error) {
+                    return true;
+                }
+            })
+            .flatMap(cm -> client.delete(cm).thenReturn(1), 4)
+            .onErrorResume(error -> Mono.empty())
+            .reduce(0, Integer::sum);
     }
 
     private static boolean isConflictError(Throwable error) {
@@ -783,32 +884,48 @@ public class MemberBatchServiceImpl implements MemberBatchService {
         return false;
     }
 
-    private Mono<Boolean> keyExistsInStore(String key) {
-        return client.listAll(Member.class, new ListOptions(), ExtensionUtil.defaultSort())
-            .filter(member -> member.getSpec() != null
-                && (key.equals(qqKey(member.getSpec())) || key.equals(emailKey(member.getSpec()))))
-            .take(1)
+    /** 落库前按 QQ/邮箱两条索引复查；索引不可用时 fail-closed 回退全表，绝不重复创建。 */
+    private Mono<Boolean> anyKeyExistsInStore(java.util.List<String> keys) {
+        return Flux.fromIterable(keys)
+            .<Boolean>flatMap(key -> {
+                String field = key.startsWith("qq:") ? "spec.qq" : "spec.email";
+                String value = key.substring(key.indexOf(':') + 1);
+                var options = run.halo.app.extension.ListOptions.builder()
+                    .andQuery(equal(field, value))
+                    .build();
+                return client.listAll(Member.class, options, ExtensionUtil.defaultSort())
+                    .filter(member -> member.getSpec() != null
+                        && (key.equals(qqKey(member.getSpec()))
+                            || key.equals(emailKey(member.getSpec()))))
+                    .hasElements()
+                    .onErrorResume(error -> client.listAll(Member.class, new ListOptions(),
+                            ExtensionUtil.defaultSort())
+                        .filter(member -> member.getSpec() != null
+                            && (key.equals(qqKey(member.getSpec()))
+                                || key.equals(emailKey(member.getSpec()))))
+                        .hasElements());
+            })
+            .filter(Boolean::booleanValue)
             .hasElements()
             .defaultIfEmpty(false);
     }
 
     private Mono<ImportOutcome> createMember(ImportRow row) {
-        String qq = qqKey(row.spec());
-        String email = emailKey(row.spec());
-        String lockKey = qq != null ? "qq:" + qq : email != null ? "email:" + email : null;
-        if (lockKey == null) {
+        var keys = importLockKeys(row.spec());
+        if (keys.isEmpty()) {
             return createMemberUnlocked(row);
         }
-        return acquireImportLock(lockKey)
+        var lease = new ImportLockLease(keys, java.util.UUID.randomUUID().toString());
+        return acquireImportLocks(lease)
             .flatMap(acquired -> {
-                if (!acquired) {
+                if (acquired == null) {
                     return Mono.just(ImportOutcome.failed(row.label(), "重复成员，已跳过"));
                 }
-                return keyExistsInStore(lockKey)
+                return anyKeyExistsInStore(keys)
                     .flatMap(exists -> exists
                         ? Mono.just(ImportOutcome.failed(row.label(), "重复成员，已跳过"))
                         : createMemberUnlocked(row))
-                    .doFinally(signal -> releaseImportLock(lockKey));
+                    .doFinally(signal -> releaseImportLocks(acquired));
             });
     }
 
@@ -928,7 +1045,7 @@ public class MemberBatchServiceImpl implements MemberBatchService {
         String groupName = trimToNull(spec.getGroupName());
         if (groupName != null
             && !run.halo.members.validation.MemberDataValidator.validGroupName(groupName)) {
-            return "分组名不合法（须为 1-50 字符且不含控制字符）";
+            return "分组名不合法（须为 1-100 字符且不含控制字符）";
         }
         if (spec.getStatus() != null
             && !run.halo.members.validation.MemberDataValidator.validStatus(spec.getStatus())) {

@@ -181,6 +181,12 @@ public class MemberMcpGroupProvider extends AbstractMemberMcpToolProvider {
                     .switchIfEmpty(Mono.error(new McpToolException("NOT_FOUND",
                         "Member group " + name + " was not found.")))
                     .flatMap(group -> {
+                        if (newDisplayName != null
+                            && !run.halo.members.validation.MemberDataValidator
+                                .validDisplayName(newDisplayName)) {
+                            return Mono.just(McpToolResult.error("INVALID_GROUP_NAME",
+                                "Group display name must be 1-100 characters without control characters."));
+                        }
                         var spec = group.getSpec() != null ? group.getSpec()
                             : new MemberGroup.MemberGroupSpec();
                         final String previousName = spec.getDisplayName();
@@ -193,23 +199,44 @@ public class MemberMcpGroupProvider extends AbstractMemberMcpToolProvider {
                             spec.setDescription(newDescription);
                         }
                         group.setSpec(spec);
-                        return client.update(group).flatMap(updated -> {
-                            var content = groupContent(MemberGroupVo.from(updated));
-                            if (newDisplayName == null
-                                || previousName != null && previousName.equals(newDisplayName)) {
-                                content.put("membersMoved", 0L);
-                                return Mono.just(McpToolResult.success(content,
-                                    "Member group " + name + " updated"));
+                        // 显示名唯一性全入口拦截（HALO-079）
+                        Mono<Boolean> duplicateCheck = newDisplayName == null
+                            ? Mono.just(false)
+                            : memberFinder.listAllGroups().collectList()
+                                .map(all -> all.stream().anyMatch(other -> {
+                                    var meta = other.getMetadata();
+                                    if (meta != null && resourceName.equals(meta.getName())) {
+                                        return false;
+                                    }
+                                    var otherSpec = other.getSpec();
+                                    return otherSpec != null
+                                        && otherSpec.getDisplayName() != null
+                                        && otherSpec.getDisplayName().trim()
+                                            .equalsIgnoreCase(newDisplayName.trim());
+                                }));
+                        return duplicateCheck.flatMap(duplicated -> {
+                            if (duplicated) {
+                                return Mono.just(McpToolResult.error("GROUP_EXISTS",
+                                    "Member group " + newDisplayName + " already exists."));
                             }
-                            content.put("renamedFrom", previousName);
-                            // 成员存分组资源名或显示名两种历史口径都兼容
-                            return renameGroupMembers(resourceName, previousName, newDisplayName)
-                                .map(moved -> {
-                                    content.put("membersMoved", moved);
-                                    return McpToolResult.success(content,
-                                        "Member group renamed to " + newDisplayName
-                                            + ", " + moved + " member(s) moved");
-                                });
+                            return client.update(group).flatMap(updated -> {
+                                var content = groupContent(MemberGroupVo.from(updated));
+                                if (newDisplayName == null
+                                    || previousName != null && previousName.equals(newDisplayName)) {
+                                    content.put("membersMoved", 0L);
+                                    return Mono.just(McpToolResult.success(content,
+                                        "Member group " + name + " updated"));
+                                }
+                                content.put("renamedFrom", previousName);
+                                // 成员存分组资源名或显示名两种历史口径都兼容
+                                return renameGroupMembers(resourceName, previousName, newDisplayName)
+                                    .map(moved -> {
+                                        content.put("membersMoved", moved);
+                                        return McpToolResult.success(content,
+                                            "Member group renamed to " + newDisplayName
+                                                + ", " + moved + " member(s) moved");
+                                    });
+                            });
                         });
                     });
             }))

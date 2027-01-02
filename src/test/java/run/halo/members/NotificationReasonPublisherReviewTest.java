@@ -1,9 +1,10 @@
 package run.halo.members;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
@@ -54,10 +55,12 @@ class NotificationReasonPublisherReviewTest {
     private ReviewMemberOfflineNoticeReasonPublisher reviewOfflinePublisher;
     @Mock
     private ClaimLinkNoticeReasonPublisher claimLinkPublisher;
+    @Mock
+    private run.halo.members.service.NotificationOutboxStore outboxStore;
 
     private NotificationReasonPublisher publisher() {
         return new NotificationReasonPublisher(client, mock(run.halo.members.service.MemberDirectMailService.class), settingConfigMember, notificationCenter,
-            mock(run.halo.members.service.NotificationOutboxStore.class),
+            outboxStore,
             adminPublisher, userPublisher, reviewSubmitPublisher, reviewRejectPublisher,
             reviewOfflinePublisher, claimLinkPublisher);
     }
@@ -86,7 +89,7 @@ class NotificationReasonPublisherReviewTest {
     }
 
     @Test
-    void 审核邮件失败时回滚已通知标记() {
+    void 审核邮件失败时只入outbox重试不回滚标记避免双发() {
         var member = member("REJECTED");
         when(settingConfigMember.getBasicConfig()).thenReturn(Mono.just(config()));
         when(client.fetch(eq(Member.class), eq("member-1"))).thenReturn(Optional.of(member));
@@ -96,9 +99,11 @@ class NotificationReasonPublisherReviewTest {
         assertThrows(RuntimeException.class,
             () -> publisher().handleReviewed(new ReviewMemberEvent(this, member)).block());
 
-        assertFalse(member.getMetadata().getAnnotations()
-            .containsKey(MemberConstant.MARK_AS_NOTIFIED), "投递失败后标记必须回滚，否则永不重试");
-        verify(client, times(2)).update(member);
+        assertTrue(member.getMetadata().getAnnotations()
+            .containsKey(MemberConstant.MARK_AS_NOTIFIED), "标记保留，重试只由 outbox 单一通道负责");
+        verify(outboxStore).enqueueMail(eq(MemberConstant.REVIEW_MEMBER_REJECT), anyMap(),
+            eq("12345678@qq.com"));
+        verify(client, times(1)).update(member);
     }
 
     @Test

@@ -35,8 +35,7 @@ public class MemberGroupReconciler implements Reconciler<Reconciler.Request> {
     /** 分组显示名重复会让导入按别名解析出现歧义，任意入口写入后都由 Reconciler 审计告警（HALO-079）。 */
     private void auditDuplicateDisplayName(String changedName) {
         try {
-            var groups = client.listAll(MemberGroup.class, new ListOptions(),
-                run.halo.app.extension.ExtensionUtil.defaultSort());
+            var groups = run.halo.members.validation.MemberDataValidator.scanGroups(client);
             var seen = new java.util.HashMap<String, String>();
             for (MemberGroup group : groups) {
                 String name = group.getMetadata() == null ? "" : group.getMetadata().getName();
@@ -47,7 +46,8 @@ public class MemberGroupReconciler implements Reconciler<Reconciler.Request> {
                 String previous = seen.putIfAbsent(display, name);
                 if (previous != null && (changedName.equals(name) || changedName.equals(previous))) {
                     log.warn("[AUDIT][DUPLICATE-GROUP] 分组显示名「{}」重复：{} / {}，请重命名其中一个",
-                        display, previous, name);
+                        run.halo.members.validation.MemberDataValidator.sanitizeLog(display),
+                        previous, name);
                 }
             }
         } catch (RuntimeException error) {

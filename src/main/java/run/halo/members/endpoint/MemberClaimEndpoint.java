@@ -38,6 +38,7 @@ import run.halo.members.security.captcha.MemberCaptchaService;
 import run.halo.members.service.ClaimTokenService;
 import run.halo.members.service.MailDeliveryGuard;
 import run.halo.members.service.MemberDirectMailService;
+import run.halo.members.service.NotificationOutboxStore;
 import run.halo.members.service.SettingConfigMember;
 import run.halo.members.utils.AvatarUtils;
 import run.halo.members.utils.EmailUtils;
@@ -96,6 +97,7 @@ public class MemberClaimEndpoint implements CustomEndpoint {
      * 立刻就有链接，两边对不上。这里写完就清，认领后刷新即生效。
      */
     private final MemberFinderImpl memberFinder;
+    private final NotificationOutboxStore outboxStore;
 
     @Override
     public RouterFunction<ServerResponse> endpoint() {
@@ -409,15 +411,19 @@ public class MemberClaimEndpoint implements CustomEndpoint {
                 return errorResponse(400, "验证码错误或已过期");
             }
         }
-        // 已公示成员在 autoApprove=false 时任何拟改（含仅改链接/头像）都必须复核后才生效（HALO-196/247）
-        boolean deferProfile = !config.isAutoApproveClaim();
+        // 已公示成员在 autoApprove=false 时任何拟改（含仅改链接/头像）都必须复核后才生效（HALO-196/247）；
+        // 与现值完全一致时不建待审，避免无变更认领也 409 卡死（HALO-340）
+        String avatar = AvatarUtils.defaultQqAvatar(spec.getQq());
+        boolean deferProfile = !config.isAutoApproveClaim()
+            && hasClaimChanges(member, body.displayName(), body.school(), friendLink, avatar);
+        String pendingJsonValue = null;
         if (deferProfile) {
             String profileError = validateClaimProfile(body.displayName(), body.school(), friendLink);
             if (profileError != null) {
                 return errorResponse(400, profileError);
             }
-            storePendingProfileAndNotifyAdmin(member, body.displayName(), body.school(),
-                friendLink, AvatarUtils.defaultQqAvatar(spec.getQq()), config);
+            pendingJsonValue = storePendingProfile(member, body.displayName(), body.school(),
+                friendLink, avatar);
         } else {
             String profileError = applyProfile(member, body.displayName(), body.school());
             if (profileError != null) {
@@ -425,8 +431,14 @@ public class MemberClaimEndpoint implements CustomEndpoint {
             }
             spec.setQqFriendLink(friendLink);
         }
+        final String pendingJson = pendingJsonValue;
         return client.update(member)
-            .doOnNext(updated -> memberFinder.evictCache())
+            .doOnNext(updated -> {
+                memberFinder.evictCache();
+                if (deferProfile) {
+                    notifyAdminPendingProfile(updated, pendingJson, config);
+                }
+            })
             .flatMap(updated -> {
                 // 待审时不发送「链接已生效」通知给成员本人，仅通知管理员复核（HALO-196）
                 var notice = deferProfile
@@ -530,13 +542,35 @@ public class MemberClaimEndpoint implements CustomEndpoint {
         return null;
     }
 
+    /** 拟改值与现值完全一致时不建待审，避免无变更认领被 409 卡死（HALO-340）。 */
+    private static boolean hasClaimChanges(Member member, String displayName, String school,
+        String qqFriendLink, String avatar) {
+        var spec = member.getSpec();
+        if (spec == null) {
+            return false;
+        }
+        if (displayName != null && !displayName.trim().equals(
+            org.apache.commons.lang3.StringUtils.defaultString(spec.getDisplayName()))) {
+            return true;
+        }
+        if (school != null && !school.trim().equals(
+            org.apache.commons.lang3.StringUtils.defaultString(spec.getSchool()))) {
+            return true;
+        }
+        if (qqFriendLink != null && !qqFriendLink.trim().equals(
+            org.apache.commons.lang3.StringUtils.defaultString(spec.getQqFriendLink()))) {
+            return true;
+        }
+        return avatar != null && !avatar.equals(
+            org.apache.commons.lang3.StringUtils.defaultString(spec.getAvatar()));
+    }
+
     /**
-     * 把认领拟改的昵称/学校/头像/QQ 链接全部写入待审注解，并向管理员投递站内通知；
-     * 随本次 update 一起落库，复核通过前不直接改 spec、也不进公开白名单（HALO-196/247）。
+     * 把认领拟改的昵称/学校/头像/QQ 链接写入待审注解，随本次 update 一起落库；
+     * 复核通过前不直接改 spec、也不进公开白名单（HALO-196/247）。
      */
-    private void storePendingProfileAndNotifyAdmin(Member member, String displayName,
-        String school, String qqFriendLink, String avatar,
-        run.halo.members.service.SettingConfigMember.BasicConfig config) {
+    private String storePendingProfile(Member member, String displayName,
+        String school, String qqFriendLink, String avatar) {
         try {
             var annotations = run.halo.app.extension.MetadataUtil.nullSafeAnnotations(member);
             var pending = new java.util.LinkedHashMap<String, String>();
@@ -552,48 +586,67 @@ public class MemberClaimEndpoint implements CustomEndpoint {
             if (avatar != null) {
                 pending.put("avatar", avatar);
             }
-            annotations.put(CLAIM_PROFILE_PENDING_ANNOTATION,
-                new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(pending));
-            String admin = config.getAdminUsername();
-            if (org.apache.commons.lang3.StringUtils.isNotBlank(admin)) {
-                var subscriber = new run.halo.app.core.extension.notification.Subscription.Subscriber();
-                subscriber.setName(run.halo.app.notification.UserIdentity.of(admin).name());
-                var interest = new run.halo.app.core.extension.notification.Subscription.InterestReason();
-                interest.setReasonType("admin-member-claim-profile");
-                interest.setExpression("props.memberName == '"
-                    + member.getMetadata().getName().replace("'", "''") + "'");
-                var attrs = new run.halo.app.notification.ReasonAttributes();
-                attrs.put("adminUsername", admin);
-                attrs.put("memberName", member.getMetadata().getName());
-                attrs.put("displayName", String.valueOf(member.getSpec().getDisplayName()));
-                attrs.put("pendingProfile", annotations.get(CLAIM_PROFILE_PENDING_ANNOTATION));
-                var subject = run.halo.app.core.extension.notification.Reason.Subject.builder()
-                    .apiVersion(member.getApiVersion())
-                    .kind(member.getKind())
-                    .name(member.getMetadata().getName())
-                    .title("认领资料待复核：" + String.valueOf(member.getSpec().getDisplayName()))
-                    .url("/console/members")
-                    .build();
-                var reason = new run.halo.app.core.extension.notification.Reason();
-                var spec = new run.halo.app.core.extension.notification.Reason.Spec();
-                spec.setReasonType("admin-member-claim-profile");
-                spec.setSubject(subject);
-                spec.setAttributes(attrs);
-                reason.setSpec(spec);
-                // 先完成订阅再 notify，串行化避免订阅尚未生效导致管理员漏收通知（HALO-196/247）
-                run.halo.members.AsyncTaskRegistry.track(
-                    notificationCenter.subscribe(subscriber, interest)
-                        .timeout(java.time.Duration.ofSeconds(5))
-                        .then(notificationCenter.notify(reason))
-                        .timeout(java.time.Duration.ofSeconds(10))
-                        .subscribe(ignored -> {}, error -> log.warn("认领资料待审管理员通知失败: {}",
-                            error.toString())));
-            }
+            String json = new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(pending);
+            annotations.put(CLAIM_PROFILE_PENDING_ANNOTATION, json);
             log.info("[AUDIT][CLAIM-PROFILE-PENDING] member={} proposed={}",
-                member.getMetadata().getName(), annotations.get(CLAIM_PROFILE_PENDING_ANNOTATION));
+                member.getMetadata().getName(), json);
+            return json;
         } catch (Exception error) {
-            log.warn("保存认领待审资料或通知管理员失败: {}", error.toString());
+            log.warn("保存认领待审资料失败: {}", error.toString());
+            return null;
         }
+    }
+
+    /**
+     * 待审资料 update 落库成功后再通知管理员，失败入持久化 outbox；
+     * 避免落库前异步发通知造成幻影通知（HALO-196/247）。
+     */
+    private void notifyAdminPendingProfile(Member updated, String pendingJson,
+        run.halo.members.service.SettingConfigMember.BasicConfig config) {
+        if (pendingJson == null || updated == null) {
+            return;
+        }
+        String admin = config.getAdminUsername();
+        if (org.apache.commons.lang3.StringUtils.isBlank(admin)) {
+            return;
+        }
+        var attrs = new run.halo.app.notification.ReasonAttributes();
+        attrs.put("adminUsername", admin);
+        attrs.put("memberName", updated.getMetadata().getName());
+        attrs.put("displayName", String.valueOf(updated.getSpec().getDisplayName()));
+        attrs.put("pendingProfile", pendingJson);
+        String title = "认领资料待复核：" + String.valueOf(updated.getSpec().getDisplayName());
+        var subscriber = new run.halo.app.core.extension.notification.Subscription.Subscriber();
+        subscriber.setName(run.halo.app.notification.UserIdentity.of(admin).name());
+        var interest = new run.halo.app.core.extension.notification.Subscription.InterestReason();
+        interest.setReasonType("admin-member-claim-profile");
+        interest.setExpression("props.memberName == '"
+            + updated.getMetadata().getName().replace("'", "''") + "'");
+        var subject = run.halo.app.core.extension.notification.Reason.Subject.builder()
+            .apiVersion(updated.getApiVersion())
+            .kind(updated.getKind())
+            .name(updated.getMetadata().getName())
+            .title(title)
+            .url("/console/members")
+            .build();
+        var reason = new run.halo.app.core.extension.notification.Reason();
+        var reasonSpec = new run.halo.app.core.extension.notification.Reason.Spec();
+        reasonSpec.setReasonType("admin-member-claim-profile");
+        reasonSpec.setSubject(subject);
+        reasonSpec.setAttributes(attrs);
+        reason.setSpec(reasonSpec);
+        // 先完成订阅再 notify，串行化避免订阅尚未生效导致管理员漏收通知（HALO-196/247）
+        var attrsForOutbox = new HashMap<String, Object>(attrs);
+        run.halo.members.AsyncTaskRegistry.track(
+            notificationCenter.subscribe(subscriber, interest)
+                .timeout(java.time.Duration.ofSeconds(5))
+                .then(notificationCenter.notify(reason))
+                .timeout(java.time.Duration.ofSeconds(10))
+                .subscribe(ignored -> {}, error -> {
+                    log.warn("认领资料待审管理员通知失败，已入 outbox: {}", error.toString());
+                    outboxStore.enqueueInSiteNotice("admin-member-claim-profile", attrsForOutbox,
+                        title, "/console/members");
+                }));
     }
 
     /**
@@ -618,15 +671,19 @@ public class MemberClaimEndpoint implements CustomEndpoint {
             .containsKey(CLAIM_PROFILE_PENDING_ANNOTATION)) {
             return errorResponse(409, "该成员资料待复核，请联系管理员");
         }
-        // token 路径同样遵守审核开关（HALO-062）：未开自动通过时资料/链接/头像全部待审（HALO-196/247）
-        boolean deferProfile = !config.isAutoApproveClaim();
+        // token 路径同样遵守审核开关（HALO-062）：未开自动通过时资料/链接/头像全部待审（HALO-196/247）；
+        // 无实际变更时不建待审（HALO-340）
+        String avatar = AvatarUtils.defaultQqAvatar(spec.getQq());
+        boolean deferProfile = !config.isAutoApproveClaim()
+            && hasClaimChanges(member, body.displayName(), body.school(), friendLink, avatar);
+        String pendingJsonValue = null;
         if (deferProfile) {
             String profileError = validateClaimProfile(body.displayName(), body.school(), friendLink);
             if (profileError != null) {
                 return errorResponse(400, profileError);
             }
-            storePendingProfileAndNotifyAdmin(member, body.displayName(), body.school(),
-                friendLink, AvatarUtils.defaultQqAvatar(spec.getQq()), config);
+            pendingJsonValue = storePendingProfile(member, body.displayName(), body.school(),
+                friendLink, avatar);
         } else {
             String profileError = applyProfile(member, body.displayName(), body.school());
             if (profileError != null) {
@@ -634,9 +691,15 @@ public class MemberClaimEndpoint implements CustomEndpoint {
             }
             spec.setQqFriendLink(friendLink);
         }
+        final String pendingJson = pendingJsonValue;
         return client.update(member)
             // 同上：链接一落库就让列表缓存失效，否则前台最长 5 分钟还显示「补全链接」
-            .doOnNext(updated -> memberFinder.evictCache())
+            .doOnNext(updated -> {
+                memberFinder.evictCache();
+                if (deferProfile) {
+                    notifyAdminPendingProfile(updated, pendingJson, config);
+                }
+            })
             .flatMap(updated -> {
                 Mono<Void> notice = deferProfile
                     ? Mono.empty()

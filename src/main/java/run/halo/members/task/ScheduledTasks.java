@@ -39,6 +39,7 @@ public class ScheduledTasks {
     private final run.halo.members.MemberReconciler memberReconciler;
     private final run.halo.members.service.NotificationOutboxStore outboxStore;
     private final run.halo.app.extension.ExtensionClient extensionClient;
+    private final run.halo.members.service.MemberBatchService memberBatchService;
 
     /**
      * 插件容器不保证宿主开启 @EnableScheduling（与 StudentCountService 同因），
@@ -128,6 +129,11 @@ public class ScheduledTasks {
             rateLimitService.cleanup();
             verificationCodeService.cleanup();
             pendingApplicationStore.cleanup();
+            if (memberBatchService instanceof run.halo.members.service.impl.MemberBatchServiceImpl impl) {
+                impl.cleanupExpiredImportLocks()
+                    .doOnError(error -> log.warn("清理过期导入锁失败: {}", error.toString()))
+                    .subscribe();
+            }
             log.debug("定时清理频率限制记录完成");
         } catch (Exception e) {
             log.error("清理频率限制记录失败", e);
@@ -145,7 +151,8 @@ public class ScheduledTasks {
             var dirty = run.halo.members.validation.MemberDataValidator.dirtyDataReport(
                 extensionClient);
             if (!dirty.isEmpty()) {
-                log.warn("[AUDIT][DIRTY-DATA] 发现 {} 条存量脏数据：{}",
+                // 条目已由 MemberDataValidator 单行化且限量，避免大站刷无界日志/伪造日志行（HALO-079/339）
+                log.warn("[AUDIT][DIRTY-DATA] 发现至多 {} 条存量脏数据（分页限量巡检）：{}",
                     dirty.size(), String.join("；", dirty));
             }
         } catch (Exception e) {
