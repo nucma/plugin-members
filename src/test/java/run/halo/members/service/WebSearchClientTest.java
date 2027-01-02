@@ -11,6 +11,18 @@ class WebSearchClientTest {
     private final WebSearchClient client = new WebSearchClient();
 
     @Test
+    @DisplayName("pin IP 后保留原始主机名供 TLS SNI 与 HTTPS 证书校验（HALO-056）")
+    void pinnedAddressPreservesHostForSniAndCertificate() throws Exception {
+        var pinned = WebSearchClient.pinnedAddress(
+            "www.example.edu.cn", java.net.InetAddress.getByName("93.184.216.34"), 443);
+        assertThat(pinned.getHostString()).isEqualTo("www.example.edu.cn");
+        assertThat(pinned.getAddress().getAddress()).isEqualTo(
+            java.net.InetAddress.getByName("93.184.216.34").getAddress());
+        var ssl = WebSearchClient.httpsClientSsl().sslContext();
+        assertThat(ssl).isNotNull();
+    }
+
+    @Test
     void parseSo360KeepsRealMdurlAndDropsOwnJunkDomains() {
         String html = """
             <html><body>

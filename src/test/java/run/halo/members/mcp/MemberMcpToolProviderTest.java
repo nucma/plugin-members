@@ -596,6 +596,7 @@ class MemberMcpToolProviderTest {
         grantRoles("super-role");
         when(client.fetch(MemberGroup.class, "union"))
             .thenReturn(Mono.just(groupEntity("union", "高校联盟")));
+        when(memberFinder.listAllGroups()).thenReturn(Flux.just(existingGroup("union", "高校联盟")));
         when(client.update(any())).thenAnswer(invocation -> Mono.just(invocation.getArgument(0)));
         var member = memberWithSchool("m1", "清华大学", "APPROVED");
         member.getSpec().setGroupName("高校联盟");

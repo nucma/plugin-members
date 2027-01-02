@@ -22,8 +22,10 @@ class MemberDataValidatorTest {
     void validatesModelConstraints() {
         assertThat(MemberDataValidator.validGroupName("计算机学院 校友")).isTrue();
         assertThat(MemberDataValidator.validGroupName("")).isFalse();
-        assertThat(MemberDataValidator.validGroupName("a".repeat(51))).isFalse();
+        assertThat(MemberDataValidator.validGroupName("a".repeat(100))).isTrue();
+        assertThat(MemberDataValidator.validGroupName("a".repeat(101))).isFalse();
         assertThat(MemberDataValidator.validGroupName("bad\nname")).isFalse();
+        assertThat(MemberDataValidator.validDisplayName("bad\nname")).isFalse();
         assertThat(MemberDataValidator.validDisplayName("张三")).isTrue();
         assertThat(MemberDataValidator.validDisplayName("张\t三")).isFalse();
         assertThat(MemberDataValidator.validStatus("APPROVED")).isTrue();
@@ -50,10 +52,10 @@ class MemberDataValidatorTest {
         spec.setStatus("BOGUS");
         member.setSpec(spec);
 
-        when(client.listAll(eq(MemberGroup.class), any(ListOptions.class), any()))
-            .thenReturn(List.of(groupA, groupB));
-        when(client.listAll(eq(Member.class), any(ListOptions.class), any()))
-            .thenReturn(List.of(member));
+        when(client.listBy(eq(MemberGroup.class), any(ListOptions.class), any()))
+            .thenReturn(new run.halo.app.extension.ListResult<>(1, 500, 2, List.of(groupA, groupB)));
+        when(client.listBy(eq(Member.class), any(ListOptions.class), any()))
+            .thenReturn(new run.halo.app.extension.ListResult<>(1, 500, 1, List.of(member)));
 
         var report = MemberDataValidator.dirtyDataReport(client);
         assertThat(report).anyMatch(s -> s.contains("重复名"))

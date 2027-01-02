@@ -73,8 +73,8 @@ public class Member extends AbstractExtension {
         private Integer sortOrder;
 
         @Schema(description = "所属分组")
-        @Size(max = 50, message = "分组名不能超过 50 字符")
-        @Pattern(regexp = "^$|^[^\\p{Cntrl}]{1,50}$", message = "分组名不能含控制字符或超过 50 字符")
+        @Size(max = 100, message = "分组名不能超过 100 字符")
+        @Pattern(regexp = "^$|^[^\\p{Cntrl}]{1,100}$", message = "分组名不能含控制字符或超过 100 字符")
         private String groupName;
 
         @Schema(description = "审核状态: PENDING(待审核), APPROVED(已通过), REJECTED(已拒绝), WITHDRAW_REQUESTED(申请撤回中)")

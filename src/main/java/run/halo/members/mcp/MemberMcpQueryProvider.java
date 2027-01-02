@@ -344,11 +344,19 @@ public class MemberMcpQueryProvider extends AbstractMemberMcpToolProvider {
 
     private Mono<McpToolResult> exportMembers(List<String> memberNames, String format,
         boolean truncated) {
-        // 走单遍分片流式导出，避免先拼 8M 全文再二次取数（HALO-250）
+        // 走单遍分片流式导出，按 8M 字符上限流式累积，避免无界 join（HALO-250/072）
         var export = ("json".equalsIgnoreCase(format)
             ? memberBatchService.exportToJSONChunks(memberNames)
             : memberBatchService.exportToCSVChunks(memberNames))
-            .collect(java.util.stream.Collectors.joining());
+            .reduce(new StringBuilder(), (sb, part) -> {
+                int next = sb.length() + part.length();
+                if (next > run.halo.members.service.impl.MemberBatchServiceImpl.MAX_EXPORT_CHARS) {
+                    throw new run.halo.members.exception.PayloadTooLargeException(
+                        "导出内容超过字符上限，请缩小导出范围");
+                }
+                return sb.append(part);
+            })
+            .map(StringBuilder::toString);
         return export.map(data -> {
             var content = new java.util.LinkedHashMap<String, Object>();
             content.put("format", format);

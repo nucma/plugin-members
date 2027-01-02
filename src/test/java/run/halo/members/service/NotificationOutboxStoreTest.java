@@ -5,7 +5,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static run.halo.members.MemberConstant.ADMIN_MEMBER_SUBMIT;
 import static run.halo.members.MemberConstant.REVIEW_MEMBER_SUBMIT;
 import static run.halo.members.MemberConstant.USER_MEMBER_SUBMIT;
+import static run.halo.members.MemberConstant.USER_MEMBER_WITHDRAW_CODE;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import run.halo.app.core.extension.notification.Subscription;
 
@@ -23,6 +25,25 @@ class NotificationOutboxStoreTest {
             subscription("anonymousUser#support@nucma.cn", ADMIN_MEMBER_SUBMIT, null)));
         assertTrue(NotificationOutboxStore.isLegacyAnonymousMemberSubscription(
             subscription("anonymousUser#support@nucma.cn", "user-member-apply-code", null)));
+        assertTrue(NotificationOutboxStore.isLegacyAnonymousMemberSubscription(
+            subscription("anonymousUser#12345678@qq.com", USER_MEMBER_WITHDRAW_CODE, null)));
+        assertTrue(NotificationOutboxStore.isLegacyAnonymousMemberSubscription(
+            subscription("anonymousUser#support@nucma.cn", "admin-member-claim-profile",
+                "props.adminUsername == 'admin'")));
+    }
+
+    @Test
+    void outboxJobSerializesWithoutJavaTimeModule() throws Exception {
+        var job = new NotificationOutboxStore.OutboxJob("mail", ADMIN_MEMBER_SUBMIT,
+            "admin@example.com", "", "member-1", java.util.Map.of("memberName", "member-1"), "");
+        var mapper = new ObjectMapper();
+        String json = mapper.writeValueAsString(java.util.List.of(job));
+        var restored = mapper.readValue(json,
+            new com.fasterxml.jackson.core.type.TypeReference<
+                java.util.List<NotificationOutboxStore.OutboxJob>>() {});
+        assertTrue(restored.size() == 1);
+        assertFalse(restored.get(0).createdAt() == null);
+        assertFalse(restored.get(0).withIncreasedAttempts().attempts() == 0);
     }
 
     @Test

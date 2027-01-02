@@ -226,4 +226,16 @@ class StudentCountServiceTest {
             .containsExactly("保留学校", "已删除学校");
         assertThat(withoutTombstone.get(1).count()).isEqualTo(4000);
     }
+
+    @Test
+    void tombstoneExpiresAfterTtlAndReAddedSchoolIsNotBlocked() {
+        long expiredMillis = System.currentTimeMillis()
+            - StudentCountStore.TOMBSTONE_TTL.toMillis() - 60_000L;
+        String expiredTombstone = "同名学校|" + expiredMillis;
+        String activeTombstone = "另一学校|" + System.currentTimeMillis();
+
+        assertThat(StudentCountStore.pruneExpired(
+            java.util.Set.of(expiredTombstone, activeTombstone), Instant.now()))
+            .containsExactly(activeTombstone);
+    }
 }

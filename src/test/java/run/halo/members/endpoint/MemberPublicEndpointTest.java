@@ -58,30 +58,34 @@ class MemberPublicEndpointTest {
         assertEquals("张三", publicMember.getSpec().getDisplayName());
         assertEquals("清华大学", publicMember.getSpec().getSchool());
         assertEquals("union", publicMember.getSpec().getGroupName());
-        // 加好友链接里拼了明文 QQ 号，公开视图必须剔除（HALO-063）
-        assertNull(publicMember.getSpec().getQqFriendLink());
+        // HALO-331：QQ 号与 qlogo 头像按公开设计原样下发
+        assertEquals("12345678", publicMember.getSpec().getQq());
+        assertEquals("https://q1.qlogo.cn/g?b=qq&nk=12345678&s=640",
+            publicMember.getSpec().getAvatar());
+        assertEquals("https://wpa.qq.com/msgrd?v=3&uin=12345678",
+            publicMember.getSpec().getQqFriendLink());
 
         assertNull(publicMember.getSpec().getEmail());
-        assertNull(publicMember.getSpec().getQq());
         assertNull(publicMember.getSpec().getStatus());
         assertNull(publicMember.getSpec().getOrigin());
         assertNull(publicMember.getSpec().getPriority());
-        assertNull(publicMember.getSpec().getBackground());
+        // 背景图属于展示白名单，无邮箱/令牌时与 Finder 共用同一口径放行
+        assertEquals("https://internal.example.com/bg.png", publicMember.getSpec().getBackground());
     }
 
     @Test
-    @DisplayName("只有 QQ 号时公开视图不再拼带 QQ 的兜底链接，避免匿名接口泄漏明文号码")
-    void omitsFallbackContactLinksWithoutLeakingQq() {
+    @DisplayName("只有 QQ 号时公开视图恢复 QQ 加好友兜底链接（HALO-331）")
+    void restoresFallbackContactLinksForPublicQq() {
         MemberVo source = fullMember();
         source.getSpec().setQqFriendLink(null);
 
         var publicMember = MemberPublicEndpoint.toPublicView(source);
 
-        assertNull(publicMember.getSpec().getQq());
+        assertEquals("12345678", publicMember.getSpec().getQq());
         assertNull(publicMember.getSpec().getQqFriendLink());
-        assertEquals(Boolean.FALSE, publicMember.getContactFallback());
-        assertEquals("", publicMember.getContactMobileUrl());
-        assertEquals("", publicMember.getContactPcUrl());
+        assertEquals(Boolean.TRUE, publicMember.getContactFallback());
+        assertEquals(publicMember.getContactUrl(), publicMember.getContactMobileUrl());
+        assertNull(publicMember.getEmail());
     }
 
     @Test
@@ -145,13 +149,13 @@ class MemberPublicEndpointTest {
         assertEquals("张三", member.getSpec().getDisplayName());
         assertEquals("清华大学", member.getSpec().getSchool());
 
-        // 私有字段一个都不能漏（这正是线上匿名接口泄露过的字段）
+        // 邮箱、内部状态等私有字段一个都不能漏；QQ 与头像按公开设计放行
         assertNull(member.getSpec().getEmail());
-        assertNull(member.getSpec().getQq());
+        assertEquals("12345678", member.getSpec().getQq());
         assertNull(member.getSpec().getStatus());
         assertNull(member.getSpec().getOrigin());
         assertNull(member.getSpec().getPriority());
-        assertNull(member.getSpec().getBackground());
+        assertEquals("https://internal.example.com/bg.png", member.getSpec().getBackground());
         assertNull(member.getMetadata().getAnnotations());
     }
 

@@ -32,6 +32,9 @@ import run.halo.app.extension.ReactiveExtensionClient;
 public class StudentCountStore {
 
     public static final String NAME = "plugin-members-school-students";
+    /** 墓碑有效期：30 天后自动过期，避免同名学校合法重新加入被永久过滤（HALO-077/154/218）。 */
+    public static final Duration TOMBSTONE_TTL = Duration.ofDays(30);
+    private static final String TOMBSTONE_SEP = "|";
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
     private final ReactiveExtensionClient client;
@@ -113,7 +116,7 @@ public class StudentCountStore {
             if (node.hasNonNull("tombstones") && node.get("tombstones").isArray()) {
                 for (var item : node.get("tombstones")) {
                     if (item.isTextual() && !item.asText().isBlank()) {
-                        tombstones.add(normalize(item.asText()));
+                        tombstones.add(stampTombstone(item.asText(), Instant.now()));
                     }
                 }
             }
@@ -155,26 +158,87 @@ public class StudentCountStore {
 
     private static java.util.Set<String> normalizeDeleted(java.util.Set<String> deletedSchools) {
         var result = new java.util.HashSet<String>();
+        Instant now = Instant.now();
         if (deletedSchools != null) {
             for (String school : deletedSchools) {
                 String key = normalize(school);
                 if (!key.isEmpty()) {
-                    result.add(key);
+                    result.add(stampTombstone(key, now));
                 }
             }
         }
         return result;
     }
 
+    /** 墓碑写成「学校|创建时间毫秒」，兼容历史纯学校名（视为本次开始计时）。 */
+    private static String stampTombstone(String raw, Instant now) {
+        String school = normalize(tombstoneSchool(raw));
+        if (school.isEmpty()) {
+            return "";
+        }
+        int sep = raw == null ? -1 : raw.lastIndexOf(TOMBSTONE_SEP);
+        if (sep > 0) {
+            String suffix = raw.substring(sep + 1);
+            try {
+                long millis = Long.parseLong(suffix);
+                if (millis > 0) {
+                    return school + TOMBSTONE_SEP + millis;
+                }
+            } catch (NumberFormatException ignored) {
+                // 学校名本身含 |，按普通名字带当前时间戳处理
+            }
+        }
+        return school + TOMBSTONE_SEP + now.toEpochMilli();
+    }
+
+    private static String tombstoneSchool(String raw) {
+        if (raw == null) {
+            return "";
+        }
+        int sep = raw.lastIndexOf(TOMBSTONE_SEP);
+        if (sep > 0) {
+            try {
+                Long.parseLong(raw.substring(sep + 1));
+                return normalize(raw.substring(0, sep));
+            } catch (NumberFormatException ignored) {
+                // 非时间戳后缀，整个字符串都是学校名
+            }
+        }
+        return normalize(raw);
+    }
+
+    private static boolean tombstoneExpired(String raw, Instant now) {
+        if (raw == null) {
+            return true;
+        }
+        int sep = raw.lastIndexOf(TOMBSTONE_SEP);
+        if (sep <= 0) {
+            return false;
+        }
+        try {
+            long millis = Long.parseLong(raw.substring(sep + 1));
+            return now.isAfter(Instant.ofEpochMilli(millis).plus(TOMBSTONE_TTL));
+        } catch (NumberFormatException ignored) {
+            return false;
+        }
+    }
+
     private Mono<Snapshot> saveAttempt(List<Entry> entries, long previousTotal,
                                        String computedAt, java.util.Set<String> deletedSchools,
                                        int attempt) {
         final String stamp = computedAt == null ? "" : computedAt;
+        Instant now = Instant.now();
         return client.fetch(ConfigMap.class, NAME)
             .flatMap(existing -> {
                 var current = parse(existing.getData() == null
                     ? "" : existing.getData().getOrDefault("snapshot", ""));
-                var tombstones = unionTombstones(deletedSchools, current.tombstones());
+                var tombstones = pruneExpired(unionTombstones(deletedSchools, current.tombstones(), now),
+                    now);
+                // 正常保存时本次显式带来的学校即「重新加入」，清除其墓碑（HALO-077/154/218）；
+                // 冲突重试（attempt>0）不作清除，避免并发删除被复活。
+                if (attempt == 0) {
+                    tombstones = clearReAdded(entries, deletedSchools, tombstones);
+                }
                 var kept = withoutTombstones(entries, tombstones);
                 var replaced = new Snapshot(List.copyOf(kept), sumOf(kept),
                     previousTotal, stamp, List.copyOf(tombstones));
@@ -182,9 +246,10 @@ public class StudentCountStore {
                 return client.update(existing).thenReturn(replaced);
             })
             .switchIfEmpty(Mono.defer(() -> {
-                var kept = withoutTombstones(entries, deletedSchools);
+                var tombstones = pruneExpired(deletedSchools, now);
+                var kept = withoutTombstones(entries, tombstones);
                 var merged = new Snapshot(List.copyOf(kept), sumOf(kept), previousTotal, stamp,
-                    List.copyOf(deletedSchools));
+                    List.copyOf(tombstones));
                 var cm = new ConfigMap();
                 var metadata = new Metadata();
                 metadata.setName(NAME);
@@ -197,7 +262,9 @@ public class StudentCountStore {
                     .then(client.fetch(ConfigMap.class, NAME)
                         .map(cm -> parse(cm.getData() == null ? "" : cm.getData().getOrDefault("snapshot", "")))
                         .flatMap(latest -> {
-                            var tombstones = unionTombstones(deletedSchools, latest.tombstones());
+                            var tombstones = pruneExpired(
+                                unionTombstones(deletedSchools, latest.tombstones(), Instant.now()),
+                                Instant.now());
                             var merged = mergeBySchool(entries, latest.entries(), tombstones);
                             // previousTotal 取远端值，避免用本地过期值覆盖动画基准（HALO-218）
                             long previous = latest.previousTotal() > 0
@@ -208,14 +275,19 @@ public class StudentCountStore {
     }
 
     private static java.util.Set<String> unionTombstones(java.util.Set<String> deleted,
-                                                          List<String> stored) {
+                                                          List<String> stored, Instant now) {
         var result = new java.util.HashSet<String>();
         if (deleted != null) {
-            result.addAll(deleted);
+            for (String school : deleted) {
+                String key = stampTombstone(school, now);
+                if (!key.isEmpty()) {
+                    result.add(key);
+                }
+            }
         }
         if (stored != null) {
             for (String school : stored) {
-                String key = normalize(school);
+                String key = stampTombstone(school, now);
                 if (!key.isEmpty()) {
                     result.add(key);
                 }
@@ -224,11 +296,53 @@ public class StudentCountStore {
         return result;
     }
 
+    static java.util.Set<String> pruneExpired(java.util.Set<String> tombstones, Instant now) {
+        var result = new java.util.HashSet<String>();
+        for (String tombstone : tombstones) {
+            if (!tombstoneExpired(tombstone, now)) {
+                result.add(tombstone);
+            }
+        }
+        return result;
+    }
+
+    private static java.util.Set<String> clearReAdded(List<Entry> entries,
+                                                       java.util.Set<String> deletedSchools,
+                                                       java.util.Set<String> tombstones) {
+        var active = new java.util.HashSet<String>();
+        if (entries != null) {
+            for (Entry entry : entries) {
+                if (entry != null && entry.school() != null) {
+                    active.add(normalize(entry.school()));
+                }
+            }
+        }
+        var removed = new java.util.HashSet<String>();
+        if (deletedSchools != null) {
+            for (String school : deletedSchools) {
+                removed.add(tombstoneSchool(school));
+            }
+        }
+        var kept = new java.util.HashSet<String>();
+        for (String tombstone : tombstones) {
+            String school = tombstoneSchool(tombstone);
+            if (active.contains(school) && !removed.contains(school)) {
+                continue;
+            }
+            kept.add(tombstone);
+        }
+        return kept;
+    }
+
     private static List<Entry> withoutTombstones(List<Entry> entries,
                                                  java.util.Set<String> tombstones) {
+        var schools = new java.util.HashSet<String>();
+        for (String tombstone : tombstones) {
+            schools.add(tombstoneSchool(tombstone));
+        }
         return entries.stream()
             .filter(entry -> entry == null || entry.school() == null
-                || !tombstones.contains(normalize(entry.school())))
+                || !schools.contains(normalize(entry.school())))
             .toList();
     }
 
@@ -246,7 +360,10 @@ public class StudentCountStore {
         var tombstones = new java.util.HashSet<String>();
         if (deletedSchools != null) {
             for (String school : deletedSchools) {
-                tombstones.add(normalize(school));
+                String key = tombstoneSchool(school);
+                if (!key.isEmpty()) {
+                    tombstones.add(key);
+                }
             }
         }
         var merged = new LinkedHashMap<String, Entry>();

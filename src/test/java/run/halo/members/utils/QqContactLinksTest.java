@@ -118,13 +118,16 @@ class QqContactLinksTest {
 
         var vo = MemberVo.from(member);
         var pub = vo.publicView();
-        assertThat(pub.getSpec().getQq()).isNull();
+        // HALO-331：QQ 号按公开设计原样下发，qlogo 头像与兜底加好友链接一并恢复
+        assertThat(pub.getSpec().getQq()).isEqualTo("123456789");
         assertThat(pub.getSpec().getEmail()).isNull();
-        assertThat(pub.getSpec().getQqFriendLink()).isNull();
-        assertThat(pub.getSpec().getAvatar()).isNull();
+        assertThat(pub.getSpec().getQqFriendLink()).isEqualTo("https://qm.qq.com/q/123456789");
+        assertThat(pub.getSpec().getAvatar())
+            .isEqualTo("https://q1.qlogo.cn/g?b=qq&nk=123456789&s=160");
+        assertThat(pub.getAvatar()).isEqualTo("https://q1.qlogo.cn/g?b=qq&nk=123456789&s=160");
         assertThat(pub.getEmail()).isNull();
         assertThat(pub.getMetadata().getAnnotations()).isEmpty();
-        assertThat(String.valueOf(pub.getContactUrl())).doesNotContain("123456789");
+        assertThat(String.valueOf(pub.getContactUrl())).contains("123456789");
 
         var view = vo.redactedForView();
         assertThat(view.getSpec().getQq()).isNull();

@@ -50,6 +50,12 @@ public class OfficialApplyBypassAuditStore {
     public void unregister() {
         closed = true;
         OfficialApplyBypass.setAuditSink(null);
+        // 停用前排空尚未落库的审计 pending，不丢爆破记录（HALO-073）
+        try {
+            drain();
+        } catch (Exception error) {
+            log.warn("官方直通密码审计停用排空失败: {}", error.toString());
+        }
         writer.dispose();
     }
 
@@ -67,7 +73,17 @@ public class OfficialApplyBypassAuditStore {
         }
         pending.add(event);
         while (pending.size() > MAX_PENDING) {
-            pending.poll();
+            // 队列满时优先淘汰普通失败事件，SUCCESS/锁定等关键审计不可被爆破挤掉（HALO-339）
+            String evicted = pending.stream()
+                .filter(line -> !line.contains("action=SUCCESS"))
+                .findFirst()
+                .orElse(null);
+            if (evicted == null) {
+                evicted = pending.peek();
+            }
+            if (evicted == null || !pending.remove(evicted)) {
+                break;
+            }
         }
         try {
             writer.schedule(this::drain);

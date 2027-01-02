@@ -90,17 +90,23 @@ public class MemberQueryService {
     }
 
     private static org.springframework.data.domain.Sort indexSort(String sort) {
+        // 次级键固定 metadata.name：排序值相同时保证全序，跨页不漂移（HALO-069）
+        var tieBreaker = org.springframework.data.domain.Sort.Order.asc("metadata.name");
         return switch (sort) {
             case "createdTime-asc" -> org.springframework.data.domain.Sort.by(
-                org.springframework.data.domain.Sort.Order.asc("metadata.creationTimestamp"));
+                org.springframework.data.domain.Sort.Order.asc("metadata.creationTimestamp"),
+                tieBreaker);
             case "name-asc" -> org.springframework.data.domain.Sort.by(
-                org.springframework.data.domain.Sort.Order.asc("spec.displayName"));
+                org.springframework.data.domain.Sort.Order.asc("spec.displayName"), tieBreaker);
             case "name-desc" -> org.springframework.data.domain.Sort.by(
-                org.springframework.data.domain.Sort.Order.desc("spec.displayName"));
+                org.springframework.data.domain.Sort.Order.desc("spec.displayName"), tieBreaker);
             case "sortOrder-asc" -> org.springframework.data.domain.Sort.by(
-                org.springframework.data.domain.Sort.Order.asc("spec.sortOrder"));
+                org.springframework.data.domain.Sort.Order.asc("spec.sortOrder"),
+                org.springframework.data.domain.Sort.Order.asc("metadata.creationTimestamp"),
+                tieBreaker);
             default -> org.springframework.data.domain.Sort.by(
-                org.springframework.data.domain.Sort.Order.desc("metadata.creationTimestamp"));
+                org.springframework.data.domain.Sort.Order.desc("metadata.creationTimestamp"),
+                tieBreaker);
         };
     }
 
@@ -119,6 +125,11 @@ public class MemberQueryService {
         // 分页用 long 计算偏移，避免大页码溢出。
         Comparator<MemberVo> order = comparator(normalizedQuery.sort());
         long endExclusive = (long) normalizedQuery.page() * normalizedQuery.size();
+        if (endExclusive > MAX_SIZE) {
+            // 深页超出 Top-K 有界窗口时明确报 400，不再静默返回空页（HALO-069）
+            return Mono.error(new IllegalArgumentException(
+                "关键词检索深页超出上限，请缩小页码或改用无关键词分页"));
+        }
         int keep = (int) Math.min(MAX_SIZE, Math.max(0, endExclusive));
         return Mono.fromSupplier(() -> new TopK(order, keep))
             .flatMap(initial -> filtered.map(MemberVo::from)

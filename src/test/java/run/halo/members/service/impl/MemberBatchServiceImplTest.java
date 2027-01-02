@@ -344,15 +344,16 @@ class MemberBatchServiceImplTest {
     }
 
     @Test
-    @DisplayName("分组名既不是资源名也不是显示名时保留原值，不静默改掉")
-    void unknownGroupIsKeptAsIs() {
+    @DisplayName("分组名既不是资源名也不是显示名时逐行拒绝，不落伪分组（HALO-079）")
+    void unknownGroupIsRejected() {
         var csv = CSV_HEADER + "\n"
             + "甲同学,甲@test.local,,50002,查无此组,\n";
         var result = service.batchImportFromCSV(csv, null).block();
 
         assertThat(result).isNotNull();
-        assertThat(result.success()).isEqualTo(1);
-        assertThat(captureCreated().get(0).getSpec().getGroupName()).isEqualTo("查无此组");
+        assertThat(result.success()).isZero();
+        assertThat(result.failed()).isEqualTo(1);
+        assertThat(result.failedMembers()).isNotEmpty();
     }
 
     @Test

@@ -84,11 +84,12 @@ class MemberVoTest {
     }
 
     @Test
-    @DisplayName("公开视图剔除含明文 QQ 的 background 与待审注解，白名单不放行 claim-profile-pending")
-    void publicViewStripsQqAndPendingProfileAnnotations() {
+    @DisplayName("公开视图保留公开 QQ 与 qlogo 头像，剔除含邮箱/令牌的 background 与待审注解")
+    void publicViewStripsPiiAndPendingProfileAnnotations() {
         var member = member("m5", "2024-03-01T10:00:00Z");
         member.getSpec().setQq("12345678");
-        member.getSpec().setBackground("备注联系人 12345678");
+        member.getSpec().setAvatar("https://q1.qlogo.cn/g?b=qq&nk=12345678&s=160");
+        member.getSpec().setBackground("邮箱 contact@example.com");
         member.getMetadata().setAnnotations(new java.util.HashMap<>(java.util.Map.of(
             "member.plugin.halo.run/claim-profile-pending",
             "{\"displayName\":\"李四\"}",
@@ -96,7 +97,11 @@ class MemberVoTest {
 
         var publicView = MemberVo.from(member).publicView();
         assertThat(publicView.getSpec().getBackground()).isNull();
-        assertThat(publicView.getSpec().getQq()).isNull();
+        assertThat(publicView.getSpec().getQq()).isEqualTo("12345678");
+        assertThat(publicView.getSpec().getAvatar())
+            .isEqualTo("https://q1.qlogo.cn/g?b=qq&nk=12345678&s=160");
+        assertThat(publicView.getAvatar())
+            .isEqualTo("https://q1.qlogo.cn/g?b=qq&nk=12345678&s=160");
         assertThat(publicView.getMetadata().getAnnotations()).isEmpty();
         assertThat(MemberVo.from(member).getMetadata().getAnnotations())
             .doesNotContainKey("member.plugin.halo.run/claim-profile-pending")
@@ -104,7 +109,7 @@ class MemberVoTest {
     }
 
     @Test
-    @DisplayName("Finder 公开视图白名单剔除 remark/description/website/origin 与其中的 QQ/邮箱")
+    @DisplayName("Finder 公开视图白名单剔除 remark/description/website/origin 与其中的邮箱，保留公开 QQ/兜底链接")
     void publicViewWhitelistsOnlyDisplayFields() {
         var member = member("m6", "2024-03-01T10:00:00Z");
         member.getSpec().setQq("12345678");
@@ -125,12 +130,32 @@ class MemberVoTest {
         assertThat(spec.getOrigin()).isNull();
         assertThat(spec.getStatus()).isNull();
         assertThat(spec.getEmail()).isNull();
-        assertThat(spec.getQq()).isNull();
+        assertThat(spec.getQq()).isEqualTo("12345678");
         assertThat(spec.getBackground()).isNull();
         assertThat(spec.getDisplayName()).isEqualTo("张三");
         assertThat(spec.getSchool()).isEqualTo("示范大学");
-        assertThat(publicView.getContactUrl()).isNullOrEmpty();
-        assertThat(publicView.getContactPcUrl()).isNullOrEmpty();
+        assertThat(publicView.getAvatar())
+            .isEqualTo("https://q1.qlogo.cn/g?b=qq&nk=12345678&s=640");
+        assertThat(publicView.getContactFallback()).isTrue();
+    }
+
+    @Test
+    @DisplayName("公开视图自由文本夹带邮箱或令牌时剔除，但允许公开 QQ")
+    void publicViewStripsEmailAndTokenInFreeText() {
+        var member = member("m7", "2024-03-01T10:00:00Z");
+        member.getSpec().setQq("12345678");
+        member.getSpec().setDisplayName("张三 12345678");
+        member.getSpec().setSchoolAlias("邮箱 a@b.com");
+        member.getSpec().setGroupName("token=abcdefghijklmnopqrstuvwxyz012345");
+        member.getSpec().setBadgeStyle("gold");
+        member.getSpec().setVerifiedStyle("classic");
+
+        var spec = MemberVo.from(member).publicView().getSpec();
+        assertThat(spec.getDisplayName()).isEqualTo("张三 12345678");
+        assertThat(spec.getSchoolAlias()).isNull();
+        assertThat(spec.getGroupName()).isNull();
+        assertThat(spec.getBadgeStyle()).isEqualTo("gold");
+        assertThat(spec.getVerifiedStyle()).isEqualTo("classic");
     }
 
     private static Member member(String name, String joinedAt) {
