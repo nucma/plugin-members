@@ -168,9 +168,9 @@ public class MemberPublicEndpoint implements CustomEndpoint {
     }
 
     /**
-     * 匿名可读的成员视图：与 Finder 共用 {@link MemberVo#publicView()} 白名单，
-     * 去掉邮箱、认领令牌、审核状态与内部标注；QQ 号、qlogo 头像及兜底加好友链接
-     * 按公开设计原样下发（HALO-331）。
+     * 匿名可读的成员视图：与 Finder 共用 {@link MemberVo#publicView()} 脱敏前口径，
+     * 仅去掉邮箱与认领/审核令牌等注解，展示字段（含 QQ 号、qlogo 头像、兜底加好友链接、
+     * remark/description/website/background）原样下发。
      */
     static ListResult<MemberVo> toPublicView(ListResult<MemberVo> source) {
         List<MemberVo> items = source.getItems().stream()
@@ -192,8 +192,8 @@ public class MemberPublicEndpoint implements CustomEndpoint {
     }
 
     /**
-     * 公开分组视图：成员一律走 {@link #toPublicView(MemberVo)} 白名单，
-     * 不让邮箱、认领令牌、审核状态通过分组接口漏给匿名访客。
+     * 公开分组视图：成员一律走 {@link #toPublicView(MemberVo)}，
+     * 不让邮箱与认领令牌等注解通过分组接口漏给匿名访客。
      */
     static MemberGroupVo toPublicGroup(MemberGroupVo source) {
         List<MemberVo> members = source.getMembers() == null

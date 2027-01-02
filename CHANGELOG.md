@@ -1,5 +1,11 @@
 # 更新日志
 
+## 0.0.118 · 2027-01-02（联盟成员列表恢复脱敏前方案）
+
+*影响面：公开成员列表/分组接口与 Finder 公开视图字段恢复为脱敏前口径；仅邮箱、认领/审核令牌等注解仍不对外。*
+- 【高】公开视图不再按白名单裁剪：恢复 `remark`、`description`、`website`、`origin`、`status`、`background` 等原 spec 展示字段（主题成员页工作证背面「档案简介」重新显示），同时保留 0.0.116 的用户口径更正——`spec.qq`、qlogo 头像、QQ 兜底加好友链接原样公开；邮箱字段与注解（含认领令牌摘要）继续置空。
+- 【验证】`./gradlew test build` 302 项全绿（`MemberVoTest`/`MemberPublicEndpointTest` 断言同步为脱敏前口径）；生产升级后公开接口实测返回 remark/description/background 且无 email/annotations。
+
 ## 0.0.117 · 2027-01-02（HALO-056 生产启动 NoSuchMethodError 修复）
 
 *影响面：仅修复成员插件在生产 Halo 2.28.2（reactor-netty 1.4.0）启动失败；无功能与数据变更。*
