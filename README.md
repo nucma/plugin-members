@@ -2,7 +2,7 @@
 
 > 为 Halo 提供成员分组、公示与访客自助申请，包含审核、撤回、通知、限流和主题集成能力。
 
-当前版本 **0.0.118**（Halo `>=2.27.0`）。清单 `metadata.name: PluginMembers` 为历史大写名，改名会破坏现网数据与接口路径，明确不改名。自 0.0.109 起的行为变更：IP 归属地第三方查询默认关闭（IPv6 可能为空）；SMTP 强制 STARTTLS required（不支持的邮件服务将发信失败）；公开接口自 0.0.118 起按脱敏前口径输出成员列表字段（含 QQ 号、qlogo 头像、兜底加好友链接、remark/description/website/background 等展示字段，仅邮箱与令牌注解不对外）；认领/撤回图形码新增 `purpose` 参数，建议搭配 `theme-nucma 0.2.66+`；0.0.115 启动时一次性清理历史匿名成员通知订阅（HALO-244）。详见 [CHANGELOG.md](CHANGELOG.md)。
+当前版本 **0.0.119**（Halo `>=2.27.0`）。清单 `metadata.name: PluginMembers` 为历史大写名，改名会破坏现网数据与接口路径，明确不改名。自 0.0.109 起的行为变更：IP 归属地第三方查询默认关闭（IPv6 可能为空）；SMTP 强制 STARTTLS required（不支持的邮件服务将发信失败）；0.0.119 起 C 端前台与配套后台设置恢复为 cqxql（0.0.106）口径：公开接口、Finder 与插件默认成员页按 cqxql 输出展示字段（含 QQ 号、qlogo 头像、兜底加好友链接、remark/description/website/background 等），认领管理返回明文认领令牌/链接并可重新复制，图形码接口忽略 `purpose` 参数（认领/撤回不校验用途，兼容 `theme-nucma 0.2.66+` 的 `?purpose=` 调用），官方直通口令为 4–24 位明文；后台设置同步回退（移除 `mailBrand*`、`trustedProxyCidrs`、`ipRegionRemoteLookup`，`enableSubmitCaptcha` 回到 security 组），邮件模板品牌变量留空时按站点域名兜底且不显示 Logo；0.0.107–0.0.118 的后端加固（MCP、通知 outbox、限流、校验、定时任务等）保留。0.0.115 启动时一次性清理历史匿名成员通知订阅（HALO-244）。详见 [CHANGELOG.md](CHANGELOG.md)。
 
 成员管理适合高校联盟、社团、协会、校友组织和项目团队。它将成员资料、分组、公开展示和申请审核放在同一套 Halo 插件中，同时向主题公开 Finder 与申请 Widget，主题只需负责页面展示。
 

@@ -39,15 +39,6 @@ public final class EmailUtils {
         return value + "@qq.com";
     }
 
-    /** QQ 号日志脱敏：保留首尾各 2 位，中间固定星号（HALO-085）。 */
-    public static String maskQq(String qq) {
-        String value = StringUtils.trimToEmpty(qq);
-        if (value.length() <= 4) {
-            return value.isEmpty() ? "" : "***";
-        }
-        return value.substring(0, 2) + "***" + value.substring(value.length() - 2);
-    }
-
     public static String mask(String email) {
         String normalized = normalize(email);
         int at = normalized.indexOf('@');
@@ -56,24 +47,11 @@ public final class EmailUtils {
         }
         String local = normalized.substring(0, at);
         String domain = normalized.substring(at + 1);
-        // 本地部分只留首字符、域名只留顶级域：保留「是哪个邮箱服务」的线索，
-        // 但不再泄露前缀与完整域名，避免被用来猜测/枚举成员邮箱
-        String maskedLocal = local.charAt(0) + "***";
-        String[] labels = domain.split("\\.");
-        String maskedDomain;
-        if (labels.length < 2) {
-            maskedDomain = domain.isEmpty() ? "" : "***";
-        } else {
-            var builder = new StringBuilder();
-            for (int index = 0; index < labels.length - 1; index++) {
-                if (index > 0) {
-                    builder.append('.');
-                }
-                builder.append("***");
-            }
-            builder.append('.').append(labels[labels.length - 1]);
-            maskedDomain = builder.toString();
-        }
-        return maskedLocal + "@" + maskedDomain;
+        // 域名原样保留：这段文字直接展示给用户，用来指认「该去哪个信箱查验证码」，
+        // 打成 20***@qq***.com 等于什么都没说
+        String maskedLocal = local.length() <= 2
+            ? local.charAt(0) + "***"
+            : local.substring(0, 2) + "***";
+        return maskedLocal + "@" + domain;
     }
 }

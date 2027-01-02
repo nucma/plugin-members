@@ -79,7 +79,7 @@ public class MemberFinderImpl implements MemberFinder {
         ListResult<MemberGroupVo> cached = cachedListResult(cacheKey);
         if (cached != null) {
             log.debug("从缓存获取已审核成员列表");
-            return Mono.just(sanitizeGroupResult(cached));
+            return Mono.just(cached);
         }
         
         // 批量查询所有数据，避免N+1问题
@@ -146,12 +146,11 @@ public class MemberFinderImpl implements MemberFinder {
             
             ListResult<MemberGroupVo> result = new ListResult<>(visibleGroups);
             
-            // 缓存结果，同时用原始 spec 记下「缓存里这些成员长什么样」
-            rememberVisibleState(allMembers);
+            // 缓存结果，同时记下「缓存里这些成员长什么样」
+            rememberVisibleState(visibleGroups);
             cacheService.put(cacheKey, result, CACHE_TTL_MEMBERS);
-
-            // 所有返回给模板/匿名接口的成员一律走脱敏视图（HALO-063/069）
-            return sanitizeGroupResult(result);
+            
+            return result;
         })
         .doOnSuccess(result -> log.debug("已审核成员列表查询完成，分组数: {}", result.getItems().size()))
         .doOnError(error -> log.error("查询已审核成员列表失败", error));
@@ -197,7 +196,7 @@ public class MemberFinderImpl implements MemberFinder {
         List<MemberGroupVo> cached = cachedList(cacheKey);
         if (cached != null) {
             log.debug("从缓存获取所有分组");
-            return Flux.fromIterable(cached).map(group -> group.toBuilder().build());
+            return Flux.fromIterable(cached);
         }
         
         return client.listAll(MemberGroup.class, new run.halo.app.extension.ListOptions(),
@@ -221,25 +220,10 @@ public class MemberFinderImpl implements MemberFinder {
      * 获取所有已审核成员（批量查询）
      */
     private Mono<List<MemberVo>> getAllApprovedMembers() {
-        // 状态下推到索引（MemberPlugin 已注册 spec.status），索引不可用时回退全表过滤
-        var options = run.halo.app.extension.ListOptions.builder()
-            .andQuery(run.halo.app.extension.index.query.Queries.equal(
-                "spec.status", "APPROVED"))
-            .build();
-        return client.listAll(Member.class, options,
+        return client.listAll(Member.class, new run.halo.app.extension.ListOptions(),
                 run.halo.app.extension.ExtensionUtil.defaultSort())
-            .onErrorResume(error -> {
-                log.warn("已审核成员索引查询失败，回退全表过滤", error);
-                return client.listAll(Member.class,
-                    new run.halo.app.extension.ListOptions(),
-                    run.halo.app.extension.ExtensionUtil.defaultSort());
-            })
             .filter(member -> member.getSpec() != null
                 && "APPROVED".equals(member.getSpec().getStatus()))
-            // 索引查询中途报错时 onErrorResume 会重新订阅全表，已经发出的条目会被再发一遍，
-            // 这里按资源名去重，保证回退场景下结果不重复
-            .distinct(member -> member.getMetadata() != null
-                ? member.getMetadata().getName() : member)
             .map(MemberVo::from)
             .collectList();
     }
@@ -462,29 +446,9 @@ public class MemberFinderImpl implements MemberFinder {
      * 调用方只要就地 {@code set} 一笔，缓存内容就被悄悄改掉了。
      */
     private List<MemberVo> paginate(List<MemberVo> members, int page, int size) {
-        // long 计算防 (page-1)*size 溢出成负数
-        long offset = (long) (page - 1) * size;
-        int fromIndex = (int) Math.min(Math.max(offset, 0L), members.size());
-        int toIndex = (int) Math.min((long) fromIndex + size, members.size());
-        if (fromIndex >= toIndex) {
-            return List.of();
-        }
-        // 返回独立脱敏副本：调用方就地修改元素不会写穿到缓存，模板也拿不到邮箱/QQ/认领令牌
-        return members.subList(fromIndex, toIndex).stream()
-            .map(member -> member.copy().publicView())
-            .toList();
-    }
-
-    private static ListResult<MemberGroupVo> sanitizeGroupResult(ListResult<MemberGroupVo> cached) {
-        List<MemberGroupVo> copies = cached.getItems().stream()
-            .map(group -> group.toBuilder()
-                .members(group.getMembers() == null ? List.of()
-                    : group.getMembers().stream()
-                        .map(member -> member.copy().publicView())
-                        .collect(Collectors.toCollection(ArrayList::new)))
-                .build())
-            .collect(Collectors.toCollection(ArrayList::new));
-        return new ListResult<>(copies);
+        int fromIndex = Math.min((page - 1) * size, members.size());
+        int toIndex = Math.min(fromIndex + size, members.size());
+        return List.copyOf(members.subList(fromIndex, toIndex));
     }
 
     @SuppressWarnings("unchecked")

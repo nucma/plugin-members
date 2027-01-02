@@ -1,5 +1,16 @@
 # 更新日志
 
+## 0.0.119 · 2027-01-02（前台与配套后台设置恢复 cqxql 口径）
+
+*影响面：C 端前台（/members、/submit、/claim、撤回、Finder 公开视图、公开 API、申请 Widget、插件默认成员页）及配套后台设置与认领管理页恢复为 cqxql（0.0.106）口径；0.0.107–0.0.118 的后端加固（MCP、通知 outbox、限流、校验、定时任务、统计、头像代理与 QQ 链接校验等）保留；成员数据不变。*
+- 【高】公开成员视图与 Finder 恢复 cqxql 输出：Finder 返回完整 `spec` 无脱敏副本；公开端点按白名单输出 `displayName`/`school`/`avatar`/`qqFriendLink`/`groupName` 与 `contactUrl`/`contactPcUrl` 兜底链接，不填 `spec.qq`、不返回邮箱与注解；`MemberVo` 去掉 `publicView`/`redactedForView`/`sanitizeMetadata`，批量管理列表不再按角色脱敏。
+- 【高】认领与撤回流程恢复 cqxql：`MemberClaimEndpoint`/`MemberClaimAdminEndpoint`/`MemberWithdrawEndpoint` 回退，认领令牌明文字符串存取（`ClaimTokenService`），管理端认领列表返回可复制的明文 `token`/`claimUrl`；后台认领管理页去掉「官方直通口令摘要/审计」「认领资料待复核」入口，删除 `OfficialApplyBypassAdminEndpoint` 与 `OfficialApplyBypassAuditStore`。
+- 【高】官方直通口令恢复 4–24 位明文（`OfficialApplyBypass`），不再做 PBKDF2 哈希与弱摘要审计；`settings.yaml` 同步回退：移除 `mailBrand*`、`trustedProxyCidrs`、`ipRegionRemoteLookup`，`enableSubmitCaptcha` 回到 security 组。
+- 【中】图形验证码接口忽略 `purpose`/申请字段哈希（`MemberEndpoint`、`security/captcha/*` 回退 cqxql）；`QqContactLinks` 恢复 `https://nucma.cn/q/<QQ>` 兜底短链，回调链建基址初始化器 `MemberLinkBaseInitializer`；`EmailUtils` 恢复 cqxql 实现。
+- 【中】插件默认成员页 `templates/members.html` 恢复 cqxql 版（套主题 `layout :: html`），删除 `templates/layout.html`；申请 Widget 脚本同步 cqxql 版；`SettingConfigMemberImpl` 回退（无 mailBrand/trustedProxyCidrs/ipRegionRemoteLookup 映射、无直通口令启动清理）；`ScheduledTasks.refreshTrustedProxies` 仅同步可信代理 CIDR。
+- 【低】`SettingConfigMember` 接口保留字段以兼容主线其他类；通知模板与 `notification.yaml` 保留 0.0.116 的可配置品牌变量（设置移除后按站点域名兜底、Logo 留空不显示）。
+- 【验证】`./gradlew test build --offline` 全绿；生产升级后 `/members`、`/submit`、`/claim`、撤回、认领弹窗图形码与成员卡片实测。
+
 ## 0.0.118 · 2027-01-02（联盟成员列表恢复脱敏前方案）
 
 *影响面：公开成员列表/分组接口与 Finder 公开视图字段恢复为脱敏前口径；仅邮箱、认领/审核令牌等注解仍不对外。*

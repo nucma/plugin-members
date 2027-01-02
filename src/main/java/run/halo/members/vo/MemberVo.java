@@ -8,7 +8,6 @@ import java.time.format.DateTimeParseException;
 import lombok.Builder;
 import lombok.Data;
 import lombok.extern.slf4j.Slf4j;
-import run.halo.app.extension.Metadata;
 import run.halo.app.extension.MetadataOperator;
 import run.halo.members.Member;
 import run.halo.members.utils.AvatarUtils;
@@ -78,7 +77,7 @@ public class MemberVo {
         String qqFriendLink = spec == null ? null : spec.getQqFriendLink();
         String qq = spec == null ? null : spec.getQq();
         return MemberVo.builder()
-            .metadata(sanitizeMetadata(member.getMetadata()))
+            .metadata(member.getMetadata())
             .spec(spec)
             .joinedAtTs(resolveJoinedAt(member))
             .email(spec == null ? "" : EmailUtils.resolveEmail(spec.getEmail(), spec.getQq()))
@@ -88,136 +87,6 @@ public class MemberVo {
             .contactPcUrl(QqContactLinks.pcUrl(qqFriendLink, qq))
             .contactFallback(QqContactLinks.isFallback(qqFriendLink, qq))
             .build();
-    }
-
-    /**
-     * 返回一份独立副本（含 metadata 与 spec 的拷贝）：调用方（主题模板/后台）拿到后可随意
-     * 修改，不会写穿到 Finder 缓存里的共享实例。
-     */
-    public MemberVo copy() {
-        return MemberVo.builder()
-            .metadata(sanitizeMetadata(metadata))
-            .spec(copySpec(spec))
-            .joinedAtTs(joinedAtTs)
-            .email(email)
-            .avatar(avatar)
-            .contactUrl(contactUrl)
-            .contactMobileUrl(contactMobileUrl)
-            .contactPcUrl(contactPcUrl)
-            .contactFallback(contactFallback)
-            .build();
-    }
-
-    /**
-     * 面向主题模板与匿名接口的展示视图（公开成员列表口径）：
-     *
-     * <p>按站长要求恢复为「脱敏之前」的结构：保留原始 spec 的全部展示字段
-     * （remark/description/website/origin/status/background 与 QQ 号、qlogo 头像、
-     * 好友链接、QQ 兜底链接均原样下发），仅屏蔽邮箱、认领/审核令牌等注解与凭据。
-     * 主题成员页工作证背面的档案简介依赖 remark/description，白名单裁剪会导致简介消失。</p>
-     */
-    public MemberVo publicView() {
-        var source = copySpec(spec);
-        String qq = source == null ? null : source.getQq();
-        String qqFriendLink = source == null ? null : source.getQqFriendLink();
-        String avatarUrl = source == null ? null : source.getAvatar();
-        if (source != null) {
-            // 公开视图从不返回邮箱字段（与脱敏前一致）
-            source.setEmail(null);
-        }
-        Metadata metadata = new Metadata();
-        MetadataOperator fromMetadata = sanitizeMetadata(this.metadata);
-        if (fromMetadata != null) {
-            metadata.setName(fromMetadata.getName());
-            metadata.setVersion(fromMetadata.getVersion());
-            metadata.setCreationTimestamp(fromMetadata.getCreationTimestamp());
-            metadata.setDeletionTimestamp(fromMetadata.getDeletionTimestamp());
-            if (fromMetadata.getLabels() != null) {
-                metadata.setLabels(new java.util.HashMap<>(fromMetadata.getLabels()));
-            }
-        }
-        // 显式空注解：保证认领令牌摘要等任何注解都不会随视图外泄
-        metadata.setAnnotations(new java.util.HashMap<>());
-        String topAvatar = avatarUrl != null && !avatarUrl.isBlank()
-            ? avatarUrl
-            : AvatarUtils.defaultQqAvatar(qq);
-        return MemberVo.builder()
-            .metadata(metadata)
-            .spec(source)
-            .joinedAtTs(joinedAtTs)
-            .email(null)
-            .avatar(topAvatar == null ? "" : topAvatar)
-            .contactUrl(QqContactLinks.mobileUrl(qqFriendLink, qq))
-            .contactMobileUrl(QqContactLinks.mobileUrl(qqFriendLink, qq))
-            .contactPcUrl(QqContactLinks.pcUrl(qqFriendLink, qq))
-            .contactFallback(QqContactLinks.isFallback(qqFriendLink, qq))
-            .build();
-    }
-
-    /**
-     * 面向「成员查看」只读角色的裁剪 DTO（HALO-049）：
-     * 保留后台只读列表需要的名称/学校/状态/分组/时间，去掉邮箱、QQ、好友链接、
-     * 头像与全部 annotations（含认领令牌摘要等敏感注解）。
-     */
-    public MemberVo redactedForView() {
-        var visible = publicView();
-        var redactedSpec = copySpec(visible.getSpec());
-        if (redactedSpec != null) {
-            redactedSpec.setQq(null);
-            redactedSpec.setQqFriendLink(null);
-            redactedSpec.setAvatar(null);
-        }
-        return MemberVo.builder()
-            .metadata(visible.getMetadata())
-            .spec(redactedSpec)
-            .joinedAtTs(visible.getJoinedAtTs())
-            .build();
-    }
-
-    /** 允许透出到 DTO 的非敏感注解白名单；其余（含 claim-token 摘要与任意自定义注解）一律剔除。 */
-    private static final java.util.Set<String> SAFE_ANNOTATIONS = java.util.Set.of(
-        "member.plugin.halo.run/review-action",
-        "member.plugin.halo.run/review-description",
-        "member.plugin.halo.run/offline-at",
-        "member.plugin.halo.run/offline-reason",
-        "member.plugin.halo.run/offline-source");
-    // claim-profile-pending 属于未复核的拟改资料，绝不进入公开白名单（HALO-196/247）
-
-    /**
-     * 模板/Finder 可见的元数据副本：只保留白名单注解（HALO-049/063），
-     * 认领令牌摘要与任意其它注解不会经 VO 外泄。
-     */
-    private static MetadataOperator sanitizeMetadata(MetadataOperator source) {
-        if (source == null) {
-            return null;
-        }
-        var copied = new run.halo.app.extension.Metadata();
-        copied.setName(source.getName());
-        copied.setVersion(source.getVersion());
-        copied.setCreationTimestamp(source.getCreationTimestamp());
-        copied.setDeletionTimestamp(source.getDeletionTimestamp());
-        if (source.getLabels() != null) {
-            copied.setLabels(new java.util.HashMap<>(source.getLabels()));
-        }
-        if (source.getAnnotations() != null) {
-            var annotations = new java.util.HashMap<String, String>();
-            source.getAnnotations().forEach((key, value) -> {
-                if (key != null && SAFE_ANNOTATIONS.contains(key)) {
-                    annotations.put(key, value);
-                }
-            });
-            copied.setAnnotations(annotations);
-        }
-        return copied;
-    }
-
-    private static Member.MemberSpec copySpec(Member.MemberSpec source) {
-        if (source == null) {
-            return null;
-        }
-        var copied = new Member.MemberSpec();
-        org.springframework.beans.BeanUtils.copyProperties(source, copied);
-        return copied;
     }
 
     private static String resolveAvatar(Member.MemberSpec spec) {

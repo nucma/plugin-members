@@ -58,8 +58,6 @@ public class MemberClaimAdminEndpoint implements CustomEndpoint {
     private final ExternalLinkProcessor externalLinkProcessor;
     private final NotificationReasonPublisher notificationReasonPublisher;
     private final MailDeliveryGuard mailDeliveryGuard;
-    private final run.halo.members.finders.impl.MemberFinderImpl memberFinder;
-    private final run.halo.members.security.SecurityService securityService;
 
     @Override
     public RouterFunction<ServerResponse> endpoint() {
@@ -84,14 +82,6 @@ public class MemberClaimAdminEndpoint implements CustomEndpoint {
             .DELETE("members/{memberName}/claim", this::invalidateClaim,
                 builder -> builder.operationId("InvalidateClaim")
                     .description("作废指定成员的认领令牌（需成员管理权限）")
-                    .tag(tag))
-            .GET("members/-/claim-pending", this::listPendingClaims,
-                builder -> builder.operationId("ListPendingClaimProfiles")
-                    .description("列出认领待复核资料（需成员管理权限，HALO-196/247）")
-                    .tag(tag))
-            .POST("members/{memberName}/claim-pending/review", this::reviewPendingClaim,
-                builder -> builder.operationId("ReviewPendingClaimProfile")
-                    .description("通过或驳回认领待复核资料（需成员管理权限，HALO-196/247）")
                     .tag(tag))
             .build();
     }
@@ -205,11 +195,8 @@ public class MemberClaimAdminEndpoint implements CustomEndpoint {
                     item.put("memberName", member.getMetadata().getName());
                     item.put("displayName", member.getSpec().getDisplayName());
                     item.put("qq", member.getSpec().getQq());
-                    // 令牌只存 SHA-256 摘要，无法还原明文（HALO-152）：绝不再把摘要当明文拼链接，
-                    // 需要链接请调用重新生成端点签发新令牌（旧令牌同时作废）。
-                    item.put("token", "");
-                    item.put("claimUrl", "");
-                    item.put("tokenPresent", token != null && !token.isBlank());
+                    item.put("token", token);
+                    item.put("claimUrl", buildClaimUrl(token));
                     item.put("expiresAt", expires != null ? expires.toString() : null);
                     item.put("expired", expires != null && Instant.now().isAfter(expires));
                     putGroup(item, member.getSpec(), groupLabels);
@@ -366,119 +353,4 @@ public class MemberClaimAdminEndpoint implements CustomEndpoint {
     public record DistributeClaimsRequest(
         List<String> memberNames
     ) {}
-
-    public record PendingClaimReviewRequest(Boolean approve) {}
-
-    static final String PENDING_ANNOTATION = "member.plugin.halo.run/claim-profile-pending";
-    private static final com.fasterxml.jackson.databind.ObjectMapper PENDING_MAPPER =
-        new com.fasterxml.jackson.databind.ObjectMapper();
-
-    /** 列出待复核的认领资料，供后台「认领链接管理」直接审核（HALO-196/247）。 */
-    private Mono<ServerResponse> listPendingClaims(ServerRequest request) {
-        return client.list(Member.class,
-                member -> member.getMetadata() != null
-                    && member.getMetadata().getAnnotations() != null
-                    && member.getMetadata().getAnnotations().containsKey(PENDING_ANNOTATION),
-                null)
-            .map(member -> {
-                var item = new LinkedHashMap<String, Object>();
-                var spec = member.getSpec();
-                item.put("memberName", member.getMetadata().getName());
-                item.put("displayName", spec == null ? "" : StringUtils.defaultString(spec.getDisplayName()));
-                item.put("qq", spec == null ? "" : StringUtils.defaultString(spec.getQq()));
-                item.put("pendingProfile", parsePending(member.getMetadata().getAnnotations().get(PENDING_ANNOTATION)));
-                return item;
-            })
-            .collectList()
-            .flatMap(items -> ServerResponse.ok().contentType(org.springframework.http.MediaType.APPLICATION_JSON)
-                .bodyValue(Map.of("items", items)));
-    }
-
-    /** 复核认领资料：approve=true 应用拟改字段，false 仅清除待审注解（HALO-196/247）。 */
-    private Mono<ServerResponse> reviewPendingClaim(ServerRequest request) {
-        String name = request.pathVariable("memberName");
-        return request.bodyToMono(PendingClaimReviewRequest.class)
-            .switchIfEmpty(Mono.error(new IllegalArgumentException("请求内容不能为空")))
-            .flatMap(body -> {
-                if (body.approve() == null) {
-                    return errorResponse(400, "请明确通过或驳回");
-                }
-                return client.fetch(Member.class, name)
-                    .switchIfEmpty(Mono.error(new IllegalStateException("成员不存在")))
-                    .flatMap(member -> {
-                        var annotations = run.halo.app.extension.MetadataUtil.nullSafeAnnotations(member);
-                        String raw = annotations.get(PENDING_ANNOTATION);
-                        if (raw == null) {
-                            return errorResponse(409, "该成员没有待复核的认领资料");
-                        }
-                        Map<String, String> pending;
-                        try {
-                            pending = parsePending(raw);
-                        } catch (IllegalArgumentException parseError) {
-                            // 解析失败绝不删除注解并报成功，保留待审供人工处理（HALO-247）
-                            return errorResponse(400, "待审资料解析失败，未做任何修改");
-                        }
-                        if (Boolean.TRUE.equals(body.approve())) {
-                            var spec = member.getSpec();
-                            if (spec == null) {
-                                return errorResponse(409, "成员数据异常");
-                            }
-                            if (pending.containsKey("displayName")) {
-                                String value = StringUtils.trimToEmpty(pending.get("displayName"));
-                                if (value.isEmpty() || value.length() > 100
-                                    || !securityService.isValidDisplayName(value, 100)) {
-                                    return errorResponse(400, "拟改昵称不合法");
-                                }
-                                spec.setDisplayName(value);
-                            }
-                            if (pending.containsKey("school")) {
-                                String value = StringUtils.trimToEmpty(pending.get("school"));
-                                if (!value.isEmpty() && !securityService.isValidSchoolName(value)) {
-                                    return errorResponse(400, "拟改学校不合法");
-                                }
-                                spec.setSchool(value.isEmpty() ? null : value);
-                            }
-                            if (pending.containsKey("qqFriendLink")) {
-                                String link = StringUtils.trimToNull(pending.get("qqFriendLink"));
-                                if (link != null) {
-                                    String linkError = run.halo.members.utils.QqLinkUtils.validate(link);
-                                    if (linkError != null) {
-                                        return errorResponse(400, "拟改 QQ 链接不合法：" + linkError);
-                                    }
-                                }
-                                spec.setQqFriendLink(link);
-                            }
-                            if (pending.containsKey("avatar")) {
-                                String avatar = StringUtils.trimToNull(pending.get("avatar"));
-                                String expected = run.halo.members.utils.AvatarUtils
-                                    .defaultQqAvatar(spec.getQq());
-                                if (avatar != null && !avatar.equals(expected)) {
-                                    return errorResponse(400, "拟改头像地址不合法");
-                                }
-                                spec.setAvatar(avatar);
-                            }
-                        }
-                        annotations.remove(PENDING_ANNOTATION);
-                        return client.update(member)
-                            .doOnNext(updated -> memberFinder.evictCache())
-                            .then(Mono.defer(() -> ServerResponse.ok().bodyValue(Map.of(
-                                "success", true,
-                                "approved", body.approve()))));
-                    });
-            })
-            .onErrorResume(error -> errorResponse(400, "认领资料复核失败：" + error.getMessage()));
-    }
-
-    private static Map<String, String> parsePending(String raw) {
-        if (raw == null || raw.isBlank()) {
-            return Map.of();
-        }
-        try {
-            return PENDING_MAPPER.readValue(raw,
-                PENDING_MAPPER.getTypeFactory().constructMapType(LinkedHashMap.class, String.class, String.class));
-        } catch (Exception error) {
-            log.warn("认领待审资料解析失败: {}", error.toString());
-            throw new IllegalArgumentException("待审资料解析失败", error);
-        }
-    }
 }

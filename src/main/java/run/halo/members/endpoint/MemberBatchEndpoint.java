@@ -152,23 +152,9 @@ public class MemberBatchEndpoint implements CustomEndpoint {
         );
 
         return hasManageRole()
-            .flatMap(manage -> memberQueryService.listMembers(query, manage)
-                .map(result -> manage ? result : redactForView(result)))
+            .flatMap(manage -> memberQueryService.listMembers(query, manage))
             .flatMap(result -> ServerResponse.ok().bodyValue(result))
             .doOnError(error -> log.error("查询成员列表失败", error));
-    }
-
-    /**
-     * 「成员查看」只读角色只能拿到裁剪 DTO：不含邮箱、QQ、好友链接、头像与任意注解（HALO-049）。
-     * 权限读取失败时按 fail-closed 走脱敏分支。
-     */
-    private static run.halo.app.extension.ListResult<MemberVo> redactForView(
-        run.halo.app.extension.ListResult<MemberVo> result) {
-        List<MemberVo> items = result.getItems().stream()
-            .map(MemberVo::redactedForView)
-            .toList();
-        return new run.halo.app.extension.ListResult<>(
-            result.getPage(), result.getSize(), result.getTotal(), items);
     }
 
     private Mono<Boolean> hasManageRole() {

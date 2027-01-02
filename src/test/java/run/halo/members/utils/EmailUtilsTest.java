@@ -15,14 +15,12 @@ class EmailUtilsTest {
     }
 
     @Test
-    @DisplayName("脱敏不再泄露域名细节，只保留邮箱服务商顶级域")
-    void masksLocalPartAndDomain() {
-        // 域名也只保留顶级域：暴露完整域名可用来确认成员登记邮箱属于哪个服务商/单位
-        assertThat(EmailUtils.mask("zhangsan@example.com")).isEqualTo("z***@***.com");
-        assertThat(EmailUtils.mask("ab@example.com")).isEqualTo("a***@***.com");
-        assertThat(EmailUtils.mask("  ZhangSan@Example.com ")).isEqualTo("z***@***.com");
-        assertThat(EmailUtils.mask("a@mail.qq.com")).isEqualTo("a***@***.***.com");
-        assertThat(EmailUtils.mask("a@localhost")).isEqualTo("a***@***");
+    @DisplayName("脱敏只打码邮箱前缀，域名原样保留")
+    void masksLocalPartOnly() {
+        // 域名要能指认「去哪个信箱查验证码」，所以不再把 domain 也打码（0.0.30 起）
+        assertThat(EmailUtils.mask("zhangsan@example.com")).isEqualTo("zh***@example.com");
+        assertThat(EmailUtils.mask("ab@example.com")).isEqualTo("a***@example.com");
+        assertThat(EmailUtils.mask("  ZhangSan@Example.com ")).isEqualTo("zh***@example.com");
     }
 
     @Test

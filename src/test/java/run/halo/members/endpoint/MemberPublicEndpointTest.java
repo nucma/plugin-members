@@ -48,7 +48,7 @@ class MemberPublicEndpointTest {
     }
 
     @Test
-    @DisplayName("公开成员列表恢复脱敏前字段，仅邮箱置空")
+    @DisplayName("公开成员列表只保留展示字段")
     void stripsPrivateFields() {
         var result = new ListResult<>(1, 20, 1, List.of(fullMember()));
 
@@ -58,34 +58,32 @@ class MemberPublicEndpointTest {
         assertEquals("张三", publicMember.getSpec().getDisplayName());
         assertEquals("清华大学", publicMember.getSpec().getSchool());
         assertEquals("union", publicMember.getSpec().getGroupName());
-        // HALO-331：QQ 号与 qlogo 头像按公开设计原样下发
-        assertEquals("12345678", publicMember.getSpec().getQq());
-        assertEquals("https://q1.qlogo.cn/g?b=qq&nk=12345678&s=640",
-            publicMember.getSpec().getAvatar());
         assertEquals("https://wpa.qq.com/msgrd?v=3&uin=12345678",
             publicMember.getSpec().getQqFriendLink());
 
         assertNull(publicMember.getSpec().getEmail());
-        // 脱敏前口径：展示相关字段原样保留
-        assertEquals("APPROVED", publicMember.getSpec().getStatus());
-        assertEquals("FORM", publicMember.getSpec().getOrigin());
-        assertEquals(9, publicMember.getSpec().getPriority());
-        assertEquals("https://internal.example.com/bg.png", publicMember.getSpec().getBackground());
+        assertNull(publicMember.getSpec().getQq());
+        assertNull(publicMember.getSpec().getStatus());
+        assertNull(publicMember.getSpec().getOrigin());
+        assertNull(publicMember.getSpec().getPriority());
+        assertNull(publicMember.getSpec().getBackground());
     }
 
     @Test
-    @DisplayName("只有 QQ 号时公开视图恢复 QQ 加好友兜底链接（HALO-331）")
-    void restoresFallbackContactLinksForPublicQq() {
+    @DisplayName("只有 QQ 号时公开视图也给出插件算好的手机/电脑兜底链接，但 spec.qq 仍脱敏为空")
+    void exposesFallbackContactLinksWithoutLeakingQqField() {
         MemberVo source = fullMember();
         source.getSpec().setQqFriendLink(null);
 
         var publicMember = MemberPublicEndpoint.toPublicView(source);
 
-        assertEquals("12345678", publicMember.getSpec().getQq());
+        assertNull(publicMember.getSpec().getQq());
         assertNull(publicMember.getSpec().getQqFriendLink());
         assertEquals(Boolean.TRUE, publicMember.getContactFallback());
-        assertEquals(publicMember.getContactUrl(), publicMember.getContactMobileUrl());
-        assertNull(publicMember.getEmail());
+        org.junit.jupiter.api.Assertions.assertTrue(
+            publicMember.getContactMobileUrl().startsWith("https://nucma.cn/q/"));
+        org.junit.jupiter.api.Assertions.assertTrue(
+            publicMember.getContactPcUrl().startsWith("tencent://ntqq-open"));
     }
 
     @Test
@@ -149,13 +147,13 @@ class MemberPublicEndpointTest {
         assertEquals("张三", member.getSpec().getDisplayName());
         assertEquals("清华大学", member.getSpec().getSchool());
 
-        // 邮箱、内部状态等私有字段一个都不能漏；QQ 与头像按公开设计放行
+        // 私有字段一个都不能漏（这正是线上匿名接口泄露过的字段）
         assertNull(member.getSpec().getEmail());
-        assertEquals("12345678", member.getSpec().getQq());
-        assertEquals("APPROVED", member.getSpec().getStatus());
-        assertEquals("FORM", member.getSpec().getOrigin());
-        assertEquals(9, member.getSpec().getPriority());
-        assertEquals("https://internal.example.com/bg.png", member.getSpec().getBackground());
+        assertNull(member.getSpec().getQq());
+        assertNull(member.getSpec().getStatus());
+        assertNull(member.getSpec().getOrigin());
+        assertNull(member.getSpec().getPriority());
+        assertNull(member.getSpec().getBackground());
         assertNull(member.getMetadata().getAnnotations());
     }
 

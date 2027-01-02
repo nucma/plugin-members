@@ -33,7 +33,6 @@ import run.halo.app.notification.NotificationCenter;
 import run.halo.app.notification.NotificationReasonEmitter;
 import run.halo.app.notification.UserIdentity;
 import run.halo.app.plugin.ApiVersion;
-import run.halo.members.AsyncTaskRegistry;
 import run.halo.members.Member;
 import run.halo.members.cache.VerificationCodeService;
 import run.halo.members.security.RateLimitService;
@@ -69,7 +68,7 @@ public class MemberWithdrawEndpoint {
      * boundedElastic 线程，把整个撤回（乃至其它复用该线程池的接口）一起拖垮。
      * 这里统一给 10 秒：超时即放弃本次通知，不阻断主流程。
      */
-    static final Duration NOTIFY_TIMEOUT = Duration.ofSeconds(28); // 必须 > 内层 SMTP 的 12s + 一次重试预算，否则发信没完成就被外层掐断
+    static final Duration NOTIFY_TIMEOUT = Duration.ofSeconds(35); // 必须 > 内层 SMTP 的 25s，否则发信没完成就被外层掐断
 
     /**
      * 下架审核链接的有效期。
@@ -118,14 +117,26 @@ public class MemberWithdrawEndpoint {
             return Mono.just(problem(HttpStatus.BAD_REQUEST, "invalid-withdraw-request",
                 "下架申请内容无效", "QQ 号格式不正确"));
         }
-        String clientIp = RequestUtils.getClientIP(httpRequest);
         return settingConfigMember.getBasicConfig()
             .flatMap(config -> {
                 if (!config.isWithdrawEmailRequired()) {
                     return Mono.just(problem(HttpStatus.CONFLICT, "withdraw-code-disabled",
                         "邮箱验证码已关闭", "当前站点不需要下架邮箱验证码"));
                 }
-                // 图形验证码先验、额度后扣：输错图形码不消耗任何人的发码额度
+                // 限流放在验证码校验之前：一张图只能错几次，先卡住频次再验图，
+                // 否则图形验证码本身会被拿去当「无限次撞库」的免费凭证
+                if (!rateLimitService.isRequestAllowed("withdraw-code:" + identityOf(memberName, qq),
+                    3, Duration.ofMinutes(10))) {
+                    return Mono.just(problem(HttpStatus.TOO_MANY_REQUESTS, "request-not-permitted",
+                        "请求过于频繁", "验证码发送过于频繁，请稍后再试"));
+                }
+                String clientIp = RequestUtils.getClientIP(httpRequest);
+                if (!rateLimitService.isRequestAllowed("withdraw-code-ip:" + clientIp,
+                    10, Duration.ofMinutes(10))) {
+                    return Mono.just(problem(HttpStatus.TOO_MANY_REQUESTS, "request-not-permitted",
+                        "请求过于频繁", "验证码发送过于频繁，请稍后再试"));
+                }
+
                 if (config.isWithdrawSendCaptcha()) {
                     String challengeId = StringUtils.trimToEmpty(request.captchaChallengeId());
                     String challengeCode = StringUtils.trimToEmpty(request.captchaCode());
@@ -133,16 +144,10 @@ public class MemberWithdrawEndpoint {
                         return Mono.just(problem(HttpStatus.BAD_REQUEST, "invalid-withdraw-captcha",
                             "请先填写图形验证码", "图形验证码未填写"));
                     }
-                    if (!captchaService.verifyChallenge(MemberCaptchaService.PURPOSE_WITHDRAW,
-                        clientIp, challengeId, challengeCode)) {
+                    if (!captchaService.verifyChallenge(challengeId, challengeCode)) {
                         return Mono.just(problem(HttpStatus.BAD_REQUEST, "invalid-withdraw-captcha",
                             "图形验证码错误", "图形验证码错误或已过期，请点击图片换一张"));
                     }
-                }
-                if (!rateLimitService.isRequestAllowed("withdraw-code-ip:" + clientIp,
-                    10, Duration.ofMinutes(10))) {
-                    return Mono.just(problem(HttpStatus.TOO_MANY_REQUESTS, "request-not-permitted",
-                        "请求过于频繁", "验证码发送过于频繁，请稍后再试"));
                 }
 
                 return mailDeliveryGuard.unavailabilityReason()
@@ -177,11 +182,13 @@ public class MemberWithdrawEndpoint {
     /**
      * 验证码与限流的身份键。
      *
-     * <p>统一用成员资源名（{@code metadata.name}）：请求里带的是 {@code member} 还是 {@code qq}
-     * 都先解析到同一条成员记录，再落到同一个键，避免两套键各自计数导致双倍发码、双倍额度。
+     * <p>成员资源名优先，它是唯一一定存在的标识；老前端只发 QQ 号时退回 QQ，
+     * 两套前缀分开，避免同一个人的新旧请求互相覆盖验证码或吃掉限流额度。
      */
-    private static String identityOf(Member member) {
-        return "member:" + member.getMetadata().getName();
+    private static String identityOf(String memberName, String qq) {
+        return StringUtils.isNotBlank(memberName)
+            ? "member:" + memberName.trim()
+            : "qq:" + StringUtils.trimToEmpty(qq);
     }
 
     /**
@@ -217,63 +224,51 @@ public class MemberWithdrawEndpoint {
         return Mono.fromCallable(() -> {
             Optional<Member> found = findTargetMember(memberName, qq);
 
-            // 成员不存在、状态不允许、QQ 不一致、没有邮箱：统一回「验证码已发送」的通用文案，
-            // 且不返回邮箱信息，避免匿名调用方拿响应差异枚举成员状态与邮箱
             if (found.isEmpty()) {
-                return NoticeOutcome.responseOnly(genericSentResponse());
+                return NoticeOutcome.responseOnly(problem(HttpStatus.NOT_FOUND,
+                    "member-not-found", "未找到成员", "未找到对应的成员记录，请刷新页面后重试"));
             }
 
             Member member = found.get();
-            String identity = identityOf(member);
-
-            // 先核准状态、QQ 与收件地址，全部通过后才扣成员额度：
-            // 否则伪造请求就能在状态/QQ 不符时烧掉受害者的发码额度（HALO-057）。
             String status = member.getSpec().getStatus();
             if (!"APPROVED".equals(status)
                 && !"PENDING".equals(status)
                 && !"WITHDRAW_REQUESTED".equals(status)) {
-                return NoticeOutcome.responseOnly(genericSentResponse());
+                return NoticeOutcome.responseOnly(problem(HttpStatus.CONFLICT,
+                    "withdraw-not-allowed", "成员状态不允许申请下架",
+                    "该成员当前不在公示状态，无需申请下架"));
             }
 
-            // 收件地址只能由成员档案推导；请求里的 QQ 必须与档案一致，防止替他人收码撤回。
-            String profileQq = StringUtils.trimToEmpty(member.getSpec().getQq());
-            if (StringUtils.isNotBlank(qq) && StringUtils.isNotBlank(profileQq)
-                && !qq.trim().equals(profileQq)) {
-                return NoticeOutcome.responseOnly(genericSentResponse());
-            }
-            String email = EmailUtils.resolveEmail(member.getSpec().getEmail(), profileQq);
+            // 收件地址：成员登记的邮箱优先，没登记就用 QQ 号自带的 QQ 邮箱。
+            // 请求里没带 QQ 时用成员自身登记的 QQ —— 前端只是不知道，成员档案里可能存着。
+            String email = EmailUtils.resolveEmail(member.getSpec().getEmail(),
+                StringUtils.defaultIfBlank(qq, member.getSpec().getQq()));
             if (StringUtils.isEmpty(email)) {
-                return NoticeOutcome.responseOnly(genericSentResponse());
+                return NoticeOutcome.responseOnly(problem(HttpStatus.CONFLICT,
+                    "withdraw-no-mailbox", "无法投递验证码",
+                    "该成员没有登记联系邮箱，暂时无法通过邮件验证身份，请联系管理员处理"));
             }
 
-            String key = verificationKey(identity);
-            // 已有有效码时直接复用且不扣额度，必须前置到额度检查之前（HALO-057）
+            String key = verificationKey(identityOf(memberName, qq));
+            // 已存在未失效的验证码时直接复用，不再重发：
+            // 否则刷新界面就能反复触发发信，把验证码接口变成向任意邮箱投递的入口
             if (codeService.hasValidCode(key)) {
-                return NoticeOutcome.responseOnly(genericSentResponse());
+                return NoticeOutcome.responseOnly(problem(HttpStatus.TOO_MANY_REQUESTS,
+                    "verification-code-already-sent", "验证码已发送",
+                    "验证码已在有效期内发送过，请查收邮件或稍后重试"));
             }
-            // 成员级额度耗尽与「已发送」统一回通用成功文案：匿名调用方无法从状态码/文案
-            // 区分成员是否存在、是否有邮箱或是否已发码（HALO-057）。
-            if (!rateLimitService.isRequestAllowed("withdraw-code:" + identity,
-                3, Duration.ofMinutes(10))) {
-                return NoticeOutcome.responseOnly(genericSentResponse());
-            }
-
-            // 原子占位发码：并发下同一 key 只生成一个码，避免重复发信
-            String code = codeService.generateCodeIfAbsent(key);
-            if (code == null) {
-                return NoticeOutcome.responseOnly(genericSentResponse());
-            }
-            // 邮件投递彻底异步化：响应恒定为通用成功文案，不等待 SMTP、不因发信失败改回 502。
-            // 否则真实成员（SMTP 失败 → 502）与不存在的成员（200）仍可通过状态码枚举（HALO-057）。
-            // 邮件没提交成功就保留验证码，会让用户在有效期内既收不到邮件也无法重新获取，
-            // 所以通知失败时作废刚生成的验证码。
+            String code = codeService.generateCode(key);
             Mono<Void> notice = publishVerificationCode(member, email, code)
-                .doOnError(error -> {
-                    codeService.invalidate(key);
-                    log.error("提交下架验证码通知失败", error);
-                });
-            AsyncTaskRegistry.track(notice.subscribe(null, error -> {}));
-            return NoticeOutcome.responseOnly(genericSentResponse());
+                // 邮件没提交成功就保留验证码，会让用户在有效期内既收不到邮件也无法重新获取，
+                // 所以通知失败时要作废刚生成的验证码并回 502
+                .doOnError(error -> codeService.invalidate(key));
+            return new NoticeOutcome(
+                successResponse("验证码已发送至 " + EmailUtils.mask(email) + "，5 分钟内有效",
+                    EmailUtils.mask(email)),
+                notice,
+                problem(HttpStatus.BAD_GATEWAY, "verification-code-send-failed",
+                    "验证码发送失败", "验证码邮件提交失败，请稍后重试或联系管理员"),
+                "提交下架验证码通知失败");
         }).subscribeOn(Schedulers.boundedElastic())
             .flatMap(this::completeWithNotice);
     }
@@ -312,21 +307,14 @@ public class MemberWithdrawEndpoint {
             return Mono.just(problem(HttpStatus.BAD_REQUEST, "invalid-withdraw-request",
                 "下架申请内容无效", "下架理由请控制在 " + MAX_REASON_LENGTH + " 字以内"));
         }
+        String verificationKey = verificationKey(identityOf(memberName, qq));
+        if (!rateLimitService.isRequestAllowed("withdraw-verify:" + verificationKey,
+            10, Duration.ofMinutes(10))) {
+            return Mono.just(problem(HttpStatus.TOO_MANY_REQUESTS, "request-not-permitted",
+                "请求过于频繁", "验证码尝试次数过多，请稍后重新获取"));
+        }
         return Mono.fromCallable(() -> {
             SettingConfigMember.BasicConfig config = readConfig();
-            Optional<Member> found = findTargetMember(memberName, qq);
-            // 成员不存在与验证码错误共用同一响应，避免通过 404 枚举成员是否存在
-            if (found.isEmpty()) {
-                return NoticeOutcome.responseOnly(problem(HttpStatus.BAD_REQUEST,
-                    "invalid-verification-code", "验证码无效", "验证码错误，请重新输入"));
-            }
-            Member member = found.get();
-            String verificationKey = verificationKey(identityOf(member));
-            if (!rateLimitService.isRequestAllowed("withdraw-verify:" + verificationKey,
-                10, Duration.ofMinutes(10))) {
-                return NoticeOutcome.responseOnly(problem(HttpStatus.TOO_MANY_REQUESTS,
-                    "request-not-permitted", "请求过于频繁", "验证码尝试次数过多，请稍后重新获取"));
-            }
             if (config == null || config.isWithdrawEmailRequired()) {
                 if (StringUtils.isEmpty(code)) {
                     return NoticeOutcome.responseOnly(problem(HttpStatus.BAD_REQUEST,
@@ -338,6 +326,15 @@ public class MemberWithdrawEndpoint {
                         "invalid-verification-code", "验证码无效", "验证码错误，请重新输入"));
                 }
             }
+
+            Optional<Member> found = findTargetMember(memberName, qq);
+
+            if (found.isEmpty()) {
+                return NoticeOutcome.responseOnly(problem(HttpStatus.NOT_FOUND,
+                    "member-not-found", "未找到成员", "未找到对应的成员记录，请刷新页面后重试"));
+            }
+
+            Member member = found.get();
             String statusBefore = member.getSpec().getStatus();
             if (!"APPROVED".equals(statusBefore) && !"PENDING".equals(statusBefore)
                 && !"WITHDRAW_REQUESTED".equals(statusBefore)) {
@@ -352,14 +349,8 @@ public class MemberWithdrawEndpoint {
                     "该成员的下架申请正在处理中，请留意邮件通知"));
             }
 
-            String profileQq = StringUtils.trimToEmpty(member.getSpec().getQq());
-            if (StringUtils.isNotBlank(qq) && StringUtils.isNotBlank(profileQq)
-                && !qq.trim().equals(profileQq)) {
-                return NoticeOutcome.responseOnly(problem(HttpStatus.FORBIDDEN,
-                    "withdraw-qq-mismatch", "QQ 与成员档案不一致",
-                    "请使用成员档案登记的 QQ 号申请下架"));
-            }
-            String email = EmailUtils.resolveEmail(member.getSpec().getEmail(), profileQq);
+            String email = EmailUtils.resolveEmail(member.getSpec().getEmail(),
+                StringUtils.defaultIfBlank(qq, member.getSpec().getQq()));
             String displayName = member.getSpec().getDisplayName();
             Map<String, String> annotations = MetadataUtil.nullSafeAnnotations(member);
             annotations.put(WITHDRAW_STATUS_BEFORE, statusBefore);
@@ -476,7 +467,7 @@ public class MemberWithdrawEndpoint {
         try {
             return settingConfigMember.getBasicConfig()
                 .timeout(NOTIFY_TIMEOUT)
-                .block(NOTIFY_TIMEOUT);
+                .block();
         } catch (RuntimeException error) {
             log.warn("下架配置读取超时，按「无通知」处理", error);
             return null;
@@ -527,14 +518,6 @@ public class MemberWithdrawEndpoint {
         return ResponseEntity.status(status)
             .contentType(MediaType.APPLICATION_PROBLEM_JSON)
             .body(problem);
-    }
-
-    /**
-     * 统一的发码响应：存在、不存在、状态不允许、无邮箱全部返回同一文案，
-     * 不回显邮箱（脱敏后也会泄露域名/前缀），避免响应差异被用来枚举成员。
-     */
-    private ResponseEntity<Object> genericSentResponse() {
-        return successResponse("若该成员存在且可申请下架，验证码将发送至登记邮箱，5 分钟内有效");
     }
 
     private ResponseEntity<Object> successResponse(String message) {

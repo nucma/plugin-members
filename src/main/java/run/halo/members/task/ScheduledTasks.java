@@ -85,22 +85,13 @@ public class ScheduledTasks {
         }
     }
     
-    /** 从后台配置同步可信代理 CIDR 与第三方 IP 归属地开关，配置变更无需重启即可生效（HALO-059/222/085）。 */
+    /** 从后台配置同步可信代理 CIDR，配置变更无需重启即可生效（HALO-059/222）。 */
     public void refreshTrustedProxies() {
         try {
             var config = settingConfigMember.getBasicConfig().block(Duration.ofSeconds(5));
             if (config != null) {
                 RequestUtils.setConfiguredTrustedProxies(
                     config.getTrustedProxyCidrs() == null ? "" : config.getTrustedProxyCidrs());
-                run.halo.members.service.IpRegionLocator.setRemoteLookupFromSettings(
-                    config.isIpRegionRemoteLookup());
-                String officialCode = config.getOfficialApplyCode();
-                if (officialCode != null && !officialCode.isBlank()
-                    && !run.halo.members.service.OfficialApplyBypass.isSlowHash(officialCode)) {
-                    // 只提示风险，绝不打印口令内容（HALO-048）
-                    log.warn("[AUDIT][OFFICIAL-BYPASS] 官方直通口令不是 pbkdf2: 120000 轮带盐慢哈希，"
-                        + "已拒绝生效，请通过后台「官方直通口令」重新生成摘要");
-                }
             }
         } catch (Exception e) {
             log.warn("同步安全配置失败，保留上次生效值: {}", e.toString());

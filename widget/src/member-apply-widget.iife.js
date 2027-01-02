@@ -9,11 +9,6 @@
 (function(window) {
   'use strict';
 
-  // 单例守卫：脚本被重复注入时直接跳过，避免重复挂 document 监听和重复创建弹窗
-  if (window.MemberApplyWidget && window.MemberApplyWidget.__mawInstalled) {
-    return;
-  }
-
   const API_BASE = '/apis/api.member.plugin.halo.run/v1alpha1';
   const widgetScriptUrl = document.currentScript && document.currentScript.src;
   const WIDGET_ASSET_BASE = widgetScriptUrl
@@ -101,7 +96,7 @@
     const html = `
       <div id="memberApplyModal" class="member-apply-widget-modal">
         <div class="member-apply-widget-modal-box" role="dialog" aria-modal="true" aria-labelledby="memberApplyTitle">
-          <button type="button" class="member-apply-widget-modal-close" data-dw-skip aria-label="关闭">
+          <button type="button" class="member-apply-widget-modal-close" data-dw-skip onclick="MemberApplyWidget.close()" aria-label="关闭">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
               <path d="M18 6 6 18M6 6l12 12"></path>
             </svg>
@@ -120,17 +115,17 @@
             <p class="member-apply-widget-hero-sub" id="memberApplySub">填写资料，申请加入成员公示</p>
             <h3 id="memberApplyTitle" class="member-apply-widget-modal-title">申请加入成员</h3>
           </div>
-          <form id="memberApplyForm" class="member-apply-widget-modal-form">
+          <form id="memberApplyForm" class="member-apply-widget-modal-form" onsubmit="return false">
             <div class="member-apply-widget-fields-card">
             <div class="member-apply-widget-form-row">
               <label class="member-apply-widget-form-label" for="ma-qqFriendLink">好友链接</label>
               <div class="member-apply-widget-qq-field">
                 <div class="member-apply-widget-qq-row">
                   <input class="member-apply-widget-form-input" id="ma-qqFriendLink" name="qqFriendLink" type="text" placeholder="粘贴链接" />
-                  <button type="button" class="member-apply-widget-btn-mini" id="ma-qrUploadBtn">上传二维码</button>
+                  <button type="button" class="member-apply-widget-btn-mini" onclick="document.getElementById('ma-qrFile').click()">上传二维码</button>
                 </div>
                 <div class="member-apply-widget-form-hint member-apply-widget-qq-hint" id="ma-qrHint" hidden></div>
-                <input type="file" id="ma-qrFile" accept="image/*" style="display:none" />
+                <input type="file" id="ma-qrFile" accept="image/*" style="display:none" onchange="MemberApplyWidget.parseQrCode(this)" />
               </div>
             </div>
             <div class="member-apply-widget-form-row">
@@ -164,9 +159,9 @@
             <div class="member-apply-widget-form-row member-apply-widget-form-row--stacked" id="ma-captchaRow" hidden>
               <label class="member-apply-widget-form-label" for="ma-captchaCode">验证码 <span class="member-apply-widget-form-req">*</span></label>
               <div class="member-apply-widget-captcha-row">
-                <input class="member-apply-widget-form-input" id="ma-captchaCode" name="captchaCode" type="text" maxlength="6" autocomplete="off" spellcheck="false" autocapitalize="off" />
+                <input class="member-apply-widget-form-input" id="ma-captchaCode" name="captchaCode" type="text" maxlength="4" autocomplete="off" spellcheck="false" autocapitalize="off" />
                 <button type="button" class="member-apply-widget-captcha-btn" id="ma-captchaRefresh" title="换一张验证码" aria-label="换一张验证码">
-                  <img id="ma-captchaImage" alt="验证码" width="184" height="52" />
+                  <img id="ma-captchaImage" alt="验证码" width="114" height="44" />
                 </button>
               </div>
               <div class="member-apply-widget-form-hint" id="ma-captchaHint"></div>
@@ -174,7 +169,7 @@
             </div>
             <div class="member-apply-widget-form-tip" id="ma-tip"></div>
             <div class="member-apply-widget-modal-footer">
-              <button type="button" class="member-apply-widget-btn-primary" id="ma-submit">提交申请</button>
+              <button type="button" class="member-apply-widget-btn-primary" id="ma-submit" onclick="MemberApplyWidget.submit()">提交申请</button>
               <button type="button" class="member-apply-widget-btn-secondary">取消</button>
             </div>
           </form>
@@ -206,9 +201,9 @@
             </div>
             <!-- 重发要用新的一张图形码（发一次就作废），点「重新发送」时才展开 -->
             <div class="member-apply-widget-verify-captcha" id="ma-verifyCaptcha" hidden>
-              <input class="member-apply-widget-form-input" id="ma-verifyCaptchaCode" type="text" maxlength="6" autocomplete="off" spellcheck="false" autocapitalize="characters" placeholder="图片里的 6 位" aria-label="重发用的图形验证码" />
+              <input class="member-apply-widget-form-input" id="ma-verifyCaptchaCode" type="text" maxlength="4" autocomplete="off" spellcheck="false" autocapitalize="characters" placeholder="图片里的 4 位" aria-label="重发用的图形验证码" />
               <button type="button" class="member-apply-widget-captcha-btn" id="ma-verifyCaptchaRefresh" aria-label="换一张验证码" title="换一张验证码">
-                <img id="ma-verifyCaptchaImg" alt="验证码" width="184" height="52" />
+                <img id="ma-verifyCaptchaImg" alt="验证码" width="114" height="44" />
               </button>
             </div>
             <div class="member-apply-widget-form-tip" id="ma-verifyTip"></div>
@@ -2086,29 +2081,6 @@
     form = document.getElementById('memberApplyForm');
     tip = document.getElementById('ma-tip');
     submitBtn = document.getElementById('ma-submit');
-    // 严格 CSP 下不能依赖内联 onclick/onsubmit，这里统一用 addEventListener 绑定
-    if (form) {
-      form.addEventListener('submit', function(e) { e.preventDefault(); });
-    }
-    var closeBtnEl = modal ? modal.querySelector('.member-apply-widget-modal-close') : null;
-    if (closeBtnEl) {
-      closeBtnEl.addEventListener('click', function() {
-        if (window.MemberApplyWidget && window.MemberApplyWidget.close) {
-          window.MemberApplyWidget.close();
-        }
-      });
-    }
-    var qrUploadBtnEl = document.getElementById('ma-qrUploadBtn');
-    var qrFileEl = document.getElementById('ma-qrFile');
-    if (qrUploadBtnEl && qrFileEl) {
-      qrUploadBtnEl.addEventListener('click', function() { qrFileEl.click(); });
-    }
-    if (qrFileEl) {
-      qrFileEl.addEventListener('change', function() { parseQrCode(qrFileEl); });
-    }
-    if (submitBtn) {
-      submitBtn.addEventListener('click', function() { submitForm(); });
-    }
     groupSelect = document.getElementById('ma-groupName');
     groupTrigger = document.getElementById('ma-groupName-trigger');
     groupLabel = document.getElementById('ma-groupName-label');
@@ -2550,21 +2522,20 @@
     if (!visible) captchaInput.value = '';
   }
 
-  /* 图形码默认最多 6 位（与服务端 ANSWER_LENGTH 对齐）；输入前 2 位与后台直通密码前 2 位一致（区分大小写）才放开到 24 位。
-     删回不足 2 位或前两位不再匹配时收回 6 位并截断多余字符。 */
-  var CAPTCHA_NORMAL_LENGTH = 6;
+  /* 图形码默认最多 4 位；输入前 2 位与后台直通密码前 2 位一致（区分大小写）才放开到 24 位。
+     删回不足 2 位或前两位不再匹配时收回 4 位并截断多余字符。 */
   function syncCaptchaMaxLength() {
     if (!captchaInput) return;
     var val = captchaInput.value || '';
     var unlocked = officialPrefix.length >= 2 && val.length >= 2 && val.slice(0, 2) === officialPrefix;
-    if (!unlocked && val.length > CAPTCHA_NORMAL_LENGTH) {
-      captchaInput.value = val.slice(0, CAPTCHA_NORMAL_LENGTH);
+    if (!unlocked && val.length > 4) {
+      captchaInput.value = val.slice(0, 4);
     }
-    captchaInput.setAttribute('maxlength', unlocked ? '24' : String(CAPTCHA_NORMAL_LENGTH));
+    captchaInput.setAttribute('maxlength', unlocked ? '24' : '4');
   }
 
-  /* 粘贴特殊处理：浏览器会先按当前 maxlength=6 截断粘贴文本，导致完整直通密码只剩 6 位。
-     在这里手动接管粘贴，先判断粘贴内容前两位再决定保留 6 位还是 24 位。 */
+  /* 粘贴特殊处理：浏览器会先按当前 maxlength=4 截断粘贴文本，导致完整直通密码只剩 4 位。
+     在这里手动接管粘贴，先判断粘贴内容前两位再决定保留 4 位还是 24 位。 */
   function handleCaptchaPaste(e) {
     if (!captchaInput) return;
     var clipboard = e.clipboardData || window.clipboardData;
@@ -2574,8 +2545,8 @@
     e.preventDefault();
     var raw = text.replace(/\s+/g, '');
     var canUnlock = officialPrefix.length >= 2 && raw.slice(0, 2) === officialPrefix;
-    captchaInput.setAttribute('maxlength', canUnlock ? '24' : String(CAPTCHA_NORMAL_LENGTH));
-    captchaInput.value = raw.slice(0, canUnlock ? 24 : CAPTCHA_NORMAL_LENGTH);
+    captchaInput.setAttribute('maxlength', canUnlock ? '24' : '4');
+    captchaInput.value = raw.slice(0, canUnlock ? 24 : 4);
     captchaInput.dispatchEvent(new Event('input', { bubbles: true }));
     syncCaptchaMaxLength();
   }
@@ -2587,7 +2558,7 @@
     if (isRefresh) captchaInput.value = '';
     syncCaptchaMaxLength();
     setCaptchaHint('正在获取验证码…');
-    fetch(API_BASE + '/membersubmits/-/captcha?purpose=apply', {
+    fetch(API_BASE + '/membersubmits/-/captcha', {
       method: 'POST',
       credentials: 'omit',
       headers: { 'Accept': 'application/json' },
@@ -2601,7 +2572,7 @@
         if (captchaImage) captchaImage.src = data.image;
         showCaptchaRow(true);
         syncCaptchaMaxLength();
-        setCaptchaHint((data && typeof data.warning === 'string') ? data.warning : '');
+        setCaptchaHint('');
       })
       .catch(function(err) {
         captchaChallengeId = '';
@@ -2628,7 +2599,7 @@
     if (!verifyCaptchaImg || !verifyCaptchaRow) return;
     if (verifyCaptchaInput) verifyCaptchaInput.value = '';
     verifyCaptchaId = '';
-    fetch(API_BASE + '/membersubmits/-/captcha?purpose=apply', {
+    fetch(API_BASE + '/membersubmits/-/captcha', {
       method: 'POST',
       credentials: 'omit',
       headers: { 'Accept': 'application/json' },
@@ -2639,7 +2610,6 @@
         verifyCaptchaId = (data && data.challengeId) || '';
         verifyCaptchaImg.src = data.image;
         verifyCaptchaRow.hidden = false;
-        verifyMessage((data && typeof data.warning === 'string') ? data.warning : '');
       })
       .catch(function(err) {
         verifyMessage('图形验证码加载失败：' + err.message, 'error');
@@ -2721,11 +2691,8 @@
   }
 
   function isLocalApplyTest() {
-    // 测试模式只在本地主机且显式带 ?mawTest=1 时启用：
-    // 生产域名带该参数绝不能假装提交成功，否则会误导用户以为已提交
     var h = window.location.hostname || '';
-    var isLocalHost = h === 'localhost' || h === '127.0.0.1' || h === '::1' || h === '[::1]';
-    return isLocalHost && /[?&]mawTest=1(?:&|$)/.test(window.location.search || '');
+    return h === 'localhost' || h === '127.0.0.1' || /[?&]mawTest=1(?:&|$)/.test(window.location.search || '');
   }
 
   function submitForm() {
@@ -2785,18 +2752,11 @@
       groupName: form.groupName.value
     };
 
-    // 验证码绑定规范化申请字段哈希：改了昵称/学校/分组/好友链接后必须重新取码
-    var codePayload = {
-      qq: qq,
-      displayName: payload.displayName,
-      school: payload.school,
-      groupName: payload.groupName,
-      qqFriendLink: payload.qqFriendLink
-    };
+    var codePayload = { qq: qq };
     if (captchaRequired) {
       // 保留大小写：官方直通密码区分大小写；普通图形码服务端本身按忽略大小写比对
       var code = captchaInput ? captchaInput.value.trim() : '';
-      if (code.length < CAPTCHA_NORMAL_LENGTH) {
+      if (code.length < 4) {
         setCaptchaHint('请填写图片里的验证码', 'error');
         if (captchaInput) captchaInput.focus();
         return;
@@ -2928,7 +2888,7 @@
     var codePayload = { qq: applyToken };
     if (captchaRequired) {
       var graphic = verifyCaptchaInput ? verifyCaptchaInput.value.trim().toUpperCase() : '';
-      if (graphic.length < CAPTCHA_NORMAL_LENGTH || !verifyCaptchaId) {
+      if (graphic.length < 4 || !verifyCaptchaId) {
         loadVerifyCaptcha();
         verifyMessage('重发要重新填一次图形验证码，填好后点「重新发送」。');
         if (verifyCaptchaInput) verifyCaptchaInput.focus();
@@ -3063,8 +3023,7 @@
         verifying = false;
         applyToken = '';
         pendingPayload = null;
-        showVerifySuccess(verifyEmailEl ? verifyEmailEl.textContent : '',
-          '本地测试模式：仅预览界面，未提交任何申请数据。');
+        showVerifySuccess(verifyEmailEl ? verifyEmailEl.textContent : '');
       }, 420);
       return;
     }
@@ -3228,9 +3187,6 @@
   function setupSchoolListener() {
     var schoolInput = document.getElementById('ma-school');
     if (!schoolInput) return;
-    // 每次 open 都会调用这里：已绑定过就直接返回，避免监听累积
-    if (schoolInput.dataset.mawSchoolBound === '1') return;
-    schoolInput.dataset.mawSchoolBound = '1';
 
     // 防抖，避免频繁触发
     var debounceTimer = null;
@@ -4006,8 +3962,7 @@
     },
 
     parseQrCode: parseQrCode,
-    autoSelectGroup: autoSelectGroup,
-    __mawInstalled: true
+    autoSelectGroup: autoSelectGroup
   };
 
 
