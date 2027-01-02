@@ -10,6 +10,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
@@ -26,6 +27,10 @@ import run.halo.app.notification.NotificationCenter;
 import run.halo.app.notification.ReasonAttributes;
 import run.halo.app.notification.UserIdentity;
 import static run.halo.members.MemberConstant.ADMIN_MEMBER_SUBMIT;
+import static run.halo.members.MemberConstant.REVIEW_MEMBER_OFFLINE;
+import static run.halo.members.MemberConstant.REVIEW_MEMBER_REJECT;
+import static run.halo.members.MemberConstant.REVIEW_MEMBER_SUBMIT;
+import static run.halo.members.MemberConstant.USER_MEMBER_SUBMIT;
 
 /**
  * 持久化通知 outbox：站内订阅注册、管理员站内通知与邮件投递失败时落库（ConfigMap），
@@ -46,6 +51,15 @@ public class NotificationOutboxStore {
     private static final Duration DELIVERY_TIMEOUT = Duration.ofSeconds(20);
     private static final Duration MAX_AGE = Duration.ofDays(7);
     private static final ObjectMapper MAPPER = new ObjectMapper();
+
+    /**
+     * 历史匿名邮箱订阅曾用于成员申请/审核/认领通知，现邮件均由插件直发。
+     * 一次性清理这些订阅，避免历史申请人串收他人申请/审核信息（HALO-244）。
+     */
+    private static final Set<String> LEGACY_ANONYMOUS_MEMBER_REASONS = Set.of(
+        ADMIN_MEMBER_SUBMIT, USER_MEMBER_SUBMIT, REVIEW_MEMBER_SUBMIT,
+        REVIEW_MEMBER_REJECT, REVIEW_MEMBER_OFFLINE,
+        "user-member-apply-code", "user-member-claim-code", "user-member-claim-link");
 
     private final ReactiveExtensionClient client;
     private final MemberDirectMailService mailService;
@@ -191,22 +205,53 @@ public class NotificationOutboxStore {
         };
     }
 
-    /** 清理历史匿名无 expression 订阅，避免旧订阅者串收他人申请/审核属性（HALO-244）。 */
+    /**
+     * 判定是否为需要一次性清理的历史匿名成员订阅（HALO-244）。
+     *
+     * <p>只清理匿名邮箱订阅者，且 reason 属于成员申请/审核/认领链路；
+     * 管理员带 {@code props.adminUsername} 的精确订阅一律保留。</p>
+     */
+    static boolean isLegacyAnonymousMemberSubscription(Subscription sub) {
+        if (sub == null || sub.getSpec() == null || sub.getSpec().getReason() == null) {
+            return false;
+        }
+        var subscriber = sub.getSpec().getSubscriber();
+        String name = subscriber == null ? "" : subscriber.getName();
+        if (name == null || !name.startsWith("anonymousUser#")) {
+            return false;
+        }
+        var reason = sub.getSpec().getReason();
+        return LEGACY_ANONYMOUS_MEMBER_REASONS.contains(reason.getReasonType())
+            && (reason.getExpression() == null
+                || !reason.getExpression().contains("props.adminUsername"));
+    }
+
+    /** 一次性清理历史匿名订阅，避免旧订阅者串收他人申请/审核属性（HALO-244）。 */
     private void cleanupLegacySubscriptionsBlocking() {
         try {
-            client.list(Subscription.class, sub -> true, null)
-                .filter(sub -> {
-                    var spec = sub.getSpec();
-                    return spec != null && spec.getReason() != null
-                        && ADMIN_MEMBER_SUBMIT.equals(spec.getReason().getReasonType())
-                        && (spec.getReason().getExpression() == null
-                            || !spec.getReason().getExpression().contains("props.adminUsername"));
-                })
-                .flatMap(client::delete)
+            var subs = client.list(Subscription.class, sub -> true, null)
+                .collectList().block(Duration.ofSeconds(15));
+            if (subs == null) {
+                return;
+            }
+            int before = subs.size();
+            var stale = subs.stream()
+                .filter(NotificationOutboxStore::isLegacyAnonymousMemberSubscription)
+                .toList();
+            if (stale.isEmpty()) {
+                log.info("历史匿名通知订阅清理检查完成（HALO-244）: before={}, deleted=0, after={}",
+                    before, before);
+                return;
+            }
+            Long deleted = reactor.core.publisher.Flux.fromIterable(stale)
+                .flatMap(client::delete, 4)
                 .doOnError(error -> log.warn("清理历史匿名通知订阅失败: {}", error.toString()))
                 .onErrorResume(error -> reactor.core.publisher.Flux.empty())
                 .count()
-                .block(Duration.ofSeconds(15));
+                .block(Duration.ofSeconds(20));
+            int removed = deleted == null ? 0 : deleted.intValue();
+            log.info("历史匿名通知订阅清理完成（HALO-244）: before={}, deleted={}, after={}",
+                before, removed, before - removed);
         } catch (Exception error) {
             log.warn("清理历史匿名通知订阅失败: {}", error.toString());
         }
