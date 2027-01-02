@@ -81,8 +81,6 @@ public class MemberPublicEndpoint implements CustomEndpoint {
                     ? "video" : cfg.getBadgeFoilDesktop());
                 display.put("badgeFoilMobile", cfg.getBadgeFoilMobile() == null
                     ? "canvas" : cfg.getBadgeFoilMobile());
-                display.put("siteBaseRelative",
-                    run.halo.members.MemberLinkBaseInitializer.isSiteBaseRelative());
                 return java.util.Map.of("display", display);
             })
             .flatMap(body -> ServerResponse.ok().bodyValue(body));
@@ -168,9 +166,7 @@ public class MemberPublicEndpoint implements CustomEndpoint {
     }
 
     /**
-     * 匿名可读的成员视图：与 Finder 共用 {@link MemberVo#publicView()} 脱敏前口径，
-     * 仅去掉邮箱与认领/审核令牌等注解，展示字段（含 QQ 号、qlogo 头像、兜底加好友链接、
-     * remark/description/website/background）原样下发。
+     * 匿名可读的成员视图：只保留公开展示字段，去掉邮箱、QQ 号、审核状态与内部标注。
      */
     static ListResult<MemberVo> toPublicView(ListResult<MemberVo> source) {
         List<MemberVo> items = source.getItems().stream()
@@ -180,20 +176,38 @@ public class MemberPublicEndpoint implements CustomEndpoint {
     }
 
     static MemberVo toPublicView(MemberVo source) {
-        var view = source.publicView();
+        var from = source.getSpec();
+        Member.MemberSpec spec = new Member.MemberSpec();
+        spec.setStatus(null);
+        String qqFriendLink = null;
+        String qq = null;
+        if (from != null) {
+            spec.setDisplayName(from.getDisplayName());
+            spec.setSchool(from.getSchool());
+            spec.setAvatar(from.getAvatar());
+            spec.setQqFriendLink(from.getQqFriendLink());
+            spec.setGroupName(from.getGroupName());
+            qqFriendLink = from.getQqFriendLink();
+            qq = from.getQq();
+        }
         Metadata metadata = new Metadata();
         MetadataOperator fromMetadata = source.getMetadata();
         if (fromMetadata != null) {
             metadata.setName(fromMetadata.getName());
             metadata.setCreationTimestamp(fromMetadata.getCreationTimestamp());
         }
-        view.setMetadata(metadata);
-        return view;
+        // 兜底链接由插件统一算好给前台/公开接口用，但 spec.qq 本身仍按脱敏规则保持 null
+        return MemberVo.builder().metadata(metadata).spec(spec)
+            .contactUrl(QqContactLinks.mobileUrl(qqFriendLink, qq))
+            .contactMobileUrl(QqContactLinks.mobileUrl(qqFriendLink, qq))
+            .contactPcUrl(QqContactLinks.pcUrl(qqFriendLink, qq))
+            .contactFallback(QqContactLinks.isFallback(qqFriendLink, qq))
+            .build();
     }
 
     /**
-     * 公开分组视图：成员一律走 {@link #toPublicView(MemberVo)}，
-     * 不让邮箱与认领令牌等注解通过分组接口漏给匿名访客。
+     * 公开分组视图：成员一律走 {@link #toPublicView(MemberVo)} 白名单，
+     * 不让邮箱、QQ 号、审核状态通过分组接口漏给匿名访客。
      */
     static MemberGroupVo toPublicGroup(MemberGroupVo source) {
         List<MemberVo> members = source.getMembers() == null

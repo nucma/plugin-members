@@ -94,30 +94,4 @@ class MemberEndpointTest {
         org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
             () -> MemberPublicEndpoint.parseQueryInt("101", "size", 1, 100));
     }
-
-    @Test
-    @DisplayName("Referer 只按路径末段精确推断用途，query 不参与判断（HALO-254）")
-    void infersPurposeFromRefererPathOnly() {
-        assertEquals("claim", MemberEndpoint.inferPurposeFromReferer("https://site.example/members/claim"));
-        assertEquals("withdraw", MemberEndpoint.inferPurposeFromReferer("https://site.example/withdraw/"));
-        assertNull(MemberEndpoint.inferPurposeFromReferer("https://site.example/members?from=/claim"));
-        assertNull(MemberEndpoint.inferPurposeFromReferer("https://site.example/claim-flow?x=claim"));
-        assertEquals("claim",
-            MemberEndpoint.inferPurposeFromReferer("https://site.example/claim?next=/withdraw"));
-        assertNull(MemberEndpoint.inferPurposeFromReferer("https://site.example/members?next=/claim"));
-        assertNull(MemberEndpoint.inferPurposeFromReferer("not a uri"));
-    }
-
-    @Test
-    @DisplayName("验证码绑定规范化字段哈希，资料变化即哈希变化（HALO-082）")
-    void bindsCodeToNormalizedFieldHash() {
-        assertEquals("", MemberEndpoint.normalizedFieldHash(null, null, null, null));
-        String original = MemberEndpoint.normalizedFieldHash("张三", "清华大学", "union", null);
-        assertEquals(original,
-            MemberEndpoint.normalizedFieldHash(" 张三 ", "清华大学", "union", null));
-        org.junit.jupiter.api.Assertions.assertNotEquals(original,
-            MemberEndpoint.normalizedFieldHash("李四", "清华大学", "union", null));
-        org.junit.jupiter.api.Assertions.assertNotEquals(original,
-            MemberEndpoint.normalizedFieldHash("张三", "清华大学", "other", null));
-    }
 }

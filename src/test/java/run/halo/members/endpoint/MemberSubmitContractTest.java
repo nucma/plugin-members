@@ -80,8 +80,7 @@ class MemberSubmitContractTest {
         when(securityService.isRequestAllowed(any(), any(), any())).thenReturn(true);
         when(rateLimitService.isRequestAllowed(any(), anyInt(), any(Duration.class)))
             .thenReturn(true);
-        when(captchaService.verifyChallenge(any(), any(org.springframework.web.reactive.function.server.ServerRequest.class), any(), any())).thenReturn(true);
-        when(codeService.peekCode(any(), any())).thenReturn(true);
+        when(captchaService.verifyChallenge(any(), any())).thenReturn(true);
         when(codeService.verifyCode(any(), any())).thenReturn(true);
     }
 
@@ -89,7 +88,6 @@ class MemberSubmitContractTest {
     @DisplayName("邮箱验证码无效返回 400 problem+json")
     void invalidApplyCodeIsBadRequest() {
         // 0.0.58 起图形验证码只作发码闸门，提交阶段唯一的凭据是邮箱码。
-        when(codeService.peekCode(any(), any())).thenReturn(false);
         when(codeService.verifyCode(any(), any())).thenReturn(false);
 
         submit()
@@ -103,7 +101,7 @@ class MemberSubmitContractTest {
     void invalidCaptchaDoesNotBlockSubmit() {
         // widget 提交不回传图码且图码已在发码步骤消费；提交端不得再校验它，
         // 否则开启 enableSubmitCaptcha 的站点所有申请都会被 400 拒绝。
-        when(captchaService.verifyChallenge(any(), any(org.springframework.web.reactive.function.server.ServerRequest.class), any(), any())).thenReturn(false);
+        when(captchaService.verifyChallenge(any(), any())).thenReturn(false);
         when(memberService.submitMember(any())).thenReturn(Mono.empty());
 
         submit().expectStatus().is2xxSuccessful();
@@ -189,7 +187,6 @@ class MemberSubmitContractTest {
     @Test
     @DisplayName("错误响应使用 application/problem+json")
     void errorUsesProblemJsonContentType() {
-        when(codeService.peekCode(any(), any())).thenReturn(false);
         when(codeService.verifyCode(any(), any())).thenReturn(false);
 
         submit().expectHeader().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON);
@@ -198,18 +195,18 @@ class MemberSubmitContractTest {
     @Test
     @DisplayName("验证码被限流返回 429、验证码服务不可用返回 503")
     void captchaIssueStatusCodes() {
-        when(captchaService.issue(any(), any(), any())).thenReturn(
+        when(captchaService.issue(any(), any())).thenReturn(
             Mono.just(captchaIssue(MemberCaptchaService.IssueStatus.RATE_LIMITED)));
 
-        client.post().uri(CAPTCHA + "?purpose=apply").exchange()
+        client.post().uri(CAPTCHA).exchange()
             .expectStatus().isEqualTo(429)
             .expectBody().jsonPath("$.type")
             .isEqualTo("https://halo.run/probs/request-not-permitted");
 
-        when(captchaService.issue(any(), any(), any())).thenReturn(
+        when(captchaService.issue(any(), any())).thenReturn(
             Mono.just(captchaIssue(MemberCaptchaService.IssueStatus.UNAVAILABLE)));
 
-        client.post().uri(CAPTCHA + "?purpose=apply").exchange()
+        client.post().uri(CAPTCHA).exchange()
             .expectStatus().isEqualTo(503)
             .expectBody().jsonPath("$.type")
             .isEqualTo("https://halo.run/probs/member-application-unavailable");
@@ -218,23 +215,15 @@ class MemberSubmitContractTest {
     @Test
     @DisplayName("验证码下发成功返回 200 与 base64 图片")
     void captchaIssueSucceeds() {
-        when(captchaService.issue(any(), any(), any())).thenReturn(
+        when(captchaService.issue(any(), any())).thenReturn(
             Mono.just(new MemberCaptchaService.IssueResult(
                 MemberCaptchaService.IssueStatus.ISSUED, "challenge-1",
                 new byte[] {1, 2, 3}, 300, 0)));
 
-        client.post().uri(CAPTCHA + "?purpose=apply").exchange()
+        client.post().uri(CAPTCHA).exchange()
             .expectStatus().isOk()
             .expectHeader().cacheControl(CacheControl.noStore())
             .expectBody().jsonPath("$.challengeId").isEqualTo("challenge-1");
-    }
-
-    @Test
-    @DisplayName("缺少 purpose 且无法从 Referer 推断时明确 400，不静默落 apply（HALO-192）")
-    void captchaRequiresPurpose() {
-        client.post().uri(CAPTCHA).exchange()
-            .expectStatus().isBadRequest()
-            .expectBody().jsonPath("$.title").isEqualTo("参数错误");
     }
 
     private WebTestClient.ResponseSpec submit() {

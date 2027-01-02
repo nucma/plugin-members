@@ -32,15 +32,9 @@ public class VerificationCodeService {
      */
     private static final int MAX_ATTEMPTS = 5;
 
-    /** 同时跟踪的验证码条目上限：防止不同 key 灌满内存。 */
-    static final int MAX_TRACKED_EMAILS = 2_000;
-
     private static final SecureRandom RANDOM = new SecureRandom();
 
     private final ConcurrentHashMap<String, VerificationCodeEntry> codeStore = new ConcurrentHashMap<>();
-
-    /** 写路径与淘汰互斥：保证「判空/写入/满额淘汰」对整表原子（HALO-153/199）。 */
-    private final Object codeLock = new Object();
 
     /**
      * 生成验证码并存储
@@ -51,14 +45,8 @@ public class VerificationCodeService {
     public String generateCode(String email) {
         String code = generateRandomCode();
         VerificationCodeEntry entry = new VerificationCodeEntry(code, Instant.now());
-        synchronized (codeLock) {
-            boolean newKey = !codeStore.containsKey(email);
-            codeStore.put(email, entry);
-            // 仅新增 key 才需要淘汰：替换本 key 已有码不得挤掉他人验证码（HALO-199）
-            if (newKey) {
-                pruneIfNeededLocked(email);
-            }
-        }
+        codeStore.put(email, entry);
+        
         log.info("验证码已生成并存储");
         return code;
     }
@@ -113,65 +101,6 @@ public class VerificationCodeService {
     }
 
     /**
-     * 原子占位发码：仅当该 key 当前不存在有效验证码时才生成并写入。
-     *
-     * <p>原实现先用 {@link #hasValidCode} 检查再 {@link #generateCode} 写入，两个并发请求
-     * 会同时通过检查，导致同一邮箱收到两封验证码邮件。这里用 {@code compute} 在桶锁内
-     * 一步完成「判空 + 写入」，已存在有效码返回 {@code null}。
-     *
-     * @param email 邮箱地址（作为验证码的 key）
-     * @return 新生成的 6 位验证码；若已存在有效验证码则返回 {@code null}
-     */
-    public String generateCodeIfAbsent(String email) {
-        String generated = generateRandomCode();
-        VerificationCodeEntry entry = new VerificationCodeEntry(generated, Instant.now());
-        synchronized (codeLock) {
-            boolean newKey = !codeStore.containsKey(email);
-            VerificationCodeEntry previous = codeStore.compute(email, (key, existing) -> {
-                if (existing != null && !existing.isExpired()) {
-                    return existing;
-                }
-                return entry;
-            });
-            if (previous != entry) {
-                return null;
-            }
-            // 仅新增 key 才淘汰最旧条目，避免替换本 key 过期码时挤掉他人（HALO-199）
-            if (newKey) {
-                pruneIfNeededLocked(email);
-            }
-        }
-        log.info("验证码已生成并存储");
-        return generated;
-    }
-
-    /**
-     * 只校验不消费：调用方完成状态/占用等冲突判定后再通过 {@link #verifyCode} 消费，
-     * 保证 409 冲突时验证码不失效（HALO-062/217）。失败次数同样受限。
-     */
-    public boolean peekCode(String email, String code) {
-        if (email == null || code == null) {
-            return false;
-        }
-        byte[] expected = code.getBytes(StandardCharsets.UTF_8);
-        boolean[] matched = {false};
-        codeStore.computeIfPresent(email, (key, entry) -> {
-            if (entry.isExpired() || entry.getAttempts() >= MAX_ATTEMPTS) {
-                return null;
-            }
-            if (MessageDigest.isEqual(entry.getCode().getBytes(StandardCharsets.UTF_8), expected)) {
-                matched[0] = true;
-                return entry;
-            }
-            if (entry.incrementAttempts() >= MAX_ATTEMPTS) {
-                return null;
-            }
-            return entry;
-        });
-        return matched[0];
-    }
-
-    /**
      * 检查是否有有效的验证码（未过期）
      * 
      * @param email 邮箱地址
@@ -183,8 +112,7 @@ public class VerificationCodeService {
             return false;
         }
         if (entry.isExpired()) {
-            // 双参删除只移除刚才看到的那一条，避免误删并发生成的新码（HALO-199）
-            codeStore.remove(email, entry);
+            codeStore.remove(email);
             return false;
         }
         return true;
@@ -204,49 +132,13 @@ public class VerificationCodeService {
         codeStore.remove(email);
     }
 
-    /** 发信失败回滚时只作废指定验证码，避免误删另一请求刚生成的新码（HALO-199）。 */
-    public void invalidateIfMatches(String email, String code) {
-        if (email == null || code == null) {
-            return;
-        }
-        codeStore.computeIfPresent(email, (key, entry) ->
-            MessageDigest.isEqual(entry.getCode().getBytes(StandardCharsets.UTF_8),
-                code.getBytes(StandardCharsets.UTF_8)) ? null : entry);
+    /** 插件停用：清空未过期验证码与失败尝试。 */
+    public void clear() {
+        codeStore.clear();
     }
 
     public void cleanup() {
         codeStore.entrySet().removeIf(entry -> entry.getValue().isExpired());
-    }
-
-    /** 插件停用：连未过期验证码与失败尝试一并清空（HALO-073/158）。 */
-    public void clear() {
-        synchronized (codeLock) {
-            codeStore.clear();
-        }
-    }
-
-    /**
-     * 清理过期条目；仍超上限时只淘汰最旧条目，且不淘汰当前正在写入的 key（HALO-153/199）。
-     * 必须在 {@link #codeLock} 内调用；删除使用双参 {@code remove(key, value)}，
-     * 只移除快照里看到的那一条，绝不误删并发写入的新验证码。
-     */
-    private void pruneIfNeededLocked(String keepKey) {
-        if (codeStore.size() < MAX_TRACKED_EMAILS) {
-            return;
-        }
-        codeStore.entrySet().removeIf(e -> e.getValue().isExpired());
-        int excess = codeStore.size() - (MAX_TRACKED_EMAILS - 1);
-        if (excess <= 0) {
-            return;
-        }
-        var victims = codeStore.entrySet().stream()
-            .filter(e -> !e.getKey().equals(keepKey))
-            .sorted(java.util.Comparator.comparing(e -> e.getValue().getCreatedAt()))
-            .limit(excess)
-            .toList();
-        for (var victim : victims) {
-            codeStore.remove(victim.getKey(), victim.getValue());
-        }
     }
 
     /**
@@ -279,10 +171,6 @@ public class VerificationCodeService {
 
         boolean isExpired() {
             return Instant.now().isAfter(createdAt.plus(CODE_EXPIRE_DURATION));
-        }
-
-        Instant getCreatedAt() {
-            return createdAt;
         }
     }
 }
