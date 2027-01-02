@@ -17,12 +17,14 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.regex.Pattern;
+import javax.net.ssl.SSLException;
 import org.jsoup.Jsoup;
 import org.jsoup.nodes.Element;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.client.reactive.ReactorClientHttpConnector;
 import org.springframework.stereotype.Component;
 import org.springframework.web.reactive.function.client.WebClient;
+import io.netty.handler.ssl.SslContext;
 import io.netty.util.concurrent.EventExecutor;
 import io.netty.resolver.AbstractAddressResolver;
 import io.netty.resolver.AddressResolver;
@@ -163,12 +165,25 @@ public class WebSearchClient {
             .configure(builder -> builder.endpointIdentificationAlgorithm("HTTPS"));
     }
 
+    /**
+     * 生成已启用的 Netty SslContext 再交给 SslProvider（HALO-056）：
+     * reactor-netty 1.4 移除了 {@code sslContext(ProtocolSslContextSpec)} 重载，
+     * 直接传 SslContext 的调用在 1.0～1.4 均存在，避免插件在生产 Halo 2.28.2 启动 NoSuchMethodError。
+     */
+    static SslContext httpsSslContext() {
+        try {
+            return httpsClientSsl().sslContext();
+        } catch (SSLException error) {
+            throw new IllegalStateException("HTTPS 客户端 SSL 上下文初始化失败", error);
+        }
+    }
+
     // 不自动跟随重定向：每一跳都先用 isSafe 重新校验目标地址，并用固定公网 IP 解析器连接
     private final WebClient htmlClient = WebClient.builder()
         .clientConnector(new ReactorClientHttpConnector(
             HttpClient.create().followRedirect(false).responseTimeout(Duration.ofSeconds(8))
                 .resolver(PINNED_PUBLIC_DNS)
-                .secure(ssl -> ssl.sslContext(httpsClientSsl()))))
+                .secure(ssl -> ssl.sslContext(httpsSslContext()))))
         .codecs(codecs -> codecs.defaultCodecs().maxInMemorySize(1536 * 1024))
         .build();
 
@@ -176,7 +191,7 @@ public class WebSearchClient {
         .clientConnector(new ReactorClientHttpConnector(
             HttpClient.create().followRedirect(false).responseTimeout(Duration.ofSeconds(5))
                 .resolver(PINNED_PUBLIC_DNS)
-                .secure(ssl -> ssl.sslContext(httpsClientSsl()))))
+                .secure(ssl -> ssl.sslContext(httpsSslContext()))))
         .codecs(codecs -> codecs.defaultCodecs().maxInMemorySize(256 * 1024))
         .build();
 
