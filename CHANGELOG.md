@@ -1,5 +1,11 @@
 # 更新日志
 
+## 0.0.117 · 2027-01-02（HALO-056 生产启动 NoSuchMethodError 修复）
+
+*影响面：仅修复成员插件在生产 Halo 2.28.2（reactor-netty 1.4.0）启动失败；无功能与数据变更。*
+- 【高】HALO-056：`WebSearchClient` 改为先用 `TcpSslContextSpec.configure(...).sslContext()` 生成 Netty `SslContext`，再调用 `ssl.sslContext(SslContext)`；reactor-netty 1.4 已移除 `sslContext(ProtocolSslContextSpec)` 重载，0.0.116 在生产启动即 `NoSuchMethodError` 进入 FAILED。
+- 【验证】`./gradlew test build` 302 项全绿；生产升级后 STARTED 待验证。
+
 ## 0.0.116 · 2027-01-02（第六轮总表成员侧处置）
 
 *影响面：公开视图 QQ 与头像恢复、直通口令与通知 outbox、验证码与头像代理、批量导入导出、巡检与 MCP；成员数据与已有配置不变。*
