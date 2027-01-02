@@ -84,19 +84,21 @@ class MemberVoTest {
     }
 
     @Test
-    @DisplayName("公开视图保留公开 QQ 与 qlogo 头像，剔除含邮箱/令牌的 background 与待审注解")
+    @DisplayName("公开视图恢复脱敏前字段：保留 QQ/头像/background，仅清空邮箱与注解")
     void publicViewStripsPiiAndPendingProfileAnnotations() {
         var member = member("m5", "2024-03-01T10:00:00Z");
         member.getSpec().setQq("12345678");
         member.getSpec().setAvatar("https://q1.qlogo.cn/g?b=qq&nk=12345678&s=160");
         member.getSpec().setBackground("邮箱 contact@example.com");
+        member.getSpec().setEmail("secret@example.com");
         member.getMetadata().setAnnotations(new java.util.HashMap<>(java.util.Map.of(
             "member.plugin.halo.run/claim-profile-pending",
             "{\"displayName\":\"李四\"}",
             "member.plugin.halo.run/review-action", "APPROVED")));
 
         var publicView = MemberVo.from(member).publicView();
-        assertThat(publicView.getSpec().getBackground()).isNull();
+        assertThat(publicView.getSpec().getBackground()).isEqualTo("邮箱 contact@example.com");
+        assertThat(publicView.getSpec().getEmail()).isNull();
         assertThat(publicView.getSpec().getQq()).isEqualTo("12345678");
         assertThat(publicView.getSpec().getAvatar())
             .isEqualTo("https://q1.qlogo.cn/g?b=qq&nk=12345678&s=160");
@@ -109,8 +111,8 @@ class MemberVoTest {
     }
 
     @Test
-    @DisplayName("Finder 公开视图白名单剔除 remark/description/website/origin 与其中的邮箱，保留公开 QQ/兜底链接")
-    void publicViewWhitelistsOnlyDisplayFields() {
+    @DisplayName("公开视图按脱敏前口径保留 remark/description/website/origin/status，仅邮箱置空")
+    void publicViewRestoresPreDesensitizationFields() {
         var member = member("m6", "2024-03-01T10:00:00Z");
         member.getSpec().setQq("12345678");
         member.getSpec().setRemark("加我 12345678 或 12345678@qq.com");
@@ -121,17 +123,18 @@ class MemberVoTest {
         member.getSpec().setBackground("邮箱 contact@example.com");
         member.getSpec().setDisplayName("张三");
         member.getSpec().setSchool("示范大学");
+        member.getSpec().setEmail("zhangsan@example.com");
 
         var publicView = MemberVo.from(member).publicView();
         var spec = publicView.getSpec();
-        assertThat(spec.getRemark()).isNull();
-        assertThat(spec.getDescription()).isNull();
-        assertThat(spec.getWebsite()).isNull();
-        assertThat(spec.getOrigin()).isNull();
-        assertThat(spec.getStatus()).isNull();
+        assertThat(spec.getRemark()).isEqualTo("加我 12345678 或 12345678@qq.com");
+        assertThat(spec.getDescription()).isEqualTo("私聊 12345678");
+        assertThat(spec.getWebsite()).isEqualTo("https://example.com/12345678");
+        assertThat(spec.getOrigin()).isEqualTo("FORM");
+        assertThat(spec.getStatus()).isEqualTo("APPROVED");
         assertThat(spec.getEmail()).isNull();
         assertThat(spec.getQq()).isEqualTo("12345678");
-        assertThat(spec.getBackground()).isNull();
+        assertThat(spec.getBackground()).isEqualTo("邮箱 contact@example.com");
         assertThat(spec.getDisplayName()).isEqualTo("张三");
         assertThat(spec.getSchool()).isEqualTo("示范大学");
         assertThat(publicView.getAvatar())
@@ -140,8 +143,8 @@ class MemberVoTest {
     }
 
     @Test
-    @DisplayName("公开视图自由文本夹带邮箱或令牌时剔除，但允许公开 QQ")
-    void publicViewStripsEmailAndTokenInFreeText() {
+    @DisplayName("公开视图不再按白名单裁剪自由文本（脱敏前方案）")
+    void publicViewKeepsFreeTextAsIs() {
         var member = member("m7", "2024-03-01T10:00:00Z");
         member.getSpec().setQq("12345678");
         member.getSpec().setDisplayName("张三 12345678");
@@ -152,8 +155,8 @@ class MemberVoTest {
 
         var spec = MemberVo.from(member).publicView().getSpec();
         assertThat(spec.getDisplayName()).isEqualTo("张三 12345678");
-        assertThat(spec.getSchoolAlias()).isNull();
-        assertThat(spec.getGroupName()).isNull();
+        assertThat(spec.getSchoolAlias()).isEqualTo("邮箱 a@b.com");
+        assertThat(spec.getGroupName()).isEqualTo("token=abcdefghijklmnopqrstuvwxyz012345");
         assertThat(spec.getBadgeStyle()).isEqualTo("gold");
         assertThat(spec.getVerifiedStyle()).isEqualTo("classic");
     }

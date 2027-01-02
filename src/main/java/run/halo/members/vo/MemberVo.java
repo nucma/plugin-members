@@ -109,41 +109,21 @@ public class MemberVo {
     }
 
     /**
-     * 面向主题模板与匿名接口的展示视图（HALO-049/063/331）：
+     * 面向主题模板与匿名接口的展示视图（公开成员列表口径）：
      *
-     * <p>QQ 号按设计属于公开信息（2027-01-02 用户更正）：{@code spec.qq}、qlogo 头像、
-     * 好友链接与 QQ 加好友兜底链接原样下发，主题无需改动即可恢复成员头像。
-     * 其余仍按白名单裁剪：邮箱、认领令牌/审核令牌、内部注解、审核状态以及
-     * remark/description/website/origin 等字段一律不透出；保留字段中若夹带邮箱或
-     * 令牌等其它 PII/凭据，也会整项剔除，杜绝绕过白名单。</p>
+     * <p>按站长要求恢复为「脱敏之前」的结构：保留原始 spec 的全部展示字段
+     * （remark/description/website/origin/status/background 与 QQ 号、qlogo 头像、
+     * 好友链接、QQ 兜底链接均原样下发），仅屏蔽邮箱、认领/审核令牌等注解与凭据。
+     * 主题成员页工作证背面的档案简介依赖 remark/description，白名单裁剪会导致简介消失。</p>
      */
     public MemberVo publicView() {
         var source = copySpec(spec);
-        String qq = null;
-        String qqFriendLink = null;
-        String avatarUrl = null;
+        String qq = source == null ? null : source.getQq();
+        String qqFriendLink = source == null ? null : source.getQqFriendLink();
+        String avatarUrl = source == null ? null : source.getAvatar();
         if (source != null) {
-            var publicSpec = new Member.MemberSpec();
-            // MemberSpec.status 默认 PENDING，公开视图显式置空避免带出审核状态
-            publicSpec.setStatus(null);
-            // 白名单：仅公开展示字段，remark/description/website/origin/status/email 全部丢弃
-            publicSpec.setDisplayName(safeFreeText(source.getDisplayName()));
-            publicSpec.setSchool(safeFreeText(source.getSchool()));
-            publicSpec.setSchoolAlias(safeFreeText(source.getSchoolAlias()));
-            publicSpec.setGroupName(safeFreeText(source.getGroupName()));
-            publicSpec.setJoinedAt(source.getJoinedAt());
-            publicSpec.setSortOrder(source.getSortOrder());
-            publicSpec.setBadgeStyle(safeFreeText(source.getBadgeStyle()));
-            publicSpec.setVerified(source.getVerified());
-            publicSpec.setVerifiedStyle(safeFreeText(source.getVerifiedStyle()));
-            qq = safeFreeText(source.getQq());
-            qqFriendLink = safeFreeText(source.getQqFriendLink());
-            avatarUrl = safeFreeText(source.getAvatar());
-            publicSpec.setQq(qq);
-            publicSpec.setQqFriendLink(qqFriendLink);
-            publicSpec.setAvatar(avatarUrl);
-            publicSpec.setBackground(safeFreeText(source.getBackground()));
-            source = publicSpec;
+            // 公开视图从不返回邮箱字段（与脱敏前一致）
+            source.setEmail(null);
         }
         Metadata metadata = new Metadata();
         MetadataOperator fromMetadata = sanitizeMetadata(this.metadata);
@@ -153,20 +133,14 @@ public class MemberVo {
             metadata.setCreationTimestamp(fromMetadata.getCreationTimestamp());
             metadata.setDeletionTimestamp(fromMetadata.getDeletionTimestamp());
             if (fromMetadata.getLabels() != null) {
-                var safeLabels = new java.util.HashMap<String, String>();
-                fromMetadata.getLabels().forEach((key, value) -> {
-                    if (safeFreeText(key) != null && safeFreeText(value) != null) {
-                        safeLabels.put(key, value);
-                    }
-                });
-                metadata.setLabels(safeLabels);
+                metadata.setLabels(new java.util.HashMap<>(fromMetadata.getLabels()));
             }
         }
-        // 显式空注解：保证脱敏视图序列化后也没有任何 annotations 键
+        // 显式空注解：保证认领令牌摘要等任何注解都不会随视图外泄
         metadata.setAnnotations(new java.util.HashMap<>());
         String topAvatar = avatarUrl != null && !avatarUrl.isBlank()
             ? avatarUrl
-            : safeFreeText(AvatarUtils.defaultQqAvatar(qq));
+            : AvatarUtils.defaultQqAvatar(qq);
         return MemberVo.builder()
             .metadata(metadata)
             .spec(source)
@@ -178,28 +152,6 @@ public class MemberVo {
             .contactPcUrl(QqContactLinks.pcUrl(qqFriendLink, qq))
             .contactFallback(QqContactLinks.isFallback(qqFriendLink, qq))
             .build();
-    }
-
-    private static final java.util.regex.Pattern EMAIL_IN_TEXT =
-        java.util.regex.Pattern.compile("[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}");
-
-    private static final java.util.regex.Pattern TOKEN_IN_TEXT =
-        java.util.regex.Pattern.compile(
-            "(?i)(token=|claim-token|submit-review-token|withdraw-token|"
-                + "[A-Za-z0-9_-]{32,}|\\b[0-9a-f]{64}\\b)");
-
-    /**
-     * 自由文本字段：含邮箱地址或认领/审核令牌等其它 PII 与凭据时一律剔除。
-     * QQ 号与 qlogo 头像按公开设计允许保留（HALO-331）。
-     */
-    static String safeFreeText(String value) {
-        if (value == null || value.isBlank()) {
-            return null;
-        }
-        if (EMAIL_IN_TEXT.matcher(value).find() || TOKEN_IN_TEXT.matcher(value).find()) {
-            return null;
-        }
-        return value;
     }
 
     /**

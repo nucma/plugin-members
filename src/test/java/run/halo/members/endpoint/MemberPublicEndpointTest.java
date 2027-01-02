@@ -48,7 +48,7 @@ class MemberPublicEndpointTest {
     }
 
     @Test
-    @DisplayName("公开成员列表只保留展示字段")
+    @DisplayName("公开成员列表恢复脱敏前字段，仅邮箱置空")
     void stripsPrivateFields() {
         var result = new ListResult<>(1, 20, 1, List.of(fullMember()));
 
@@ -66,10 +66,10 @@ class MemberPublicEndpointTest {
             publicMember.getSpec().getQqFriendLink());
 
         assertNull(publicMember.getSpec().getEmail());
-        assertNull(publicMember.getSpec().getStatus());
-        assertNull(publicMember.getSpec().getOrigin());
-        assertNull(publicMember.getSpec().getPriority());
-        // 背景图属于展示白名单，无邮箱/令牌时与 Finder 共用同一口径放行
+        // 脱敏前口径：展示相关字段原样保留
+        assertEquals("APPROVED", publicMember.getSpec().getStatus());
+        assertEquals("FORM", publicMember.getSpec().getOrigin());
+        assertEquals(9, publicMember.getSpec().getPriority());
         assertEquals("https://internal.example.com/bg.png", publicMember.getSpec().getBackground());
     }
 
@@ -152,9 +152,9 @@ class MemberPublicEndpointTest {
         // 邮箱、内部状态等私有字段一个都不能漏；QQ 与头像按公开设计放行
         assertNull(member.getSpec().getEmail());
         assertEquals("12345678", member.getSpec().getQq());
-        assertNull(member.getSpec().getStatus());
-        assertNull(member.getSpec().getOrigin());
-        assertNull(member.getSpec().getPriority());
+        assertEquals("APPROVED", member.getSpec().getStatus());
+        assertEquals("FORM", member.getSpec().getOrigin());
+        assertEquals(9, member.getSpec().getPriority());
         assertEquals("https://internal.example.com/bg.png", member.getSpec().getBackground());
         assertNull(member.getMetadata().getAnnotations());
     }
