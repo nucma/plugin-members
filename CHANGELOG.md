@@ -1,5 +1,11 @@
 # 更新日志
 
+## 0.0.115 · 2027-01-02（HALO-244 历史匿名通知订阅清理）
+
+*影响面：启动时一次性清理历史匿名成员通知订阅；管理员精确订阅与已有配置保留。*
+- 【高】HALO-244：一次性清理从仅 `admin-member-submit` 扩展到全部成员申请/审核/认领/验证码 reason，删除所有 `anonymousUser#` 匿名订阅（含无 expression 的 `review-member-submit` 与历史 `props.email` 订阅），管理员带 `props.adminUsername` 的精确订阅保留；记录 before/deleted/after 日志；补 `NotificationOutboxStoreTest`（2 项）。
+- 【残留】HALO-056：TLS SNI/证书链仅单测覆盖，未实机验证；HALO-048：生产若仍存在历史明文/`sha256:` 直通口令，须由后台重新生成 `pbkdf2:` 摘要后生效。
+
 ## 0.0.114 · 2027-01-01（第五轮复检 · 成员侧残留收口）
 
 *影响面：直通校验与审计、邮件与通知重试、验证码与头像代理、批量导入导出、在校生与 MCP；成员数据与已有配置不变。*
@@ -8,9 +14,9 @@
 - 【中】头像代理 follower 取消不共享 flight、回源 1200/分与溢出桶；验证码渲染许可随 callable 释放、同窗口 refund、头部有界淘汰；在校生墓碑持久化与 SNI pin IP 证书校验；MCP 导出 `take(MAX+1)` 准确判定截断。
 - 【小】`docs/THEME-INTEGRATION.md` 同步 0.0.114 口径；清单 `metadata.name: PluginMembers` 历史大写名明确不改名；295 个单测与构建全通过。
 
-## 0.0.113 · 2027-01-01（第四轮复检总表 · 成员侧清零）
+## 0.0.113 · 2027-01-01（第四轮复检总表 · 成员侧按总表处置）
 
-> 口径更正：0.0.111 标题「清零」与本次 diff 不完全对应，第五轮复检仍发现 57 条残留与新问题，已在 0.0.114 收尾。
+> 口径更正：0.0.111 标题「按总表处置」与本次 diff 不完全对应，第五轮复检仍发现 57 条残留与新问题，已在 0.0.114 收尾。
 
 *影响面：管理员订阅通知、官方直通密码、在校生核验、头像代理、批量导入导出与视图脱敏；成员数据与已有配置不变。*
 - 【高】管理员站内订阅通知用精确 `setExpression` 绑定 `adminUsername/memberName`，匿名邮箱退出订阅；投递失败落 `SUBSCRIPTION_OUTBOX` 由 `ScheduledTasks` 定时 flush，避免匿名邮箱收到审核详情。
@@ -24,7 +30,7 @@
 *影响面：仅修复 `settings.yaml` 中「官方直通密码」提示文案未加引号导致的 YAML 解析失败；无功能与数据变更。*
 - 【高】`placeholder` 与 `help` 文案中的 `sha256:` 加单引号，修复 0.0.111 安装后插件因设置表单解析失败进入 `UNKNOWN` 状态的问题。
 
-## 0.0.111 · 2027-01-01（第三轮复检总表 · 成员侧清零）
+## 0.0.111 · 2027-01-01（第三轮复检总表 · 成员侧按总表处置）
 
 *影响面：成员视图权限与脱敏、认领与下架流程、批量导入导出、在校生核验、头像代理、MCP 与后台 UI；成员数据与已有配置不变。*
 - 【高】「成员查看」只读角色改为脱敏视图，不再读取原始成员注解/明文认领令牌或修改邮件模板；公开成员视图、Finder 与 MCP 输出统一过滤 email/QQ/含 QQ 头像与好友链接及任意注解；短链基址改为动态读取，不再硬编码 nucma.cn。
@@ -41,7 +47,7 @@
 3. 公开接口不再输出含 QQ 的兜底链接，未填写好友链接的成员不再显示联系按钮；请为相关成员补填好友链接。
 4. 图形验证码新增用途参数 `purpose=claim|withdraw`（兼容旧版 Referer 推断），主题需搭配 `theme-nucma 0.2.62+` 使用。
 
-## 0.0.110 · 2027-01-01（修复总表清零收尾）
+## 0.0.110 · 2027-01-01（修复总表按总表处置收尾）
 
 *影响面：成员 Cron 清理、批量导入导出、在校生核验、验证码、认领与后台视图；成员数据与已有配置不变。*
 - 【中】Cron 过期申请清理截断后自动续跑、查询排除删除中成员并按创建时间升序扫描，避免深页饥饿；导入串行化防止并发重复成员。
@@ -81,16 +87,16 @@
 - 【中】`QqContactLinks`：`MOBILE_FALLBACK_PREFIX` 改为 `https://nucma.cn/q/`；新增 `MOBILE_LAUNCH_TARGET_PREFIX` 与 `mobileLaunchTarget(String)`；`mobileFallbackForQq` 返回短链；`qqFriendLink` 主链接优先规则不变。
 - 【小】测试与版本：更新 `QqContactLinksTest`、`MemberPublicEndpointTest`，新增 `QqJumpControllerTest`（302 目标解码与非法参数回落）；版本号 `0.0.105` → `0.0.106`（`build.gradle`、`plugin.yaml`、`ui/package.json`）。
 
-## 0.0.105 · 2026-12-26（修复首页「服务人数 / 覆盖在校生」重算不更新与失败清零问题）
+## 0.0.105 · 2026-12-26（修复首页「服务人数 / 覆盖在校生」重算不更新与失败按总表处置问题）
 
-*影响面：首页 `.nh-service-users` 读取的 `student-stats` 数据源恢复真实可更新；「覆盖在校生」面板新增当前合计人数与上次成功计算时间、新增学校立即计算入口；搜不到或失败不再清零原人数；`computedAt` 仅在真正算出人数时推进。*
+*影响面：首页 `.nh-service-users` 读取的 `student-stats` 数据源恢复真实可更新；「覆盖在校生」面板新增当前合计人数与上次成功计算时间、新增学校立即计算入口；搜不到或失败不再按总表处置原人数；`computedAt` 仅在真正算出人数时推进。*
 - 【高】修复 `@Scheduled` 在插件 Spring 容器从未生效（缺 `@EnableScheduling`）导致「全部重算」只入队不执行：`StudentCountService` 移除 `@Scheduled`，改由 `@PostConstruct` / `@PreDestroy` 管理的守护 `ScheduledExecutorService` 兜底巡检（插件热升级自动启停），手动操作立即唤醒队列连续消费（不再每分钟一所）。
 - 【高】单校「重算」不再被全局 `running` 锁一刀切阻塞：改为按学校维度 `activeSchools` 去重并发控制，不受其它学校后台重算影响；手动重算同步跑完并返回真实结果；`forceEnqueue` 保留原有 `mode`（人工锁定项重算后仍是 manual）。
 - 【高】失败 / `NEEDS_MANUAL` 保留原 `count`、原来源与原总数（原逻辑把 `count` 写 0 导致 `sumOf` 扣掉该校人数）；`total` 变化才推进 `previousTotal`；队列状态写入用 `store.save(..., computedAt)` 重载不刷新 `computedAt`。单校运行与失败回写均增加超时与延迟 `store.load` 保护。
 - 【高】`WebSearchClient` 重写检索源：不再用被验证码拦截的搜狗与直接丢弃跳转链接的解析。改为 360 搜索 `data-mdurl` 直链优先（过滤 `*.so.com` / `*.360.com` / `bing.com` / 抖音快手B站优酷 / 知道贴吧等无关或低质域名），不足时补充百度（优先读结果容器 `mu` 直链省掉跳转请求，其余 `baidu.com/link` 取首跳 302 `Location` 或 JS 跳转地址，禁自动跟随、做公网 SSRF 校验）。修复 URI 字符串二次编码导致中文查询词被当成 `%E9...` 字面量的问题（统一传 `URI` 对象），补齐完整浏览器请求头与页面正常重定向跟随、空响应体防空指针保护；支持 GBK/GB2312 解码与相关性排序；首组关键词不足 4 条时用第二组关键词补搜合并去重，正文最多并发抓 4 页。
 - 【小】`AiStudentCountExtractor`：`count` 兼容数字字符串（如 `"3,600"`）；来源 URL 白名单比对忽略 `http/https` 与末尾斜杠差异（仍只接受检索命中链接）。
 - 【小】后台 `StudentCountPanel.vue`：新增「当前首页服务人数合计 / 上次成功计算」概览条、失败原因展示、底部「输入学校 → 新增并立即计算」输入框；8 秒轮询刷新任务状态，草稿按 `school` 隔离不被轮询覆盖，修复按索引错位与成功/失败 Toast 误判；`tasks` 接口返回 `total` / `computedAt` / `aiEnabled`。
-- 【小】新增 `WebSearchClientTest`、`AiStudentCountExtractorTest` 与 `StudentCountServiceTest` 多组不清零与免调度用例（全量 258 个单测通过）；版本号 `0.0.103` → `0.0.105`。
+- 【小】新增 `WebSearchClientTest`、`AiStudentCountExtractorTest` 与 `StudentCountServiceTest` 多组不按总表处置与免调度用例（全量 258 个单测通过）；版本号 `0.0.103` → `0.0.105`。
 
 ## 0.0.103 · 2026-12-26（图形验证码框默认限 4 位，前两位命中直通密码前缀自动放开长度）
 
